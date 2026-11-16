@@ -58,10 +58,14 @@ import {
   isNigeriaRegion, 
   isAccountCountryNigeria,
   NIGERIA_BANK_ACCOUNTS, 
-  fetchPaymentEligibility,
-  getWhatsAppBankTransferUrl 
+  fetchPaymentEligibility
 } from '../services/paymentRouting';
 import { NigeriaBankTransferFlow } from './NigeriaBankTransferFlow';
+import {
+  InternationalBankTransferFlow,
+  IntlBankContactChannel,
+  IntlBankTransferStage
+} from './InternationalBankTransferFlow';
 
 // --- CONSTANTS ---
 const CRYPTO_ADDRESSES = {
@@ -105,10 +109,15 @@ export default function Fund() {
   const [depositCryptoType, setDepositCryptoType] = useState<'usdt' | 'btc'>('usdt');
   const [depositStep, setDepositStep] = useState<'input' | 'method' | 'payment'>('input');
   const [depositTxId, setDepositTxId] = useState('');
+  const [intlBankStage, setIntlBankStage] = useState<IntlBankTransferStage>('contact');
+  const [intlBankContactChannel, setIntlBankContactChannel] = useState<IntlBankContactChannel | null>(null);
+  const [lastSubmittedMethod, setLastSubmittedMethod] = useState<'bank' | 'crypto' | null>(null);
   const [nigeriaBankIndex, setNigeriaBankIndex] = useState<number | null>(0);
   const [exchangeRate, setExchangeRate] = useState<number>(1400);
   const [withdrawExchangeRate, setWithdrawExchangeRate] = useState<number>(1400);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = React.useRef(false);
+  const hasRestoredIntlDraftRef = React.useRef(false);
   const [showDepositSuccess, setShowDepositSuccess] = useState(false);
   const [showWithdrawSuccess, setShowWithdrawSuccess] = useState(false);
   const [showPendingDepositAlert, setShowPendingDepositAlert] = useState(false);
@@ -130,11 +139,65 @@ export default function Fund() {
   const withdrawalFeePercent = 20;
 
   useEffect(() => {
-    if (!isUserInNigeria) {
-      if (depositMethod === 'bank') setDepositMethod('crypto');
-      if (withdrawMethod === 'bank') setWithdrawMethod('crypto');
+    if (!isUserInNigeria && withdrawMethod === 'bank') {
+      setWithdrawMethod('crypto');
     }
-  }, [isUserInNigeria, depositMethod, withdrawMethod]);
+  }, [isUserInNigeria, withdrawMethod]);
+
+  const intlFundStorageKey = user?.uid ? `cga_intl_bank_fund_${user.uid}` : null;
+
+  useEffect(() => {
+    if (!intlFundStorageKey || !profile || isUserInNigeria || (tab && tab !== 'deposit')) return;
+    if (hasRestoredIntlDraftRef.current) return;
+    hasRestoredIntlDraftRef.current = true;
+    if (location.state && location.state.prefillAmount) return;
+
+    try {
+      const raw = localStorage.getItem(intlFundStorageKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || (saved.updatedAt && Date.now() - saved.updatedAt > 24 * 60 * 60 * 1000)) {
+        localStorage.removeItem(intlFundStorageKey);
+        return;
+      }
+      if (saved.submitted) {
+        if (saved.amount) setDepositAmount(String(saved.amount));
+        setLastSubmittedMethod('bank');
+        setShowDepositSuccess(true);
+        return;
+      }
+      if (saved.amount) {
+        setDepositAmount(String(saved.amount));
+        setDepositMethod('bank');
+        setDepositStep('payment');
+        setIntlBankStage(saved.stage === 'confirm' ? 'confirm' : 'contact');
+        setIntlBankContactChannel(saved.channel || null);
+        if (saved.txId) setDepositTxId(String(saved.txId));
+        if (saved.isRobotUpgrade) {
+          setIsRobotUpgrade(true);
+          setRobotName(String(saved.robotName || ''));
+        }
+      }
+    } catch {}
+  }, [intlFundStorageKey, profile, isUserInNigeria, tab, location.state]);
+
+  useEffect(() => {
+    if (!intlFundStorageKey || isUserInNigeria) return;
+    if (depositMethod === 'bank' && depositStep === 'payment' && !showDepositSuccess) {
+      try {
+        localStorage.setItem(intlFundStorageKey, JSON.stringify({
+          amount: depositAmount,
+          stage: intlBankStage,
+          channel: intlBankContactChannel,
+          txId: depositTxId,
+          isRobotUpgrade,
+          robotName,
+          submitted: false,
+          updatedAt: Date.now()
+        }));
+      } catch {}
+    }
+  }, [intlFundStorageKey, isUserInNigeria, depositMethod, depositStep, depositAmount, intlBankStage, intlBankContactChannel, depositTxId, isRobotUpgrade, robotName, showDepositSuccess]);
 
   useEffect(() => {
     if (!user || !profile) return;
@@ -260,11 +323,11 @@ export default function Fund() {
 
   useEffect(() => {
     if (tab === 'deposit' || !tab) {
-      if (!isUserInNigeria) {
+      if (!isUserInNigeria && depositMethod === null) {
         setDepositMethod('crypto');
       }
     }
-  }, [tab, isUserInNigeria]);
+  }, [tab, isUserInNigeria, depositMethod]);
 
   const filteredTransactions = transactions.filter(tx => {
     if (activeFilter === 'all') return true;
@@ -283,9 +346,16 @@ export default function Fund() {
   };
 
   const handleDepositReset = () => {
+    if (intlFundStorageKey) {
+      try { localStorage.removeItem(intlFundStorageKey); } catch {}
+    }
     setDepositAmount('');
     setDepositMethod(null);
     setDepositTxId('');
+    setIntlBankStage('contact');
+    setIntlBankContactChannel(null);
+    setLastSubmittedMethod(null);
+    setShowDepositSuccess(false);
     setDepositStep('input');
     setIsRobotUpgrade(false);
     setRobotName('');
@@ -294,7 +364,14 @@ export default function Fund() {
   };
 
   const submitDeposit = async () => {
-    if (!user || !profile) return;
+    if (!user || !profile || isSubmitting || isSubmittingRef.current) return;
+    const cleanTxId = depositTxId.trim();
+    if (!cleanTxId) {
+      toast.error("Please enter your Transaction ID.");
+      return;
+    }
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const amount = parseFormattedNumber(depositAmount);
@@ -302,16 +379,9 @@ export default function Fund() {
 
       if (isNaN(amount) || amount < minDeposit) {
         toast.error(`Minimum deposit is $${minDeposit}`);
-        setIsSubmitting(false);
         return;
       }
 
-      if (depositMethodValue === 'bank' && !isUserInNigeria) {
-        toast.error("Bank transfer is restricted to accounts registered in Nigeria.");
-        setIsSubmitting(false);
-        return;
-      }
-      
       if (!isRobotUpgrade) {
         // Query if there is a pending deposit of the exact same amount
         const qPending = query(
@@ -324,7 +394,6 @@ export default function Fund() {
         if (!pendingSnap.empty) {
           setPendingDepositAmountAlert(amount);
           setShowPendingDepositAlert(true);
-          setIsSubmitting(false);
           return;
         }
       }
@@ -336,7 +405,7 @@ export default function Fund() {
           type: 'ai_upgrade',
           amount,
           method: depositMethodValue,
-          reference: depositTxId,
+          reference: cleanTxId,
           status: 'Pending',
           created_at: new Date().toISOString(),
           robot_name: robotName,
@@ -345,6 +414,20 @@ export default function Fund() {
           description: `AI Bot Upgrade — ${robotName}`
         };
         await addDoc(collection(db, 'transactions'), newTransaction);
+        if (intlFundStorageKey) {
+          try {
+            if (depositMethodValue === 'bank' && !isUserInNigeria) {
+              localStorage.setItem(intlFundStorageKey, JSON.stringify({
+                amount: depositAmount,
+                submitted: true,
+                updatedAt: Date.now()
+              }));
+            } else {
+              localStorage.removeItem(intlFundStorageKey);
+            }
+          } catch {}
+        }
+        setLastSubmittedMethod(depositMethodValue);
         setShowDepositSuccess(true);
         toast.success("AI Bot Upgrade request submitted");
         
@@ -362,12 +445,28 @@ export default function Fund() {
           amount,
           method: depositMethodValue,
           crypto_type: depositMethodValue === 'crypto' ? depositCryptoType : null,
-          bank_name: depositMethodValue === 'bank' ? (NIGERIA_BANK_ACCOUNTS[0]?.bankName || 'Opay') : null,
-          reference: depositTxId,
+          bank_name: depositMethodValue === 'bank'
+            ? (isUserInNigeria ? (NIGERIA_BANK_ACCOUNTS[0]?.bankName || 'Opay') : 'International Bank Transfer')
+            : null,
+          reference: cleanTxId,
           status: 'pending',
           created_at: new Date().toISOString()
         };
         await addDoc(collection(db, 'deposits'), newDeposit);
+
+        if (intlFundStorageKey) {
+          try {
+            if (depositMethodValue === 'bank' && !isUserInNigeria) {
+              localStorage.setItem(intlFundStorageKey, JSON.stringify({
+                amount: depositAmount,
+                submitted: true,
+                updatedAt: Date.now()
+              }));
+            } else {
+              localStorage.removeItem(intlFundStorageKey);
+            }
+          } catch {}
+        }
         
         // Save the premium countdown details in localStorage
         const startTimeValue = Date.now();
@@ -380,6 +479,7 @@ export default function Fund() {
         // Trigger layout notification
         window.dispatchEvent(new Event('premium_success_trigger'));
 
+        setLastSubmittedMethod(depositMethodValue);
         setShowDepositSuccess(true);
         toast.success("Deposit request logged");
         
@@ -394,6 +494,7 @@ export default function Fund() {
     } catch (error) {
        toast.error("Failed to submit request");
     } finally {
+       isSubmittingRef.current = false;
        setIsSubmitting(false);
     }
   };
@@ -734,14 +835,14 @@ export default function Fund() {
                 </button>
 
                 {/* Non-Nigeria Option 2: Request Bank Transfer Details */}
-                <a
-                  href={getWhatsAppBankTransferUrl(parseFormattedNumber(depositAmount), {
-                    profile,
-                    user,
-                    plan: 'Account Funding'
-                  })}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDepositMethod('bank');
+                    setIntlBankStage('contact');
+                    setIntlBankContactChannel(null);
+                    setDepositStep('payment');
+                  }}
                   className="w-full px-3.5 py-3 sm:p-4 rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 hover:border-[#009e42]/50 transition-all flex items-center justify-between gap-2 cursor-pointer group text-left"
                 >
                   <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
@@ -750,10 +851,11 @@ export default function Fund() {
                     </div>
                     <div className="min-w-0">
                       <p className="font-sans text-[11px] sm:text-xs font-bold tracking-tight text-white whitespace-nowrap leading-tight">Request Bank Transfer Details</p>
+                      <p className="text-[9px] sm:text-[10px] text-aura-muted font-mono mt-0.5 whitespace-nowrap truncate">WhatsApp or Email Support Verification</p>
                     </div>
                   </div>
                   <ArrowRight size={14} className="text-aura-muted group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
-                </a>
+                </button>
               </>
             )}
           </div>
@@ -796,6 +898,44 @@ export default function Fund() {
                   {isSubmitting ? 'Verifying Transfer...' : "I've paid"}
                 </button>
               }
+            />
+          </motion.div>
+        );
+      }
+
+      if (depositMethod === 'bank' && !isUserInNigeria) {
+        return (
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            className="max-w-lg mx-auto bg-white dark:bg-[#11141b]/95 border border-slate-200 dark:border-white/10 rounded-[32px] p-6 md:p-8 shadow-xl dark:shadow-[0_30px_60px_rgba(0,0,0,0.85)] backdrop-blur-md space-y-6 text-slate-900 dark:text-white relative overflow-hidden"
+          >
+            <InternationalBankTransferFlow
+              amountUsd={depositAmtNum}
+              amountLabel="Amount to Fund:"
+              stage={intlBankStage}
+              contactChannel={intlBankContactChannel}
+              transactionReference={depositTxId}
+              isSubmitting={isSubmitting}
+              onTransactionReferenceChange={setDepositTxId}
+              onStageChange={setIntlBankStage}
+              onInitiateContact={(channel) => {
+                setIntlBankContactChannel(channel);
+                setIntlBankStage('confirm');
+              }}
+              onBackToMethodSelect={() => {
+                if (intlFundStorageKey) {
+                  try { localStorage.removeItem(intlFundStorageKey); } catch {}
+                }
+                setDepositStep('method');
+              }}
+              onSubmitPayment={submitDeposit}
+              transferDetails={{
+                profile,
+                user,
+                plan: isRobotUpgrade && robotName ? robotName : 'Account Funding'
+              }}
             />
           </motion.div>
         );
@@ -1223,8 +1363,13 @@ export default function Fund() {
       <SuccessModal 
         isOpen={showDepositSuccess}
         onClose={handleDepositReset}
-        title="Deposit Submitted"
-        message={`Your deposit of ${formatCurrency(parseFormattedNumber(depositAmount) || 0)} has been logged. Verification sequence initiated.`}
+        title={lastSubmittedMethod === 'bank' && !isUserInNigeria ? "Transaction Submitted Successfully" : "Deposit Submitted"}
+        message={
+          lastSubmittedMethod === 'bank' && !isUserInNigeria
+            ? `Your payment is awaiting administrator approval.${parseFormattedNumber(depositAmount) > 0 ? ` (${formatCurrency(parseFormattedNumber(depositAmount))})` : ''}`
+            : `Your deposit of ${formatCurrency(parseFormattedNumber(depositAmount) || 0)} has been logged. Verification sequence initiated.`
+        }
+        autoClose={!(lastSubmittedMethod === 'bank' && !isUserInNigeria)}
       />
       <SuccessModal 
         isOpen={showWithdrawSuccess}

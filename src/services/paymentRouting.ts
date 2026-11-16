@@ -168,11 +168,12 @@ export async function fetchPaymentEligibility(
 }
 
 /**
- * Non-Nigeria Bank Transfer Request WhatsApp Configuration
+ * Non-Nigeria Bank Transfer Request WhatsApp & Email Configuration
  * Authoritative single source of truth from Home floating WhatsApp button
  */
 export const WHATSAPP_BANK_REQUEST_NUMBER_CLEAN = CGA_WHATSAPP_SUPPORT_NUMBER;
 export const WHATSAPP_BANK_REQUEST_PHONE = `+${CGA_WHATSAPP_SUPPORT_NUMBER}`;
+export const SUPPORT_BANK_REQUEST_EMAIL = 'support.cgatrades@gmail.com';
 
 export function formatTransferAmount(amount: number | string): string {
   if (typeof amount === 'number' && !isNaN(amount)) {
@@ -266,7 +267,7 @@ export interface WhatsAppBankTransferDetails {
   planName?: string | null;
 }
 
-export function getWhatsAppBankTransferUrl(
+export function buildBankTransferRequestMessage(
   amount: number | string,
   details?: WhatsAppBankTransferDetails
 ): string {
@@ -313,7 +314,7 @@ export function getWhatsAppBankTransferUrl(
       : 'Account Funding'
   ).trim() || 'Account Funding';
 
-  const message = [
+  return [
     `Hi, my name is ${fullName}.`,
     `Username: @${rawUsername}`,
     `Country: ${country}`,
@@ -324,6 +325,29 @@ export function getWhatsAppBankTransferUrl(
     `Kindly provide me with the official and dedicated bank details to settle this payment.`,
     `Thank you.`
   ].join('\n');
+}
 
+export function getWhatsAppBankTransferUrl(
+  amount: number | string,
+  details?: WhatsAppBankTransferDetails
+): string {
+  const message = buildBankTransferRequestMessage(amount, details);
   return `https://wa.me/${WHATSAPP_BANK_REQUEST_NUMBER_CLEAN}?text=${encodeURIComponent(message)}`;
+}
+
+export function getEmailBankTransferUrl(
+  amount: number | string,
+  details?: WhatsAppBankTransferDetails
+): string {
+  const formattedAmount = formatTransferAmount(amount);
+  const investmentPlan = String(
+    details?.planName
+      ? formatInvestmentPlanName(details.planName)
+      : details?.plan
+      ? formatInvestmentPlanName(details?.plan)
+      : 'Account Funding'
+  ).trim() || 'Account Funding';
+  const subject = `Bank Transfer Details Request - ${investmentPlan} ($${formattedAmount})`;
+  const message = buildBankTransferRequestMessage(amount, details);
+  return `mailto:${SUPPORT_BANK_REQUEST_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
 }

@@ -79,11 +79,12 @@ function ScrollToTop() {
 }
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, profileLoaded, isCipher: authIsCipher } = useAuth();
   const location = useLocation();
+  const isCipher = authIsCipher || isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
 
   // If AuthContext is resolving or Firebase has an active authenticated session syncing into state
-  if (loading || (auth.currentUser && !user)) {
+  if (loading || (auth.currentUser && !user) || ((user || auth.currentUser) && !isCipher && !profileLoaded)) {
     return <PremiumLoader />;
   }
 
@@ -97,11 +98,14 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to="/welcome" state={{ error: 'Account access has been restricted by System Protocol.' }} replace />;
   }
 
+  if (isCipher) {
+    return <Navigate to="/cipher" replace />;
+  }
+
   // Check if we just came from a successful login that reloaded the user
   const isVerifiedFromState = location.state?.verified === true;
-  const isCipher = isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
   const isGoogleUser = Boolean(profile?.is_google_user || user?.providerData?.some(p => p.providerId === 'google.com'));
-  const isVerified = user?.emailVerified || auth.currentUser?.emailVerified || profile?.email_verified || isGoogleUser || isVerifiedFromState || isCipher;
+  const isVerified = user?.emailVerified || auth.currentUser?.emailVerified || profile?.email_verified || isGoogleUser || isVerifiedFromState;
 
   if (!isVerified) {
      return <Navigate to={`/welcome${location.search}`} replace />;
@@ -111,33 +115,32 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 function RootEntryHandler() {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, profileLoaded, isCipher: authIsCipher } = useAuth();
   const location = useLocation();
+  const isCipher = authIsCipher || isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
 
-  if (loading || (auth.currentUser && !user)) {
+  if (loading || (auth.currentUser && !user) || ((user || auth.currentUser) && !isCipher && !profileLoaded)) {
     return <PremiumLoader />;
   }
 
-  const isCipher = isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
   const isGoogleUser = Boolean(profile?.is_google_user || user?.providerData?.some(p => p.providerId === 'google.com'));
   const isVerified = user?.emailVerified || auth.currentUser?.emailVerified || profile?.email_verified || isGoogleUser || isCipher;
   const isBanned = profile?.suspended || profile?.banned;
 
   if ((user || auth.currentUser) && isVerified && !isBanned) {
-    return <Navigate to={`/home${location.search}`} replace />;
+    return <Navigate to={isCipher ? '/cipher' : `/home${location.search}`} replace />;
   }
 
   return <Navigate to={`/country-selection${location.search}`} replace />;
 }
 
 function CipherProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, profileLoaded, isCipher: authIsCipher } = useAuth();
+  const isCipher = authIsCipher || isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
 
-  if (loading || (auth.currentUser && !user)) {
+  if (loading || (auth.currentUser && !user) || ((user || auth.currentUser) && !isCipher && !profileLoaded)) {
     return <PremiumLoader />;
   }
-
-  const isCipher = isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
 
   if ((!user && !auth.currentUser) || !isCipher) {
     return <Navigate to="/" replace />;
@@ -235,7 +238,7 @@ export default function App() {
                 <Route path="/aml" element={<AMLPolicy />} />
                 <Route path="/regulatory-compliance" element={<GlobalRegulatoryCorporateCompliance />} />
               </Route>
-              <Route path="*" element={<Navigate to="/home" replace />} />
+              <Route path="*" element={<RootEntryHandler />} />
             </Routes>
           </ModeProvider>
         </UIProvider>

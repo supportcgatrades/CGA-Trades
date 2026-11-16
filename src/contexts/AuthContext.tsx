@@ -38,6 +38,14 @@ export const isCipherAdmin = (u?: { email?: string | null; uid?: string | null }
   return false;
 };
 
+export const isUserCipher = (
+  u?: { email?: string | null; uid?: string | null } | null,
+  profile?: { role?: string | null } | null,
+  hasCipherClaim?: boolean
+): boolean => {
+  return isCipherAdmin(u) || hasCipherClaim === true || profile?.role === 'cipher';
+};
+
 export const getCutoffTime = () => {
   return new Date("2026-06-21T17:35:00-07:00").getTime();
 };
@@ -276,6 +284,8 @@ interface AuthContextType {
   user: FirebaseUser | null;
   profile: UserProfile | null;
   loading: boolean;
+  profileLoaded: boolean;
+  isCipher: boolean;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   syncAuthSession: (signedInUser?: FirebaseUser) => Promise<void>;
@@ -291,6 +301,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [hasCipherClaim, setHasCipherClaim] = useState(false);
   const [plans, setPlans] = useState<any[]>(DEFAULT_PLANS);
   const plansRef = useRef<any[]>(DEFAULT_PLANS);
   const unsubscribeProfileRef = useRef<(() => void) | null>(null);
@@ -1514,8 +1526,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const currentCheckUser = auth.currentUser || firebaseUser;
     const isCipher = isCipherAdmin(currentCheckUser);
 
+    if (retryCount === 0) {
+      getIdTokenResult(currentCheckUser)
+        .then((res) => {
+          if (res?.claims?.role === 'cipher') {
+            setHasCipherClaim(true);
+          }
+        })
+        .catch(() => {});
+    }
+
     if (!currentCheckUser.emailVerified && !isCipher) {
       setProfile(null);
+      setProfileLoaded(true);
       setLoading(false);
       return;
     }
@@ -1533,6 +1556,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const restProfile = await fetchUserDocRest(currentCheckUser.uid, token, 3000);
         if (restProfile && !snapshotReceived) {
           setProfile((prev) => prev || (restProfile as UserProfile));
+          setProfileLoaded(true);
         }
       } catch {}
     })();
@@ -1549,6 +1573,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (docSnap.exists()) {
           const profileData = docSnap.data() as UserProfile;
           setProfile(profileData);
+          setProfileLoaded(true);
           setLoading(false);
 
           // Safe trigger existing reward balance correction once
@@ -1610,6 +1635,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             checkAndProcessROI(currentCheckUser, docRef, profileData);
           }
         } else {
+          setProfileLoaded(true);
           setLoading(false);
           void bootstrapMissingProfile(currentCheckUser);
         }
@@ -1621,9 +1647,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setTimeout(() => fetchProfileWithRetry(currentCheckUser, retryCount + 1), delay);
           } else {
             console.warn("Max retries reached for profile fetch:", error.message);
+            setProfileLoaded(true);
           }
         } else {
           console.warn("Profile subscription warning:", error.message);
+          setProfileLoaded(true);
         }
         setLoading(false);
       });
@@ -1631,6 +1659,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       unsubscribeProfileRef.current = unsubscribe;
     } catch (err: any) {
       console.warn("Fetch profile warning:", err);
+      setProfileLoaded(true);
       setLoading(false);
     }
   }, [checkAndProcessROI, bootstrapMissingProfile]);
@@ -1687,11 +1716,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         void fetchProfileWithRetry(activeUser);
       } else {
         setProfile(null);
+        setProfileLoaded(true);
         setLoading(false);
       }
     } else {
       setUser(null);
       setProfile(null);
+      setProfileLoaded(false);
+      setHasCipherClaim(false);
       setLoading(false);
     }
   }, [fetchProfileWithRetry]);
@@ -1737,6 +1769,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           void fetchProfileWithRetry(activeUser);
         } else {
           setProfile(null);
+          setProfileLoaded(true);
           setLoading(false);
         }
       } else {
@@ -1746,6 +1779,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         setUser(null);
         setProfile(null);
+        setProfileLoaded(false);
+        setHasCipherClaim(false);
         setLoading(false);
       }
     });
@@ -1771,6 +1806,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {}
     setUser(null);
     setProfile(null);
+    setProfileLoaded(false);
+    setHasCipherClaim(false);
     setActiveInvestments([]);
     setActiveInvestmentsLoaded(false);
     setLoading(false);
@@ -1898,8 +1935,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loading]);
 
+  const isCipher = isUserCipher(user || auth.currentUser, profile, hasCipherClaim);
+
   return (
-    <AuthContext.Provider value={{ user, profile, loading, logout, refreshAuth, syncAuthSession, plans: dynamicPlans, expectedDailyRoi, activeInvestments, activeInvestmentsLoaded }}>
+    <AuthContext.Provider value={{ user, profile, loading, profileLoaded, isCipher, logout, refreshAuth, syncAuthSession, plans: dynamicPlans, expectedDailyRoi, activeInvestments, activeInvestmentsLoaded }}>
       {children}
     </AuthContext.Provider>
   );

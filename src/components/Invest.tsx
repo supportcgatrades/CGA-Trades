@@ -61,10 +61,14 @@ import {
   isNigeriaRegion, 
   isAccountCountryNigeria,
   NIGERIA_BANK_ACCOUNTS, 
-  fetchPaymentEligibility,
-  getWhatsAppBankTransferUrl 
+  fetchPaymentEligibility
 } from '../services/paymentRouting';
 import { NigeriaBankTransferFlow } from './NigeriaBankTransferFlow';
+import {
+  InternationalBankTransferFlow,
+  IntlBankContactChannel,
+  IntlBankTransferStage
+} from './InternationalBankTransferFlow';
 
 // --- CONSTANTS ---
 const CRYPTO_ADDRESSES = {
@@ -270,7 +274,12 @@ export default function Invest() {
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'crypto' | 'bank' | 'card' | null>('crypto');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = React.useRef(false);
+  const hasRestoredIntlDraftRef = React.useRef(false);
   const [transactionId, setTransactionId] = useState('');
+  const [intlBankStage, setIntlBankStage] = useState<IntlBankTransferStage>('contact');
+  const [intlBankContactChannel, setIntlBankContactChannel] = useState<IntlBankContactChannel | null>(null);
+  const [submittedIntlBank, setSubmittedIntlBank] = useState(false);
   const [exchangeRate, setExchangeRate] = useState<number>(1400);
   const [nigeriaBankIndex, setNigeriaBankIndex] = useState<number | null>(0);
 
@@ -285,11 +294,64 @@ export default function Invest() {
   // Authoritative check based strictly on the user's stored/verified account country:
   const isUserInNigeria = isAccountCountryNigeria(profile);
 
+  const intlInvestStorageKey = user?.uid ? `cga_intl_bank_invest_${user.uid}` : null;
+
   useEffect(() => {
-    if (!isUserInNigeria && paymentMethod === 'bank') {
-      setPaymentMethod('crypto');
+    if (!intlInvestStorageKey || !profile || isUserInNigeria || !effectivePlans || effectivePlans.length === 0) return;
+    if (hasRestoredIntlDraftRef.current) return;
+    hasRestoredIntlDraftRef.current = true;
+    if (sessionStorage.getItem('preselectPlanId')) return;
+
+    try {
+      const raw = localStorage.getItem(intlInvestStorageKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || (saved.updatedAt && Date.now() - saved.updatedAt > 24 * 60 * 60 * 1000)) {
+        localStorage.removeItem(intlInvestStorageKey);
+        return;
+      }
+      const matchedPlan = effectivePlans.find((p: any) => p.id === saved.planId || p.name === saved.planName);
+      if (!matchedPlan) return;
+
+      if (saved.submittedInvestmentId) {
+        setSelectedPlan(matchedPlan);
+        setConfirmedAmount(Number(saved.amount || 0));
+        setProcessingInvestmentId(saved.submittedInvestmentId);
+        setSubmittedIntlBank(true);
+        setIsViewingProcessingScreen(true);
+        setView('processing');
+        return;
+      }
+
+      if (saved.confirmedAmount) {
+        setSelectedPlan(matchedPlan);
+        setConfirmedAmount(Number(saved.confirmedAmount));
+        setPaymentMethod('bank');
+        setAgreedToTerms(true);
+        setIntlBankStage(saved.stage === 'confirm' ? 'confirm' : 'contact');
+        setIntlBankContactChannel(saved.channel || null);
+        if (saved.txId) setTransactionId(String(saved.txId));
+        setView('payment');
+      }
+    } catch {}
+  }, [intlInvestStorageKey, profile, isUserInNigeria, effectivePlans, setIsViewingProcessingScreen, setProcessingInvestmentId]);
+
+  useEffect(() => {
+    if (!intlInvestStorageKey || isUserInNigeria) return;
+    if (paymentMethod === 'bank' && view === 'payment' && selectedPlan && confirmedAmount > 0) {
+      try {
+        localStorage.setItem(intlInvestStorageKey, JSON.stringify({
+          planId: selectedPlan.id,
+          planName: selectedPlan.name,
+          confirmedAmount,
+          stage: intlBankStage,
+          channel: intlBankContactChannel,
+          txId: transactionId,
+          updatedAt: Date.now()
+        }));
+      } catch {}
     }
-  }, [isUserInNigeria, paymentMethod]);
+  }, [intlInvestStorageKey, isUserInNigeria, paymentMethod, view, selectedPlan, confirmedAmount, intlBankStage, intlBankContactChannel, transactionId]);
 
   useEffect(() => {
     if (!user || !profile) return;
@@ -398,15 +460,16 @@ export default function Invest() {
   };
 
   const submitInvestment = async () => {
-    if (!user || !profile || !selectedPlan || !paymentMethod) return;
+    if (!user || !profile || !selectedPlan || !paymentMethod || isSubmitting || isSubmittingRef.current) return;
 
     if (confirmedAmount < selectedPlan.min || confirmedAmount > selectedPlan.max) {
       toast.error(`Please enter a valid amount between ${formatCurrency(selectedPlan.min)} and ${formatCurrency(selectedPlan.max)}.`);
       return;
     }
 
-    if (paymentMethod === "bank" && !isUserInNigeria) {
-      toast.error("Bank transfer is restricted to accounts registered in Nigeria.");
+    const cleanTxId = transactionId.trim();
+    if ((paymentMethod === 'bank' || paymentMethod === 'crypto') && !cleanTxId) {
+      toast.error("Please enter your Transaction ID.");
       return;
     }
     
@@ -420,6 +483,7 @@ export default function Invest() {
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -477,7 +541,7 @@ export default function Invest() {
           duration: selectedPlan.duration,
           payment_method: paymentMethod,
           wallet_source: paymentMethod === 'wallet' ? selectedWallet : null,
-          reference: transactionId || 'internal_wallet',
+          reference: cleanTxId || 'internal_wallet',
           status: paymentMethod === 'wallet' ? 'inactive' : 'pending',
           referral_bonus_processed: false,
           created_at: new Date().toISOString(),
@@ -518,9 +582,27 @@ export default function Invest() {
         });
       });
 
+      const isIntlBankSubmission = paymentMethod === 'bank' && !isUserInNigeria;
+      if (intlInvestStorageKey) {
+        try {
+          if (isIntlBankSubmission) {
+            localStorage.setItem(intlInvestStorageKey, JSON.stringify({
+              submittedInvestmentId: newInvestmentId,
+              planId: selectedPlan.id,
+              planName: selectedPlan.name,
+              amount: confirmedAmount,
+              updatedAt: Date.now()
+            }));
+          } else {
+            localStorage.removeItem(intlInvestStorageKey);
+          }
+        } catch {}
+      }
+
+      setSubmittedIntlBank(isIntlBankSubmission);
       setAmounts({});
       setTransactionId('');
-      toast.success(paymentMethod === 'wallet' ? "Investment initialized successfully." : "Investment request submitted. Awaiting network confirmation.");
+      toast.success(paymentMethod === 'wallet' ? "Investment initialized successfully." : "Transaction submitted successfully. Awaiting administrator approval.");
       
       broadcastActivity(
         profile.name || "Client",
@@ -550,6 +632,7 @@ export default function Invest() {
       console.error("Investment Error:", error);
       toast.error(error.message || "Process failed. Please try again.");
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -574,6 +657,10 @@ export default function Invest() {
         {view === 'processing' && isViewingProcessingScreen && selectedPlan && (
           <InvestProcessingView 
             onClose={() => {
+              if (intlInvestStorageKey) {
+                try { localStorage.removeItem(intlInvestStorageKey); } catch {}
+              }
+              setSubmittedIntlBank(false);
               setIsViewingProcessingScreen(false);
               setView('plans');
               setMrBActivationPopup(true);
@@ -582,6 +669,7 @@ export default function Invest() {
             planName={selectedPlan.name}
             amount={confirmedAmount}
             isBeta={isBeta}
+            isInternationalBankTransfer={submittedIntlBank}
           />
         )}
 
@@ -1397,14 +1485,14 @@ export default function Invest() {
                         </button>
 
                         {/* Non-Nigeria Option 2: Request Bank Transfer Details */}
-                        <a
-                          href={getWhatsAppBankTransferUrl(confirmedAmount, {
-                            profile,
-                            user,
-                            plan: selectedPlan
-                          })}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentMethod('bank');
+                            setIntlBankStage('contact');
+                            setIntlBankContactChannel(null);
+                            setView('payment');
+                          }}
                           className="w-full px-3.5 py-3 sm:p-4 rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 hover:border-[#009e42]/50 transition-all flex items-center justify-between gap-2 cursor-pointer group text-left"
                         >
                           <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
@@ -1413,10 +1501,11 @@ export default function Invest() {
                             </div>
                             <div className="min-w-0">
                               <p className="font-sans text-[11px] sm:text-xs font-bold tracking-tight text-white whitespace-nowrap leading-tight">Request Bank Transfer Details</p>
+                              <p className="text-[9px] sm:text-[10px] text-aura-muted font-mono mt-0.5 whitespace-nowrap truncate">WhatsApp or Email Support Verification</p>
                             </div>
                           </div>
                           <ArrowRight size={14} className="text-aura-muted group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
-                        </a>
+                        </button>
                       </>
                     )}
                   </div>
@@ -1441,7 +1530,7 @@ export default function Invest() {
                 isConfirmed={true} 
               />
               <div className="space-y-4">
-                 {!(paymentMethod === 'bank' && isUserInNigeria) && (
+                 {paymentMethod !== 'bank' && (
                    <button 
                      type="button"
                      onClick={() => setView('method_select')}
@@ -1467,6 +1556,36 @@ export default function Invest() {
                         onCopy={handleCopy}
                         amountLabel="Amount to invest:"
                       />
+                    ) : paymentMethod === 'bank' && !isUserInNigeria ? (
+                      <div className="bg-white dark:bg-[#11141b]/95 border border-slate-200 dark:border-white/10 rounded-[28px] p-5 sm:p-6 shadow-xl backdrop-blur-md">
+                        <InternationalBankTransferFlow
+                          amountUsd={confirmedAmount}
+                          amountLabel="Amount to invest:"
+                          planName={selectedPlan.name}
+                          stage={intlBankStage}
+                          contactChannel={intlBankContactChannel}
+                          transactionReference={transactionId}
+                          isSubmitting={isSubmitting}
+                          onTransactionReferenceChange={setTransactionId}
+                          onStageChange={setIntlBankStage}
+                          onInitiateContact={(channel) => {
+                            setIntlBankContactChannel(channel);
+                            setIntlBankStage('confirm');
+                          }}
+                          onBackToMethodSelect={() => {
+                            if (intlInvestStorageKey) {
+                              try { localStorage.removeItem(intlInvestStorageKey); } catch {}
+                            }
+                            setView('method_select');
+                          }}
+                          onSubmitPayment={submitInvestment}
+                          transferDetails={{
+                            profile,
+                            user,
+                            plan: selectedPlan
+                          }}
+                        />
+                      </div>
                     ) : (
                     <AnimatePresence mode="wait">
 
@@ -1659,7 +1778,7 @@ export default function Invest() {
                   )}
                  </div>
    
-                 {!(paymentMethod === 'bank' && isUserInNigeria && nigeriaBankIndex === null) && (
+                 {!(paymentMethod === 'bank' && !isUserInNigeria) && !(paymentMethod === 'bank' && isUserInNigeria && nigeriaBankIndex === null) && (
                    <button 
                      disabled={!paymentMethod || isSubmitting || ((paymentMethod === 'bank' || paymentMethod === 'crypto') ? !transactionId : confirmedAmount > walletBalanceToShow)}
                      onClick={submitInvestment}

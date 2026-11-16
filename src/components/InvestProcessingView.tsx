@@ -24,6 +24,7 @@ interface InvestProcessingViewProps {
   amount: number;
   onClose: () => void;
   isBeta?: boolean;
+  isInternationalBankTransfer?: boolean;
 }
 
 export default function InvestProcessingView({ 
@@ -31,7 +32,8 @@ export default function InvestProcessingView({
   planName, 
   amount, 
   onClose,
-  isBeta = false 
+  isBeta = false,
+  isInternationalBankTransfer = false
 }: InvestProcessingViewProps) {
   const navigate = useNavigate();
   const [status, setStatus] = useState<'pending' | 'inactive' | 'rejected' | 'active'>('pending');
@@ -176,14 +178,23 @@ export default function InvestProcessingView({
 
                 {/* Center Loading Indicator */}
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <Loader2 className="animate-spin text-[#009e42]" size={32} />
+                  {isInternationalBankTransfer ? (
+                    <CheckCircle2 className="text-[#009e42]" size={34} />
+                  ) : (
+                    <Loader2 className="animate-spin text-[#009e42]" size={32} />
+                  )}
                 </div>
               </div>
 
               {/* Title & Info */}
               <h2 className="text-2xl font-black italic font-serif leading-tight text-slate-900 dark:text-white">
-                Processing your investment...
+                {isInternationalBankTransfer ? 'Transaction Submitted Successfully' : 'Processing your investment...'}
               </h2>
+              {isInternationalBankTransfer && (
+                <p className="text-sm font-semibold text-slate-600 dark:text-gray-300 mt-2.5 max-w-md mx-auto">
+                  Your payment is awaiting administrator approval.
+                </p>
+              )}
               <p className="text-[11px] text-slate-500 dark:text-aura-muted uppercase tracking-[0.25em] mt-3 font-mono">
                 {planName} Node | {formatCurrency(amount)}
               </p>
@@ -208,7 +219,9 @@ export default function InvestProcessingView({
                 </div>
 
                 <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-4 leading-relaxed font-sans">
-                  The confirmation queue window is currently verifying the transaction hash relative to your designated node pool. Securing block space...
+                  {isInternationalBankTransfer
+                    ? 'Your bank transfer transaction ID has been logged. An administrator will verify and approve your payment shortly.'
+                    : 'The confirmation queue window is currently verifying the transaction hash relative to your designated node pool. Securing block space...'}
                 </p>
               </div>
 

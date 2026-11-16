@@ -309,7 +309,7 @@ const Realistic3DIcon = ({ type }: { type: 'user' | 'plan' | 'fund' | 'node' }) 
 export default function LandingPage() {
   const { language, setLanguage, t } = useLanguage();
   const { theme, effectiveTheme, isDark, toggleTheme } = useTheme();
-  const { user, profile, loading: authLoading, syncAuthSession } = useAuth();
+  const { user, profile, loading: authLoading, profileLoaded, isCipher: authIsCipher, syncAuthSession } = useAuth();
   const [isLanguageOpen, setIsLanguageOpen] = useState(false);
   const languageRef = React.useRef<HTMLDivElement>(null);
 
@@ -875,10 +875,7 @@ export default function LandingPage() {
           }
         }
 
-        const isCipherUser =
-          firebaseUser.email === 'support@tavariwave.network' ||
-          firebaseUser.email === 'contact.cga.usa@gmail.com' ||
-          firebaseUser.uid === '3yV3rfcUzob5v9ltfVcMw0PL6tQ2';
+        const isCipherUser = isCipherAdmin(firebaseUser);
         const userRefCode = isCipherUser ? 'CIPHER' : generateReferralCode();
 
         const resolvedCountryName = pendingData?.country || pendingData?.countryName || fallbackCountry.countryName || 'Nigeria';
@@ -988,6 +985,21 @@ export default function LandingPage() {
     return task;
   };
 
+  const verifyCipherRole = async (firebaseUser: FirebaseUser, profileData?: any): Promise<boolean> => {
+    if (isCipherAdmin(firebaseUser) || profileData?.role === 'cipher') return true;
+    try {
+      const tokenResult = await withOperationTimeout(
+        firebaseUser.getIdTokenResult(false),
+        2500,
+        "Token claims check timeout"
+      );
+      if (tokenResult?.claims?.role === 'cipher') return true;
+      const restDoc = await fetchUserDocRest(firebaseUser.uid, tokenResult?.token, 2500);
+      if (restDoc?.role === 'cipher') return true;
+    } catch {}
+    return false;
+  };
+
   const handleResendVerification = async () => {
     if (resendingVerification || resendCooldown > 0) return;
 
@@ -1025,12 +1037,13 @@ export default function LandingPage() {
 
       const refreshedUser = auth.currentUser || targetUser;
       if (refreshedUser.emailVerified) {
+        const isCipherUser = await verifyCipherRole(refreshedUser);
         setVerificationError(null);
-        toast.success("Your email is already verified! Signing you in...");
+        toast.success(isCipherUser ? "Cipher Terminal Accessed" : "Your email is already verified! Signing you in...");
         updateDoc(doc(db, 'users', refreshedUser.uid), { email_verified: true }).catch(() => {});
         void syncAuthSession(refreshedUser);
         setVerificationSent(false);
-        navigate('/home', { replace: true, state: { verified: true } });
+        navigate(isCipherUser ? '/cipher' : '/home', { replace: true, ...(isCipherUser ? {} : { state: { verified: true } }) });
         return;
       }
 
@@ -1067,12 +1080,13 @@ export default function LandingPage() {
         } catch (e) {}
         const refreshedUser = auth.currentUser || targetUser;
         if (refreshedUser.emailVerified) {
+          const isCipherUser = await verifyCipherRole(refreshedUser);
           updateDoc(doc(db, 'users', refreshedUser.uid), { email_verified: true }).catch(() => {});
           void syncAuthSession(refreshedUser);
           setVerificationSent(false);
           setVerificationError(null);
-          toast.success("Email verified! Welcome to CGA Trades.");
-          navigate('/home', { replace: true, state: { verified: true } });
+          toast.success(isCipherUser ? "Cipher Terminal Accessed" : "Email verified! Welcome to CGA Trades.");
+          navigate(isCipherUser ? '/cipher' : '/home', { replace: true, ...(isCipherUser ? {} : { state: { verified: true } }) });
           return;
         }
       }
@@ -1100,12 +1114,13 @@ export default function LandingPage() {
         await withOperationTimeout(targetUser.reload(), 4000, "Reload timeout");
         const refreshedUser = auth.currentUser || targetUser;
         if (refreshedUser.emailVerified) {
+          const isCipherUser = await verifyCipherRole(refreshedUser);
           updateDoc(doc(db, 'users', refreshedUser.uid), { email_verified: true }).catch(() => {});
           void syncAuthSession(refreshedUser);
           setVerificationSent(false);
           setVerificationError(null);
-          toast.success("Email verified! Welcome to CGA Trades.");
-          navigate('/home', { replace: true, state: { verified: true } });
+          toast.success(isCipherUser ? "Cipher Terminal Accessed" : "Email verified! Welcome to CGA Trades.");
+          navigate(isCipherUser ? '/cipher' : '/home', { replace: true, ...(isCipherUser ? {} : { state: { verified: true } }) });
         }
       } catch (e) {
         // Ignore silent focus check errors
@@ -1284,15 +1299,12 @@ export default function LandingPage() {
             } catch (e) {}
           }
 
-          const isCipherUser =
-            existingUser.email === 'support@tavariwave.network' ||
-            existingUser.email === 'contact.cga.usa@gmail.com' ||
-            existingUser.uid === '3yV3rfcUzob5v9ltfVcMw0PL6tQ2';
+          const isCipherUser = await verifyCipherRole(existingUser);
 
           if (existingUser.emailVerified || isCipherUser) {
             void syncAuthSession(existingUser);
-            toast.success("Welcome back! Signing you into your account.");
-            navigate(isCipherUser ? '/cipher' : '/home', { replace: true, state: { verified: true } });
+            toast.success(isCipherUser ? "Cipher Terminal Accessed" : "Welcome back! Signing you into your account.");
+            navigate(isCipherUser ? '/cipher' : '/home', { replace: true, ...(isCipherUser ? {} : { state: { verified: true } }) });
             return;
           }
 
@@ -1524,10 +1536,7 @@ export default function LandingPage() {
         cachePhoneEmailMapping(trimmedInput, resolvedEmail);
       }
 
-      const isCipherUser =
-        firebaseUser.email === 'support@tavariwave.network' ||
-        firebaseUser.email === 'contact.cga.usa@gmail.com' ||
-        firebaseUser.uid === '3yV3rfcUzob5v9ltfVcMw0PL6tQ2';
+      const isCipherUser = await verifyCipherRole(firebaseUser);
 
       // STEP 2: Only reload if emailVerified is currently false (in case user just verified in another tab)
       if (!firebaseUser.emailVerified && !isCipherUser) {
@@ -1638,9 +1647,11 @@ export default function LandingPage() {
         console.warn("Failed fetching PIN on device verify:", err);
       }
 
+      const isCipherOtpUser = await verifyCipherRole(tempUser);
+
       if (!storedPin) {
         // Fallback: If no PIN found on server, allow login immediately (requirement)
-        toast.success("Verified. Welcome back!");
+        toast.success(isCipherOtpUser ? "Cipher Terminal Accessed" : "Verified. Welcome back!");
         const deviceId = getDeviceFingerprint();
         const trustedDevicesKey = `trusted_devices_${tempUser.uid}`;
         const trustedDevices = JSON.parse(localStorage.getItem(trustedDevicesKey) || '[]');
@@ -1650,12 +1661,12 @@ export default function LandingPage() {
         }
         registerDevice(tempUser.uid, deviceId).catch(() => {});
         void syncAuthSession(tempUser);
-        navigate('/home', { replace: true, state: { verified: true } });
+        navigate(isCipherOtpUser ? '/cipher' : '/home', { replace: true, ...(isCipherOtpUser ? {} : { state: { verified: true } }) });
         return;
       }
 
       if (userOtp === storedPin) {
-        toast.success("PIN Verified. Access granted.");
+        toast.success(isCipherOtpUser ? "Cipher Terminal Accessed" : "PIN Verified. Access granted.");
         logAudit(tempUser.uid, 'mfa_success_pin').catch(() => {});
         
         const deviceId = getDeviceFingerprint();
@@ -1668,7 +1679,7 @@ export default function LandingPage() {
         
         registerDevice(tempUser.uid, deviceId).catch(() => {});
         void syncAuthSession(tempUser);
-        navigate('/home', { replace: true, state: { verified: true } });
+        navigate(isCipherOtpUser ? '/cipher' : '/home', { replace: true, ...(isCipherOtpUser ? {} : { state: { verified: true } }) });
       } else {
         toast.error("Invalid transaction PIN.");
         logAudit(tempUser.uid, 'mfa_failed_pin', { reason: 'invalid_pin' }).catch(() => {});
@@ -1705,8 +1716,6 @@ export default function LandingPage() {
 
       await withOperationTimeout(user.getIdToken(true), 4000, "Token refresh timeout").catch(() => {});
 
-      const isCipher = user.email === 'support@tavariwave.network' || user.email === 'contact.cga.usa@gmail.com' || user.uid === '3yV3rfcUzob5v9ltfVcMw0PL6tQ2';
-
       let userDoc = null;
       let fetchSuccess = false;
       try {
@@ -1723,6 +1732,7 @@ export default function LandingPage() {
       const isNewDevice = !trustedDevices.includes(deviceId);
 
       const profileData = userDoc?.exists() ? userDoc.data() : null;
+      const isCipher = await verifyCipherRole(user, profileData);
       const userPin = profileData?.transfer_pin;
 
       if (isNewDevice && userPin && !isCipher) {
@@ -1899,16 +1909,14 @@ export default function LandingPage() {
         } catch (e) {}
       }
 
-      const isCipher = googleSetupUser.email === 'support@tavariwave.network' || 
-                       googleSetupUser.email === 'contact.cga.usa@gmail.com' || 
-                       googleSetupUser.uid === '3yV3rfcUzob5v9ltfVcMw0PL6tQ2';
-      const userRefCode = isCipher ? 'CIPHER' : generateReferralCode();
-
       let existingGoogleSnap: any = null;
       try {
         existingGoogleSnap = await getDoc(doc(db, 'users', googleSetupUser.uid));
       } catch (e) {}
       const existingData = existingGoogleSnap?.exists() ? existingGoogleSnap.data() : null;
+
+      const isCipher = await verifyCipherRole(googleSetupUser, existingData);
+      const userRefCode = isCipher ? 'CIPHER' : generateReferralCode();
 
       const updates: any = {
         phone: normalizePhoneNumber(googlePhone, countryContext.countryCode),
@@ -1987,19 +1995,19 @@ export default function LandingPage() {
   };
 
   // Persistent Auth Check: While Firebase restores the user session from IndexedDB/localStorage, show PremiumLoader
-  if (authLoading || (auth.currentUser && !user)) {
+  if (authLoading || (auth.currentUser && !user) || ((user || auth.currentUser) && !authIsCipher && !profileLoaded)) {
     return <PremiumLoader />;
   }
 
-  // Active Authenticated Session Check: If already logged in, go straight to /home without showing country selection or auth forms
+  // Active Authenticated Session Check: Route Cipher directly to /cipher and normal users to /home
   const isVerifiedFromState = location.state?.verified === true;
-  const isCipher = isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
+  const isCipher = authIsCipher || isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
   const isGoogleUser = Boolean(profile?.is_google_user || user?.providerData?.some(p => p.providerId === 'google.com'));
   const isVerified = user?.emailVerified || auth.currentUser?.emailVerified || profile?.email_verified || isGoogleUser || isVerifiedFromState || isCipher;
   const isBanned = Boolean(profile?.suspended || profile?.banned);
 
   if ((user || auth.currentUser) && isVerified && !isBanned) {
-    return <Navigate to={`/home${location.search}`} replace />;
+    return <Navigate to={isCipher ? '/cipher' : `/home${location.search}`} replace />;
   }
 
   if (isMobile) {
@@ -2384,7 +2392,7 @@ export default function LandingPage() {
                             icon={<Phone size={18} />} 
                             label="Phone Number" 
                             placeholder="Enter your phone number" 
-                            type="tel" 
+                            type="text" 
                             value={signinPhone} 
                             onChange={setSigninPhone} 
                             required 
@@ -3513,7 +3521,7 @@ export default function LandingPage() {
                             icon={<Phone size={18} />} 
                             label="Phone Number" 
                             placeholder="Enter your phone number" 
-                            type="tel" 
+                            type="text" 
                             value={signinPhone} 
                             onChange={setSigninPhone} 
                             required 
