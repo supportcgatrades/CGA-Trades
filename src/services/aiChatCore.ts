@@ -56,42 +56,14 @@ export interface AiStreamHandlers {
   signal?: AbortSignal;
 }
 
-const GEMINI_ENV_CANDIDATES = [
-  'GEMINI_API_KEY',
-  'GOOGLE_API_KEY',
-  'GOOGLE_GENERATIVE_AI_API_KEY',
-  'GOOGLE_GEMINI_API_KEY',
-] as const;
+export const AI_CHAT_BUILD_VERSION = 'cga-ai-chat-2026-11-28-v2';
 
 function makeCorrelationId(): string {
   return `ai_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function readServerEnvVar(name: string): string | undefined {
-  try {
-    const fromProcess = typeof process !== 'undefined' ? process.env?.[name] : undefined;
-    if (typeof fromProcess === 'string' && fromProcess.trim()) {
-      return fromProcess;
-    }
-  } catch {
-    // Ignore restricted process.env lookup
-  }
-
-  try {
-    const netlifyGlobal = (globalThis as any)?.Netlify;
-    const fromNetlify = netlifyGlobal?.env?.get?.(name);
-    if (typeof fromNetlify === 'string' && fromNetlify.trim()) {
-      return fromNetlify;
-    }
-  } catch {
-    // Ignore when Netlify global is unavailable
-  }
-
-  return undefined;
-}
-
 function normalizeEnvSecret(raw?: string): string {
-  if (!raw) return '';
+  if (typeof raw !== 'string') return '';
   const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
   if (
     !cleaned ||
@@ -104,51 +76,104 @@ function normalizeEnvSecret(raw?: string): string {
   return cleaned;
 }
 
-export function resolveGeminiRuntimeEnv(): {
+function readOptionalNetlifyEnv(varName: 'GEMINI_API_KEY' | 'GOOGLE_GEMINI_BASE_URL'): string | undefined {
+  try {
+    const netlifyObj = (globalThis as any)?.Netlify;
+    if (netlifyObj && typeof netlifyObj.env?.get === 'function') {
+      const value = netlifyObj.env.get(varName);
+      if (typeof value === 'string' && value.trim()) {
+        return value;
+      }
+    }
+  } catch {
+    // Standard Node / AWS Lambda Netlify Functions do not define globalThis.Netlify
+  }
+  return undefined;
+}
+
+export type EnvResolverMethod = 'process.env' | 'Netlify.env.get' | 'none';
+
+export function resolveGeminiRuntimeEnv(explicitProcessApiKey?: string): {
   apiKey: string;
-  detectedEnvVar: string | null;
+  resolverMethod: EnvResolverMethod;
+  detectedEnvVar: 'GEMINI_API_KEY' | null;
   gatewayBaseUrl: string | undefined;
   isNetlifyRuntime: boolean;
+  environment: string;
+  buildVersion: string;
 } {
-  let apiKey = '';
-  let detectedEnvVar: string | null = null;
+  // Use direct literal dot-notation access so esbuild and Netlify function analyzers detect GEMINI_API_KEY.
+  const processApiKey = normalizeEnvSecret(
+    explicitProcessApiKey ??
+      (typeof process !== 'undefined' && process.env ? process.env.GEMINI_API_KEY : undefined)
+  );
 
-  for (const varName of GEMINI_ENV_CANDIDATES) {
-    const val = normalizeEnvSecret(readServerEnvVar(varName));
-    if (val) {
-      apiKey = val;
-      detectedEnvVar = varName;
-      break;
+  let apiKey = '';
+  let resolverMethod: EnvResolverMethod = 'none';
+
+  if (processApiKey) {
+    apiKey = processApiKey;
+    resolverMethod = 'process.env';
+  } else {
+    const netlifyEnvKey = normalizeEnvSecret(readOptionalNetlifyEnv('GEMINI_API_KEY'));
+    if (netlifyEnvKey) {
+      apiKey = netlifyEnvKey;
+      resolverMethod = 'Netlify.env.get';
     }
   }
 
-  const rawBaseUrl = readServerEnvVar('GOOGLE_GEMINI_BASE_URL');
-  const gatewayBaseUrl = rawBaseUrl
-    ? rawBaseUrl.trim().replace(/^["']+|["']+$/g, '').trim()
-    : '';
+  const rawProcessBaseUrl =
+    typeof process !== 'undefined' && process.env ? process.env.GOOGLE_GEMINI_BASE_URL : undefined;
+  const gatewayBaseUrl =
+    normalizeEnvSecret(rawProcessBaseUrl) ||
+    normalizeEnvSecret(readOptionalNetlifyEnv('GOOGLE_GEMINI_BASE_URL')) ||
+    undefined;
 
+  const hasProcessEnv = typeof process !== 'undefined' && Boolean(process.env);
   const isNetlifyRuntime = Boolean(
-    readServerEnvVar('NETLIFY') ||
-      readServerEnvVar('AWS_LAMBDA_FUNCTION_NAME') ||
+    (hasProcessEnv && (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.DEPLOY_ID)) ||
       (globalThis as any)?.Netlify
   );
 
+  const environment =
+    normalizeEnvSecret(
+      hasProcessEnv
+        ? process.env.CONTEXT || process.env.NETLIFY_ENV || process.env.NODE_ENV
+        : undefined
+    ) || 'unknown';
+
+  const deployRef = normalizeEnvSecret(
+    hasProcessEnv ? process.env.DEPLOY_ID || process.env.COMMIT_REF : undefined
+  );
+  const buildVersion = deployRef
+    ? `${AI_CHAT_BUILD_VERSION}+${deployRef.slice(0, 12)}`
+    : AI_CHAT_BUILD_VERSION;
+
   return {
     apiKey,
-    detectedEnvVar,
-    gatewayBaseUrl: gatewayBaseUrl || undefined,
+    resolverMethod,
+    detectedEnvVar: apiKey ? 'GEMINI_API_KEY' : null,
+    gatewayBaseUrl,
     isNetlifyRuntime,
+    environment,
+    buildVersion,
   };
 }
 
-export function getGeminiHealthStatus(runtime: string) {
-  const env = resolveGeminiRuntimeEnv();
+export function getGeminiHealthStatus(backend: string, explicitProcessApiKey?: string) {
+  const env = resolveGeminiRuntimeEnv(explicitProcessApiKey);
+  const geminiKeyConfigured = Boolean(env.apiKey);
   return {
     ok: true,
     service: 'cga-ai-chat',
-    runtime,
-    geminiKeyConfigured: Boolean(env.apiKey),
-    detectedEnvVar: env.detectedEnvVar,
+    backend,
+    runtime: backend,
+    geminiKeyConfigured,
+    geminiKeyNonEmpty: geminiKeyConfigured,
+    resolverMethod: env.resolverMethod,
+    errorCategory: geminiKeyConfigured ? null : 'MISSING_API_KEY',
+    environment: env.environment,
+    buildVersion: env.buildVersion,
     gatewayConfigured: Boolean(env.gatewayBaseUrl),
     nodeVersion: typeof process !== 'undefined' ? process.version : 'unknown',
     timestamp: new Date().toISOString(),
@@ -483,7 +508,8 @@ export type PreparedAiChatResult =
 
 export function prepareAiChatInputs(
   payload: AiChatRequestPayload | null | undefined,
-  verifiedUid?: string
+  verifiedUid?: string,
+  explicitProcessApiKey?: string
 ): PreparedAiChatResult {
   const correlationId = makeCorrelationId();
   const body = payload && typeof payload === 'object' ? payload : {};
@@ -511,11 +537,13 @@ export function prepareAiChatInputs(
     };
   }
 
-  const env = resolveGeminiRuntimeEnv();
+  const env = resolveGeminiRuntimeEnv(explicitProcessApiKey);
   if (!env.apiKey || !env.detectedEnvVar) {
     console.error('[CGA AI]', {
       correlationId,
       runtime: env.isNetlifyRuntime ? 'netlify-function' : 'node-server',
+      environment: env.environment,
+      resolverMethod: env.resolverMethod,
       geminiKeyConfigured: false,
       detectedEnvVar: null,
       status: 503,
@@ -629,9 +657,10 @@ export function prepareAiChatInputs(
 
 export async function processAiChatRequest(
   payload: AiChatRequestPayload | null | undefined,
-  verifiedUid?: string
+  verifiedUid?: string,
+  explicitProcessApiKey?: string
 ): Promise<AiChatResult> {
-  const prep = prepareAiChatInputs(payload, verifiedUid);
+  const prep = prepareAiChatInputs(payload, verifiedUid, explicitProcessApiKey);
   if (prep.error || !prep.ready) {
     return {
       status: prep.error?.status || 400,

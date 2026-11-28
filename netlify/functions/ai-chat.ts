@@ -42,8 +42,11 @@ export const handler = async (
     };
   }
 
+  const runtimeGeminiApiKey =
+    typeof process !== 'undefined' && process.env ? process.env.GEMINI_API_KEY : undefined;
+
   if (method === 'GET') {
-    const health = getGeminiHealthStatus('netlify-function');
+    const health = getGeminiHealthStatus('netlify-function', runtimeGeminiApiKey);
     return {
       statusCode: 200,
       headers,
@@ -83,7 +86,7 @@ export const handler = async (
   }
 
   try {
-    const result = await processAiChatRequest(parsedBody);
+    const result = await processAiChatRequest(parsedBody, undefined, runtimeGeminiApiKey);
     return {
       statusCode: result.status,
       headers,

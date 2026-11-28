@@ -813,13 +813,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (!response.ok && (response.status === 502 || response.status === 503 || response.status === 504)) {
-        const retryResp = await fetchNonStreamFallback();
-        if (retryResp.ok) {
-          response = retryResp;
-        }
-      }
-
       if (!response.ok) {
         const rawErrText = await response.text().catch(() => '');
         let errPayload: any = {};
@@ -828,11 +821,40 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         } catch {
           errPayload = {};
         }
-        throw new Error(
-          errPayload?.message ||
-            errPayload?.error ||
-            `AI service unavailable (HTTP ${response.status}). Please try again.`
-        );
+        const errCat = String(errPayload?.errorCategory || '');
+        const isTransientHttp =
+          (response.status === 502 || response.status === 503 || response.status === 504) &&
+          errCat !== 'MISSING_API_KEY' &&
+          errCat !== 'INVALID_API_KEY' &&
+          errCat !== 'API_KEY_PERMISSION_DENIED';
+
+        if (isTransientHttp) {
+          const retryResp = await fetchNonStreamFallback();
+          if (retryResp.ok) {
+            response = retryResp;
+          } else {
+            const retryErrText = await retryResp.text().catch(() => '');
+            let retryPayload: any = {};
+            try {
+              retryPayload = retryErrText ? JSON.parse(retryErrText) : {};
+            } catch {
+              retryPayload = {};
+            }
+            throw new Error(
+              retryPayload?.message ||
+                retryPayload?.error ||
+                errPayload?.message ||
+                errPayload?.error ||
+                `AI service unavailable (HTTP ${retryResp.status}). Please try again.`
+            );
+          }
+        } else {
+          throw new Error(
+            errPayload?.message ||
+              errPayload?.error ||
+              `AI service unavailable (HTTP ${response.status}). Please try again.`
+          );
+        }
       }
 
       const data = await response.json().catch(() => ({}));
