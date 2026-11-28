@@ -653,7 +653,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         } catch {}
       }
 
-      const payloadBody = JSON.stringify({
+      const requestPayloadObj = {
         message: userText,
         userName: profile?.name || user?.displayName || undefined,
         interfaceMode: mode,
@@ -667,12 +667,38 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             senderType: m.senderType,
             text: m.text.trim(),
           })),
-      });
+      };
+
+      const fetchNonStreamFallback = async () => {
+        const nonStreamBody = JSON.stringify({ ...requestPayloadObj, stream: false });
+        const jsonHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(headers.Authorization ? { Authorization: headers.Authorization } : {}),
+        };
+        let res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: jsonHeaders,
+          body: nonStreamBody,
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (
+          !res.ok &&
+          (res.status === 404 || ct.includes('text/html') || !ct.includes('application/json'))
+        ) {
+          res = await fetch('/.netlify/functions/ai-chat', {
+            method: 'POST',
+            headers: jsonHeaders,
+            body: nonStreamBody,
+          });
+        }
+        return res;
+      };
 
       let response = await fetch('/api/ai/chat', {
         method: 'POST',
         headers,
-        body: payloadBody,
+        body: JSON.stringify(requestPayloadObj),
       });
 
       const initialContentType = response.headers.get('content-type') || '';
@@ -684,7 +710,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             !initialContentType.includes('text/event-stream')))
       ) {
         const nonStreamPayload = JSON.stringify({
-          ...JSON.parse(payloadBody),
+          ...requestPayloadObj,
           stream: false,
         });
         response = await fetch('/.netlify/functions/ai-chat', {
@@ -703,6 +729,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         const decoder = new TextDecoder();
         let buffer = '';
         let accumulated = '';
+        let streamTransientError: { status?: number; message?: string } | null = null;
         let doneResult: {
           text: string;
           reply: string;
@@ -736,6 +763,14 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
                 accumulated += evt.text;
                 onStreamDelta?.(accumulated);
               } else if (evt.type === 'error') {
+                const evtStatus = Number(evt.status || 500);
+                if (
+                  !accumulated.trim() &&
+                  (evtStatus === 502 || evtStatus === 503 || evtStatus === 504)
+                ) {
+                  streamTransientError = { status: evtStatus, message: evt.message };
+                  break;
+                }
                 throw new Error(evt.message || 'CGA AI Support failed to generate a reply.');
               } else if (evt.type === 'done') {
                 const finalText = validateSupportMessageText(
@@ -752,7 +787,9 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
                 };
               }
             }
+            if (streamTransientError) break;
           }
+          if (streamTransientError) break;
         }
 
         if (doneResult) {
@@ -767,7 +804,20 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             topicCategory: 'general',
           };
         }
-        throw new Error('CGA AI Support stream ended without a valid response.');
+
+        // One-shot non-stream recovery if stream failed transiently before delivering text
+        if (streamTransientError) {
+          response = await fetchNonStreamFallback();
+        } else {
+          response = await fetchNonStreamFallback();
+        }
+      }
+
+      if (!response.ok && (response.status === 502 || response.status === 503 || response.status === 504)) {
+        const retryResp = await fetchNonStreamFallback();
+        if (retryResp.ok) {
+          response = retryResp;
+        }
       }
 
       if (!response.ok) {

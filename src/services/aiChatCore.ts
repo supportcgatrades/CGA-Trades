@@ -361,14 +361,33 @@ function isQuotaExhaustedError(err: any): boolean {
 
 function isTransientRetryableError(err: any): boolean {
   if (isQuotaExhaustedError(err)) return false;
-  const msg = String(err?.message || '');
-  const code = Number(err?.status || 0);
+  const name = String(err?.name || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  const errCode = String(err?.code || '').toUpperCase();
+  const status = Number(err?.status || 0);
   return (
-    code === 503 ||
-    code === 504 ||
+    status === 408 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    name === 'aborterror' ||
+    name === 'timeouterror' ||
+    errCode === 'ETIMEDOUT' ||
+    errCode === 'ECONNRESET' ||
+    errCode === 'ECONNABORTED' ||
+    errCode === 'UND_ERR_CONNECT_TIMEOUT' ||
+    errCode === 'UND_ERR_HEADERS_TIMEOUT' ||
+    errCode === 'UND_ERR_BODY_TIMEOUT' ||
     msg.includes('"code":503') ||
-    msg.includes('UNAVAILABLE') ||
-    msg.toLowerCase().includes('timeout')
+    msg.includes('"code":504') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('etimedout') ||
+    msg.includes('aborted') ||
+    msg.includes('deadline') ||
+    msg.includes('fetch failed')
   );
 }
 
@@ -386,6 +405,66 @@ function isModelOrConfigFallbackError(err: any): boolean {
   );
 }
 
+function createGeminiClient(
+  apiKey: string,
+  gatewayBaseUrl: string | undefined,
+  timeoutMs: number
+): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      ...(gatewayBaseUrl ? { baseUrl: gatewayBaseUrl } : {}),
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+      timeout: timeoutMs,
+    },
+  });
+}
+
+async function withTimeoutDeadline<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  externalSignal?: AbortSignal
+): Promise<T> {
+  if (externalSignal?.aborted) {
+    const abortErr = new Error('Client request aborted');
+    abortErr.name = 'ClientAbortError';
+    throw abortErr;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+
+  const racePromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} timeout after ${timeoutMs}ms`);
+      err.name = 'TimeoutError';
+      (err as any).status = 504;
+      reject(err);
+    }, timeoutMs);
+
+    if (externalSignal) {
+      onAbort = () => {
+        const abortErr = new Error('Client request aborted');
+        abortErr.name = 'ClientAbortError';
+        reject(abortErr);
+      };
+      externalSignal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+
+  try {
+    return await Promise.race([promise, racePromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (externalSignal && onAbort) {
+      externalSignal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 export type PreparedAiChatResult =
   | { error: { status: number; body: AiChatErrorBody }; ready?: undefined }
   | {
@@ -394,10 +473,11 @@ export type PreparedAiChatResult =
         correlationId: string;
         detectedEnvVar: string;
         isNetlifyRuntime: boolean;
+        apiKey: string;
+        gatewayBaseUrl: string | undefined;
         trimmedMessage: string;
         systemInstruction: string;
         contents: Array<{ role: string; parts: Array<{ text: string }> }>;
-        ai: GoogleGenAI;
       };
     };
 
@@ -533,26 +613,16 @@ export function prepareAiChatInputs(
     },
   ];
 
-  const ai = new GoogleGenAI({
-    apiKey: env.apiKey,
-    httpOptions: {
-      ...(env.gatewayBaseUrl ? { baseUrl: env.gatewayBaseUrl } : {}),
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-      timeout: env.isNetlifyRuntime ? 8000 : 22000,
-    },
-  });
-
   return {
     ready: {
       correlationId,
       detectedEnvVar: env.detectedEnvVar,
       isNetlifyRuntime: env.isNetlifyRuntime,
+      apiKey: env.apiKey,
+      gatewayBaseUrl: env.gatewayBaseUrl,
       trimmedMessage,
       systemInstruction,
       contents,
-      ai,
     },
   };
 }
@@ -574,7 +644,8 @@ export async function processAiChatRequest(
   }
 
   const {
-    ai,
+    apiKey,
+    gatewayBaseUrl,
     contents,
     systemInstruction,
     trimmedMessage,
@@ -583,10 +654,21 @@ export async function processAiChatRequest(
     isNetlifyRuntime,
   } = prep.ready;
 
-  const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
-    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
-    { model: 'gemini-2.5-flash' },
+  const modelsToTry: Array<{
+    model: string;
+    thinkingLevel?: ThinkingLevel;
+    timeoutMs: number;
+  }> = [
+    {
+      model: 'gemini-4-hydrogen',
+      thinkingLevel: ThinkingLevel.LOW,
+      timeoutMs: isNetlifyRuntime ? 4500 : 11000,
+    },
+    {
+      model: 'gemini-3.1-flash-lite',
+      thinkingLevel: ThinkingLevel.MINIMAL,
+      timeoutMs: isNetlifyRuntime ? 4800 : 16000,
+    },
   ];
 
   let modelUsed = modelsToTry[0].model;
@@ -596,42 +678,47 @@ export async function processAiChatRequest(
     let lastError: any;
 
     for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
-      const { model, thinkingLevel } = modelsToTry[mIdx];
+      const { model, thinkingLevel, timeoutMs } = modelsToTry[mIdx];
       modelUsed = model;
       let shouldFallbackModel = false;
+      const ai = createGeminiClient(apiKey, gatewayBaseUrl, timeoutMs);
 
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          response = await ai.models.generateContent({
-            model,
-            contents,
-            config: {
-              systemInstruction,
-              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  reply: {
-                    type: Type.STRING,
-                    description:
-                      'Helpful, accurate, concise response grounded strictly in CGA platform facts.',
+          response = await withTimeoutDeadline(
+            ai.models.generateContent({
+              model,
+              contents,
+              config: {
+                systemInstruction,
+                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    reply: {
+                      type: Type.STRING,
+                      description:
+                        'Helpful, accurate, concise response grounded strictly in CGA platform facts.',
+                    },
+                    requestHumanAgent: {
+                      type: Type.BOOLEAN,
+                      description:
+                        'True only if the customer asks or needs to be transferred to a live human support agent/admin.',
+                    },
+                    topicCategory: {
+                      type: Type.STRING,
+                      description:
+                        'Short topic label such as investment_plans, withdrawals, deposits_payments, bonuses, verification, general, or live_support.',
+                    },
                   },
-                  requestHumanAgent: {
-                    type: Type.BOOLEAN,
-                    description:
-                      'True only if the customer asks or needs to be transferred to a live human support agent/admin.',
-                  },
-                  topicCategory: {
-                    type: Type.STRING,
-                    description:
-                      'Short topic label such as investment_plans, withdrawals, deposits_payments, bonuses, verification, general, or live_support.',
-                  },
+                  required: ['reply', 'requestHumanAgent', 'topicCategory'],
                 },
-                required: ['reply', 'requestHumanAgent', 'topicCategory'],
               },
-            },
-          });
+            }),
+            timeoutMs,
+            `generateContent(${model})`
+          );
           lastError = null;
           break;
         } catch (err: any) {
@@ -641,8 +728,8 @@ export async function processAiChatRequest(
             shouldFallbackModel = true;
             break;
           }
-          if (!hasNextModel && isTransientRetryableError(err) && attempt === 0) {
-            await new Promise((r) => setTimeout(r, 300));
+          if (!hasNextModel && isTransientRetryableError(err) && attempt === 0 && !isNetlifyRuntime) {
+            await new Promise((r) => setTimeout(r, 250));
             continue;
           }
           throw err;
@@ -749,7 +836,8 @@ export async function streamAiChatRequest(
   }
 
   const {
-    ai,
+    apiKey,
+    gatewayBaseUrl,
     contents,
     systemInstruction,
     trimmedMessage,
@@ -762,10 +850,24 @@ export async function streamAiChatRequest(
     `RESPONSE STREAMING FORMAT RULE: Output ONLY the helpful customer-facing response in clear, natural plain text with simple line breaks and bullet points (- or •). ` +
     `Do NOT return JSON, code fences, or ### markdown headings.`;
 
-  const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
-    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
-    { model: 'gemini-2.5-flash' },
+  const modelsToTry: Array<{
+    model: string;
+    thinkingLevel?: ThinkingLevel;
+    firstChunkTimeoutMs: number;
+    totalTimeoutMs: number;
+  }> = [
+    {
+      model: 'gemini-4-hydrogen',
+      thinkingLevel: ThinkingLevel.LOW,
+      firstChunkTimeoutMs: 11000,
+      totalTimeoutMs: 24000,
+    },
+    {
+      model: 'gemini-3.1-flash-lite',
+      thinkingLevel: ThinkingLevel.MINIMAL,
+      firstChunkTimeoutMs: 14000,
+      totalTimeoutMs: 24000,
+    },
   ];
 
   let modelUsed = modelsToTry[0].model;
@@ -775,24 +877,39 @@ export async function streamAiChatRequest(
     let lastError: any;
 
     for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
-      const { model, thinkingLevel } = modelsToTry[mIdx];
+      const { model, thinkingLevel, firstChunkTimeoutMs, totalTimeoutMs } = modelsToTry[mIdx];
       modelUsed = model;
       let shouldFallbackModel = false;
+      const ai = createGeminiClient(apiKey, gatewayBaseUrl, totalTimeoutMs);
 
       for (let attempt = 0; attempt < 2; attempt++) {
         if (handlers.signal?.aborted) return;
         try {
-          const stream = await ai.models.generateContentStream({
-            model,
-            contents,
-            config: {
-              systemInstruction: streamingInstruction,
-              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
-            },
-          });
+          const stream = await withTimeoutDeadline(
+            ai.models.generateContentStream({
+              model,
+              contents,
+              config: {
+                systemInstruction: streamingInstruction,
+                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+              },
+            }),
+            firstChunkTimeoutMs,
+            `generateContentStream(${model})`,
+            handlers.signal
+          );
 
-          for await (const chunk of stream) {
+          const iterator = stream[Symbol.asyncIterator]();
+          while (true) {
             if (handlers.signal?.aborted) return;
+            const nextStep = await withTimeoutDeadline(
+              iterator.next(),
+              fullText.length === 0 ? firstChunkTimeoutMs : 12000,
+              `streamChunk(${model})`,
+              handlers.signal
+            );
+            if (nextStep.done) break;
+            const chunk = nextStep.value;
             const piece = typeof chunk?.text === 'string' ? chunk.text : '';
             if (piece) {
               fullText += piece;
@@ -802,6 +919,7 @@ export async function streamAiChatRequest(
           lastError = null;
           break;
         } catch (err: any) {
+          if (err?.name === 'ClientAbortError' || handlers.signal?.aborted) return;
           lastError = err;
           const hasNextModel = mIdx < modelsToTry.length - 1;
           if (fullText.length === 0 && hasNextModel && isModelOrConfigFallbackError(err)) {
@@ -814,7 +932,7 @@ export async function streamAiChatRequest(
             isTransientRetryableError(err) &&
             attempt === 0
           ) {
-            await new Promise((r) => setTimeout(r, 300));
+            await new Promise((r) => setTimeout(r, 250));
             continue;
           }
           throw err;
