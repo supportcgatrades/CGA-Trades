@@ -5,11 +5,17 @@
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
-  included_files = ["src/data/cgaKnowledgeBase.ts", "src/services/aiChatCore.ts"]
+  included_files = ["src/data/cgaKnowledgeBase.ts", "src/services/aiChatCore.ts", "src/services/supportClosureCore.ts"]
 
 [[redirects]]
   from = "/api/ai/chat"
   to = "/.netlify/functions/ai-chat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/support/reconcile-sessions"
+  to = "/.netlify/functions/support-reconcile"
   status = 200
   force = true
 

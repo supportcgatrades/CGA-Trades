@@ -12,7 +12,16 @@ import { ROIEngine } from "./src/services/roiService.js";
 import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import fs from "fs";
-import { prepareAiChatInputs, processAiChatRequest, streamAiChatRequest } from "./src/services/aiChatCore.js";
+import {
+  getGeminiHealthStatus,
+  prepareAiChatInputs,
+  processAiChatRequest,
+  streamAiChatRequest,
+} from "./src/services/aiChatCore.js";
+import {
+  reconcileResolvedSupportTicketsViaAdminDb,
+  reconcileResolvedSupportTicketsWithToken,
+} from "./src/services/supportClosureCore.js";
 
 // --- VALIDATION SCHEMAS ---
 const SignupSchema = z.object({
@@ -674,7 +683,11 @@ async function startServer() {
     res.json({ status: "Aura Wealth API Core is live", timestamp: new Date().toISOString() });
   });
 
-  // --- AI SUPPORT PROXY (Gemini 4 Hydrogen, Grounded CGA Knowledge Base) ---
+  // --- AI SUPPORT PROXY (Gemini Grounded CGA Knowledge Base) ---
+  app.get("/api/ai/chat", (_req, res) => {
+    res.json(getGeminiHealthStatus("express-server"));
+  });
+
   app.post("/api/ai/chat", async (req, res) => {
     try {
       // Verify Firebase ID token if provided to trust identity status
@@ -758,6 +771,50 @@ async function startServer() {
       }
     }
   });
+
+  // --- SUPPORT SESSION 1-HOUR POST-COMPLETION CLOSURE RECONCILIATION ---
+  app.post("/api/support/reconcile-sessions", async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized: Missing Bearer token" });
+      }
+      const token = authHeader.split(" ")[1]?.trim();
+      if (!token) {
+        return res.status(401).json({ error: "Unauthorized: Empty Bearer token" });
+      }
+
+      const decoded = await admin.auth().verifyIdToken(token);
+      if (!decoded?.uid) {
+        return res.status(401).json({ error: "Unauthorized: Invalid token" });
+      }
+
+      const result = await reconcileResolvedSupportTicketsWithToken({
+        idToken: token,
+        uid: decoded.uid,
+        email: decoded.email || undefined,
+      });
+
+      return res.json({ ok: true, ...result });
+    } catch (err: any) {
+      return res.status(401).json({
+        error: "Support session reconciliation failed",
+        message: err?.message || "Unable to reconcile support sessions",
+      });
+    }
+  });
+
+  if (adminDb) {
+    let adminDbClosureSupported = true;
+    setInterval(() => {
+      if (!adminDbClosureSupported || !adminDb) return;
+      reconcileResolvedSupportTicketsViaAdminDb(adminDb).catch((err: any) => {
+        if (err?.code === 7 || String(err?.message || "").includes("PERMISSION_DENIED")) {
+          adminDbClosureSupported = false;
+        }
+      });
+    }, 60 * 1000);
+  }
 
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

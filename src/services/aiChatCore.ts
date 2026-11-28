@@ -15,16 +15,33 @@ export interface AiChatRequestPayload {
   stream?: unknown;
 }
 
+export type AiErrorCategory =
+  | 'MISSING_API_KEY'
+  | 'INVALID_API_KEY'
+  | 'API_KEY_PERMISSION_DENIED'
+  | 'UNSUPPORTED_MODEL'
+  | 'QUOTA_EXHAUSTED'
+  | 'RATE_LIMITED'
+  | 'UPSTREAM_TIMEOUT'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'MALFORMED_RESPONSE'
+  | 'INVALID_REQUEST'
+  | 'BACKEND_ERROR';
+
 export interface AiChatSuccessBody {
   text: string;
   reply: string;
   requestHumanAgent: boolean;
   topicCategory: string;
+  correlationId?: string;
 }
 
 export interface AiChatErrorBody {
   error: string;
   message: string;
+  errorCategory?: AiErrorCategory;
+  correlationId?: string;
+  geminiKeyConfigured?: boolean;
 }
 
 export interface AiChatResult {
@@ -37,6 +54,105 @@ export interface AiStreamHandlers {
   onDone: (result: AiChatSuccessBody) => void;
   onError: (status: number, message: string) => void;
   signal?: AbortSignal;
+}
+
+const GEMINI_ENV_CANDIDATES = [
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GOOGLE_GENERATIVE_AI_API_KEY',
+  'GOOGLE_GEMINI_API_KEY',
+] as const;
+
+function makeCorrelationId(): string {
+  return `ai_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function readServerEnvVar(name: string): string | undefined {
+  try {
+    const fromProcess = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+    if (typeof fromProcess === 'string' && fromProcess.trim()) {
+      return fromProcess;
+    }
+  } catch {
+    // Ignore restricted process.env lookup
+  }
+
+  try {
+    const netlifyGlobal = (globalThis as any)?.Netlify;
+    const fromNetlify = netlifyGlobal?.env?.get?.(name);
+    if (typeof fromNetlify === 'string' && fromNetlify.trim()) {
+      return fromNetlify;
+    }
+  } catch {
+    // Ignore when Netlify global is unavailable
+  }
+
+  return undefined;
+}
+
+function normalizeEnvSecret(raw?: string): string {
+  if (!raw) return '';
+  const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+  if (
+    !cleaned ||
+    cleaned === 'YOUR_GEMINI_API_KEY' ||
+    cleaned === 'undefined' ||
+    cleaned === 'null'
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+export function resolveGeminiRuntimeEnv(): {
+  apiKey: string;
+  detectedEnvVar: string | null;
+  gatewayBaseUrl: string | undefined;
+  isNetlifyRuntime: boolean;
+} {
+  let apiKey = '';
+  let detectedEnvVar: string | null = null;
+
+  for (const varName of GEMINI_ENV_CANDIDATES) {
+    const val = normalizeEnvSecret(readServerEnvVar(varName));
+    if (val) {
+      apiKey = val;
+      detectedEnvVar = varName;
+      break;
+    }
+  }
+
+  const rawBaseUrl = readServerEnvVar('GOOGLE_GEMINI_BASE_URL');
+  const gatewayBaseUrl = rawBaseUrl
+    ? rawBaseUrl.trim().replace(/^["']+|["']+$/g, '').trim()
+    : '';
+
+  const isNetlifyRuntime = Boolean(
+    readServerEnvVar('NETLIFY') ||
+      readServerEnvVar('AWS_LAMBDA_FUNCTION_NAME') ||
+      (globalThis as any)?.Netlify
+  );
+
+  return {
+    apiKey,
+    detectedEnvVar,
+    gatewayBaseUrl: gatewayBaseUrl || undefined,
+    isNetlifyRuntime,
+  };
+}
+
+export function getGeminiHealthStatus(runtime: string) {
+  const env = resolveGeminiRuntimeEnv();
+  return {
+    ok: true,
+    service: 'cga-ai-chat',
+    runtime,
+    geminiKeyConfigured: Boolean(env.apiKey),
+    detectedEnvVar: env.detectedEnvVar,
+    gatewayConfigured: Boolean(env.gatewayBaseUrl),
+    nodeVersion: typeof process !== 'undefined' ? process.version : 'unknown',
+    timestamp: new Date().toISOString(),
+  };
 }
 
 function extractRawResponseText(response: any): string {
@@ -102,7 +218,11 @@ function extractReplyFromModelOutput(rawText: string): {
   return { reply: '', requestHumanAgent: false, topicCategory: 'general' };
 }
 
-function cleanApiError(error: any): { status: number; message: string } {
+function cleanApiError(error: any): {
+  status: number;
+  message: string;
+  errorCategory: AiErrorCategory;
+} {
   let candidate = typeof error?.message === 'string' ? error.message.trim() : '';
   for (let depth = 0; depth < 3; depth++) {
     const startIdx = candidate.indexOf('{');
@@ -119,30 +239,91 @@ function cleanApiError(error: any): { status: number; message: string } {
     break;
   }
 
-  const status =
+  const lower = candidate.toLowerCase();
+  const rawStatus =
     typeof error?.status === 'number' && error.status >= 400 && error.status < 600
       ? error.status
-      : candidate.includes('RESOURCE_EXHAUSTED') || candidate.includes('quota')
-      ? 429
-      : 500;
+      : 0;
 
-  if (status === 429) {
+  if (
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key')
+  ) {
     return {
-      status: 429,
+      status: 401,
+      errorCategory: 'INVALID_API_KEY',
       message:
-        'CGA AI Support is temporarily at its API quota limit. Please check your Gemini API key quota or request a live customer support agent below.',
+        'The configured server GEMINI_API_KEY was rejected as invalid. Please verify the key value (with no extra spaces or quotes) and redeploy.',
     };
   }
-  if (status === 401 || status === 403) {
+
+  if (
+    rawStatus === 401 ||
+    rawStatus === 403 ||
+    lower.includes('permission_denied') ||
+    lower.includes('insufficient authentication')
+  ) {
     return {
-      status,
+      status: rawStatus === 401 ? 401 : 403,
+      errorCategory: 'API_KEY_PERMISSION_DENIED',
       message:
-        'Gemini API authorization failed. Please verify GEMINI_API_KEY in your server environment.',
+        'Gemini API access was denied for the configured key. Verify Generative Language API permissions and key restrictions for server calls.',
+    };
+  }
+
+  if (
+    rawStatus === 429 ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota')
+  ) {
+    const isRateLimit = lower.includes('rate limit') && !lower.includes('quota');
+    return {
+      status: 429,
+      errorCategory: isRateLimit ? 'RATE_LIMITED' : 'QUOTA_EXHAUSTED',
+      message:
+        'CGA AI Support is temporarily at its API quota or rate limit. Please try again shortly or ask to speak with a live support agent.',
+    };
+  }
+
+  if (rawStatus === 404 || lower.includes('not_found')) {
+    return {
+      status: 404,
+      errorCategory: 'UNSUPPORTED_MODEL',
+      message:
+        'The selected Gemini model is currently unavailable on the configured API key.',
+    };
+  }
+
+  if (
+    rawStatus === 504 ||
+    lower.includes('timeout') ||
+    lower.includes('etimedout') ||
+    lower.includes('aborted')
+  ) {
+    return {
+      status: 504,
+      errorCategory: 'UPSTREAM_TIMEOUT',
+      message: 'The AI service took too long to respond. Please try sending your message again.',
+    };
+  }
+
+  if (
+    rawStatus === 503 ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand')
+  ) {
+    return {
+      status: 503,
+      errorCategory: 'UPSTREAM_UNAVAILABLE',
+      message:
+        'Gemini AI is experiencing temporary high demand. Please retry in a few moments.',
     };
   }
 
   return {
-    status,
+    status: rawStatus || 500,
+    errorCategory: 'BACKEND_ERROR',
     message: candidate || 'Unable to process AI support request right now.',
   };
 }
@@ -186,7 +367,22 @@ function isTransientRetryableError(err: any): boolean {
     code === 503 ||
     code === 504 ||
     msg.includes('"code":503') ||
-    msg.includes('UNAVAILABLE')
+    msg.includes('UNAVAILABLE') ||
+    msg.toLowerCase().includes('timeout')
+  );
+}
+
+function isModelOrConfigFallbackError(err: any): boolean {
+  const code = Number(err?.status || 0);
+  const msg = String(err?.message || '').toLowerCase();
+  if (msg.includes('api_key_invalid') || msg.includes('api key not valid')) {
+    return false;
+  }
+  return (
+    code === 404 ||
+    isQuotaExhaustedError(err) ||
+    isTransientRetryableError(err) ||
+    (code === 400 && (msg.includes('thinking') || msg.includes('model')))
   );
 }
 
@@ -195,7 +391,9 @@ export type PreparedAiChatResult =
   | {
       error?: undefined;
       ready: {
-        apiKey: string;
+        correlationId: string;
+        detectedEnvVar: string;
+        isNetlifyRuntime: boolean;
         trimmedMessage: string;
         systemInstruction: string;
         contents: Array<{ role: string; parts: Array<{ text: string }> }>;
@@ -207,6 +405,7 @@ export function prepareAiChatInputs(
   payload: AiChatRequestPayload | null | undefined,
   verifiedUid?: string
 ): PreparedAiChatResult {
+  const correlationId = makeCorrelationId();
   const body = payload && typeof payload === 'object' ? payload : {};
   const {
     message,
@@ -225,19 +424,33 @@ export function prepareAiChatInputs(
         body: {
           error: 'Message is required',
           message: 'Please enter a valid non-empty message.',
+          errorCategory: 'INVALID_REQUEST',
+          correlationId,
         },
       },
     };
   }
 
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
+  const env = resolveGeminiRuntimeEnv();
+  if (!env.apiKey || !env.detectedEnvVar) {
+    console.error('[CGA AI]', {
+      correlationId,
+      runtime: env.isNetlifyRuntime ? 'netlify-function' : 'node-server',
+      geminiKeyConfigured: false,
+      detectedEnvVar: null,
+      status: 503,
+      errorCategory: 'MISSING_API_KEY',
+    });
     return {
       error: {
         status: 503,
         body: {
           error: 'AI service configuration missing',
-          message: 'GEMINI_API_KEY is not configured on the server.',
+          message:
+            'GEMINI_API_KEY is not configured in the server runtime environment. Confirm GEMINI_API_KEY includes Functions scope for Production in Netlify, then redeploy.',
+          errorCategory: 'MISSING_API_KEY',
+          correlationId,
+          geminiKeyConfigured: false,
         },
       },
     };
@@ -321,18 +534,21 @@ export function prepareAiChatInputs(
   ];
 
   const ai = new GoogleGenAI({
-    apiKey,
+    apiKey: env.apiKey,
     httpOptions: {
+      ...(env.gatewayBaseUrl ? { baseUrl: env.gatewayBaseUrl } : {}),
       headers: {
         'User-Agent': 'aistudio-build',
       },
-      timeout: 25000,
+      timeout: env.isNetlifyRuntime ? 8000 : 22000,
     },
   });
 
   return {
     ready: {
-      apiKey,
+      correlationId,
+      detectedEnvVar: env.detectedEnvVar,
+      isNetlifyRuntime: env.isNetlifyRuntime,
       trimmedMessage,
       systemInstruction,
       contents,
@@ -345,30 +561,44 @@ export async function processAiChatRequest(
   payload: AiChatRequestPayload | null | undefined,
   verifiedUid?: string
 ): Promise<AiChatResult> {
+  const prep = prepareAiChatInputs(payload, verifiedUid);
+  if (prep.error || !prep.ready) {
+    return {
+      status: prep.error?.status || 400,
+      body: prep.error?.body || {
+        error: 'Invalid request',
+        message: 'Invalid AI request payload.',
+        errorCategory: 'INVALID_REQUEST',
+      },
+    };
+  }
+
+  const {
+    ai,
+    contents,
+    systemInstruction,
+    trimmedMessage,
+    correlationId,
+    detectedEnvVar,
+    isNetlifyRuntime,
+  } = prep.ready;
+
+  const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+    { model: 'gemini-2.5-flash' },
+  ];
+
+  let modelUsed = modelsToTry[0].model;
+
   try {
-    const prep = prepareAiChatInputs(payload, verifiedUid);
-    if (prep.error || !prep.ready) {
-      return {
-        status: prep.error?.status || 400,
-        body: prep.error?.body || {
-          error: 'Invalid request',
-          message: 'Invalid AI request payload.',
-        },
-      };
-    }
-
-    const { ai, contents, systemInstruction, trimmedMessage } = prep.ready;
-
-    const modelsToTry: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
-      { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
-    ];
-
     let response: any;
     let lastError: any;
+
     for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
       const { model, thinkingLevel } = modelsToTry[mIdx];
-      let modelQuotaHit = false;
+      modelUsed = model;
+      let shouldFallbackModel = false;
 
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
@@ -377,7 +607,7 @@ export async function processAiChatRequest(
             contents,
             config: {
               systemInstruction,
-              thinkingConfig: { thinkingLevel },
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -406,18 +636,20 @@ export async function processAiChatRequest(
           break;
         } catch (err: any) {
           lastError = err;
-          if (isQuotaExhaustedError(err) && mIdx === 0) {
-            modelQuotaHit = true;
+          const hasNextModel = mIdx < modelsToTry.length - 1;
+          if (hasNextModel && isModelOrConfigFallbackError(err)) {
+            shouldFallbackModel = true;
             break;
           }
-          if (!isTransientRetryableError(err) || attempt === 1) {
-            throw err;
+          if (!hasNextModel && isTransientRetryableError(err) && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 300));
+            continue;
           }
-          await new Promise((r) => setTimeout(r, 400));
+          throw err;
         }
       }
 
-      if (!lastError || !modelQuotaHit) {
+      if (!lastError || !shouldFallbackModel) {
         break;
       }
     }
@@ -429,15 +661,24 @@ export async function processAiChatRequest(
     const extracted = extractReplyFromModelOutput(rawText);
 
     if (!extracted.reply) {
-      console.error('Gemini returned empty or unparseable response', {
+      console.error('[CGA AI]', {
+        correlationId,
+        runtime: isNetlifyRuntime ? 'netlify-function' : 'node-server',
+        geminiKeyConfigured: true,
+        detectedEnvVar,
+        modelUsed,
+        status: 502,
+        errorCategory: 'MALFORMED_RESPONSE',
         blockReason,
         finishReason,
-        hasRawText: Boolean(rawText),
       });
       return {
         status: 502,
         body: {
           error: 'Empty AI response',
+          errorCategory: 'MALFORMED_RESPONSE',
+          correlationId,
+          geminiKeyConfigured: true,
           message: blockReason
             ? 'Your question could not be processed automatically. Please rephrase or request a live agent.'
             : 'CGA AI Support did not receive a valid response. Please try again.',
@@ -450,6 +691,15 @@ export async function processAiChatRequest(
       extracted.requestHumanAgent || explicitHumanIntent
     );
 
+    console.info('[CGA AI]', {
+      correlationId,
+      runtime: isNetlifyRuntime ? 'netlify-function' : 'node-server',
+      geminiKeyConfigured: true,
+      detectedEnvVar,
+      modelUsed,
+      status: 200,
+    });
+
     return {
       status: 200,
       body: {
@@ -457,16 +707,28 @@ export async function processAiChatRequest(
         reply: extracted.reply,
         requestHumanAgent,
         topicCategory: extracted.topicCategory || inferTopicCategory(trimmedMessage),
+        correlationId,
       },
     };
   } catch (error: any) {
-    console.error('AI Chat Core Error:', error);
     const cleaned = cleanApiError(error);
+    console.error('[CGA AI]', {
+      correlationId,
+      runtime: isNetlifyRuntime ? 'netlify-function' : 'node-server',
+      geminiKeyConfigured: true,
+      detectedEnvVar,
+      modelUsed,
+      status: cleaned.status,
+      errorCategory: cleaned.errorCategory,
+    });
     return {
       status: cleaned.status,
       body: {
         error: 'AI processing failed',
         message: cleaned.message,
+        errorCategory: cleaned.errorCategory,
+        correlationId,
+        geminiKeyConfigured: true,
       },
     };
   }
@@ -477,33 +739,45 @@ export async function streamAiChatRequest(
   verifiedUid: string | undefined,
   handlers: AiStreamHandlers
 ): Promise<void> {
+  const prep = prepareAiChatInputs(payload, verifiedUid);
+  if (prep.error || !prep.ready) {
+    handlers.onError(
+      prep.error?.status || 400,
+      prep.error?.body?.message || 'Invalid AI request payload.'
+    );
+    return;
+  }
+
+  const {
+    ai,
+    contents,
+    systemInstruction,
+    trimmedMessage,
+    correlationId,
+    detectedEnvVar,
+  } = prep.ready;
+
+  const streamingInstruction =
+    `${systemInstruction}\n\n` +
+    `RESPONSE STREAMING FORMAT RULE: Output ONLY the helpful customer-facing response in clear, natural plain text with simple line breaks and bullet points (- or •). ` +
+    `Do NOT return JSON, code fences, or ### markdown headings.`;
+
+  const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+    { model: 'gemini-2.5-flash' },
+  ];
+
+  let modelUsed = modelsToTry[0].model;
+
   try {
-    const prep = prepareAiChatInputs(payload, verifiedUid);
-    if (prep.error || !prep.ready) {
-      handlers.onError(
-        prep.error?.status || 400,
-        prep.error?.body?.message || 'Invalid AI request payload.'
-      );
-      return;
-    }
-
-    const { ai, contents, systemInstruction, trimmedMessage } = prep.ready;
-    const streamingInstruction =
-      `${systemInstruction}\n\n` +
-      `RESPONSE STREAMING FORMAT RULE: Output ONLY the helpful customer-facing response in clear, natural plain text with simple line breaks and bullet points (- or •). ` +
-      `Do NOT return JSON, code fences, or ### markdown headings.`;
-
-    const modelsToTry: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
-      { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
-    ];
-
     let fullText = '';
     let lastError: any;
 
     for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
       const { model, thinkingLevel } = modelsToTry[mIdx];
-      let modelQuotaHit = false;
+      modelUsed = model;
+      let shouldFallbackModel = false;
 
       for (let attempt = 0; attempt < 2; attempt++) {
         if (handlers.signal?.aborted) return;
@@ -513,7 +787,7 @@ export async function streamAiChatRequest(
             contents,
             config: {
               systemInstruction: streamingInstruction,
-              thinkingConfig: { thinkingLevel },
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
             },
           });
 
@@ -529,18 +803,25 @@ export async function streamAiChatRequest(
           break;
         } catch (err: any) {
           lastError = err;
-          if (fullText.length === 0 && isQuotaExhaustedError(err) && mIdx === 0) {
-            modelQuotaHit = true;
+          const hasNextModel = mIdx < modelsToTry.length - 1;
+          if (fullText.length === 0 && hasNextModel && isModelOrConfigFallbackError(err)) {
+            shouldFallbackModel = true;
             break;
           }
-          if (fullText.length > 0 || !isTransientRetryableError(err) || attempt === 1) {
-            throw err;
+          if (
+            fullText.length === 0 &&
+            !hasNextModel &&
+            isTransientRetryableError(err) &&
+            attempt === 0
+          ) {
+            await new Promise((r) => setTimeout(r, 300));
+            continue;
           }
-          await new Promise((r) => setTimeout(r, 400));
+          throw err;
         }
       }
 
-      if (!lastError || !modelQuotaHit) {
+      if (!lastError || !shouldFallbackModel) {
         break;
       }
     }
@@ -557,17 +838,35 @@ export async function streamAiChatRequest(
       return;
     }
 
+    console.info('[CGA AI]', {
+      correlationId,
+      runtime: 'node-server-stream',
+      geminiKeyConfigured: true,
+      detectedEnvVar,
+      modelUsed,
+      status: 200,
+    });
+
     const requestHumanAgent = detectHumanAgentIntent(trimmedMessage);
     handlers.onDone({
       text: trimmedFinal,
       reply: trimmedFinal,
       requestHumanAgent,
       topicCategory: inferTopicCategory(trimmedMessage),
+      correlationId,
     });
   } catch (error: any) {
     if (handlers.signal?.aborted) return;
-    console.error('AI Stream Core Error:', error);
     const cleaned = cleanApiError(error);
+    console.error('[CGA AI]', {
+      correlationId,
+      runtime: 'node-server-stream',
+      geminiKeyConfigured: true,
+      detectedEnvVar,
+      modelUsed,
+      status: cleaned.status,
+      errorCategory: cleaned.errorCategory,
+    });
     handlers.onError(cleaned.status, cleaned.message);
   }
 }

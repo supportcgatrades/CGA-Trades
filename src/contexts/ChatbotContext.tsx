@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   collection,
   doc,
@@ -99,6 +100,12 @@ export interface SupportConversationTicket {
   lastSenderType?: SupportSenderType;
   unreadForAdmin?: boolean;
   unreadForUser?: boolean;
+  assignmentApprovalSeq?: number;
+  resolvedAt?: any;
+  resolvedAtMs?: number;
+  closeAfterMs?: number;
+  autoClosedAt?: any;
+  autoClosedAtMs?: number;
   created_at?: any;
   updated_at?: any;
 }
@@ -159,9 +166,51 @@ const GUEST_MESSAGES_KEY = 'cga_guest_chat_messages_v1';
 const GUEST_SESSION_KEY = 'cga_guest_session_id_v1';
 const GUEST_TICKET_KEY = 'cga_guest_escalated_ticket_v1';
 const GUEST_QUEUED_KEY = 'cga_guest_queued_v1';
+const ONE_HOUR_MS = 60 * 60 * 1000;
 
 const HANDOVER_CONNECTING_TEXT =
-  'Certainly! I am now connecting you to our live customer support team. Kindly hold on while we arrange your connection.';
+  'Your request has been received. You are now being connected to a live support agent. Kindly hold on while we arrange assistance for you.';
+
+export function sanitizePublicAgentName(name?: string | null): string | undefined {
+  const clean = (name || '').trim();
+  if (!clean || clean.toLowerCase().includes('cipher')) {
+    return undefined;
+  }
+  return clean;
+}
+
+export function isTicketClosedOrExpired(ticket?: SupportConversationTicket | null): boolean {
+  if (!ticket) return false;
+  const status = String(ticket.status || '').toLowerCase();
+  if (status === 'closed') return true;
+  if (status === 'resolved') {
+    const resolvedAtMs = Number(ticket.resolvedAtMs || toMillis(ticket.resolvedAt) || 0);
+    const rawCloseAfterMs = Number(ticket.closeAfterMs || 0);
+    const closeAfterMs =
+      rawCloseAfterMs > 0
+        ? rawCloseAfterMs
+        : resolvedAtMs > 0
+        ? resolvedAtMs + ONE_HOUR_MS
+        : 0;
+    if (closeAfterMs > 0 && Date.now() >= closeAfterMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isTicketActiveStatus(ticket?: SupportConversationTicket | null): boolean {
+  if (!ticket) return false;
+  const status = String(ticket.status || '').toLowerCase();
+  return (
+    status === 'open' ||
+    status === 'assigned' ||
+    status === 'queued' ||
+    status === 'reopened' ||
+    status === 'pending' ||
+    status === 'in-progress'
+  );
+}
 
 function toMillis(ts: any): number {
   if (!ts) return 0;
@@ -211,8 +260,19 @@ const ChatbotContext = createContext<ChatbotContextValue | undefined>(undefined)
 export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const { user, profile } = useAuth();
   const { mode } = useMode();
+  const location = useLocation();
+  const navigate = useNavigate();
 
-  const [isOpen, setIsOpen] = useState(false);
+  const isOpen = location.pathname === '/support-chat';
+  const returnPathRef = useRef<string>('/welcome');
+  const manualHistorySelectionRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (location.pathname !== '/support-chat') {
+      returnPathRef.current = `${location.pathname}${location.search}${location.hash}`;
+    }
+  }, [location.pathname, location.search, location.hash]);
+
   const [ticketHistory, setTicketHistory] = useState<SupportConversationTicket[]>([]);
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
   const [authMessages, setAuthMessages] = useState<SupportChatMessage[]>([]);
@@ -330,25 +390,30 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           if (isDraftNewChatRef.current) {
             return null;
           }
-          if (currentId && list.some((t) => t.id === currentId)) {
-            return currentId;
+          if (currentId) {
+            const matchedCurrent = list.find((t) => t.id === currentId);
+            if (matchedCurrent) {
+              if (manualHistorySelectionRef.current === currentId) {
+                return currentId;
+              }
+              if (!isTicketClosedOrExpired(matchedCurrent)) {
+                return currentId;
+              }
+            }
           }
           try {
-            const remembered = localStorage.getItem(`cga_active_chat_ticket_${user.uid}`);
-            if (remembered && list.some((t) => t.id === remembered)) {
-              return remembered;
+            const storageKey = `cga_active_chat_ticket_${user.uid}`;
+            const remembered = localStorage.getItem(storageKey);
+            if (remembered) {
+              const rememberedTicket = list.find((t) => t.id === remembered);
+              if (rememberedTicket && isTicketActiveStatus(rememberedTicket)) {
+                return remembered;
+              }
+              localStorage.removeItem(storageKey);
             }
           } catch {}
-          const activeOne = list.find(
-            (t) =>
-              t.status === 'assigned' ||
-              t.status === 'queued' ||
-              t.status === 'reopened' ||
-              t.status === 'open' ||
-              t.status === 'pending' ||
-              t.status === 'in-progress'
-          );
-          return activeOne?.id || list[0]?.id || null;
+          const activeOne = list.find((t) => isTicketActiveStatus(t));
+          return activeOne?.id || null;
         });
       },
       (err) => {
@@ -360,13 +425,57 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [user?.uid]);
 
-  // Remember selected ticket per user
+  // Remember active non-closed ticket per user
   useEffect(() => {
-    if (!user?.uid || !activeTicketId) return;
+    if (!user?.uid) return;
+    const storageKey = `cga_active_chat_ticket_${user.uid}`;
     try {
-      localStorage.setItem(`cga_active_chat_ticket_${user.uid}`, activeTicketId);
+      if (activeTicketId && activeTicket && isTicketActiveStatus(activeTicket)) {
+        localStorage.setItem(storageKey, activeTicketId);
+      } else if (!activeTicketId || isTicketClosedOrExpired(activeTicket)) {
+        localStorage.removeItem(storageKey);
+      }
     } catch {}
-  }, [user?.uid, activeTicketId]);
+  }, [user?.uid, activeTicketId, activeTicket]);
+
+  // Trigger backend reconciliation for resolved support sessions past 1 hour
+  useEffect(() => {
+    if (!user?.uid) return;
+    let cancelled = false;
+
+    const reconcileSessions = async () => {
+      try {
+        const token = await user.getIdToken();
+        if (!token || cancelled) return;
+        let res = await fetch('/api/support/reconcile-sessions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok && (res.status === 404 || ct.includes('text/html'))) {
+          await fetch('/.netlify/functions/support-reconcile', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+          });
+        }
+      } catch {
+        // Non-fatal background reconciliation
+      }
+    };
+
+    reconcileSessions();
+    const timer = setInterval(reconcileSessions, 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user, isOpen]);
 
   // Subscribe to messages of the active ticket
   useEffect(() => {
@@ -466,7 +575,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       isAssigned,
       position: isQueued && idx >= 0 ? idx + 1 : isQueued && waiting.length > 0 ? waiting.length : null,
       totalQueued: waiting.length,
-      assignedAgentName: activeTicket.assignedAgentName || undefined,
+      assignedAgentName: sanitizePublicAgentName(activeTicket.assignedAgentName),
     };
   }, [activeTicket, queueEntries, isAuthenticatedUser, guestIsQueued]);
 
@@ -569,15 +678,22 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       const initialContentType = response.headers.get('content-type') || '';
       if (
         !response.ok &&
-        (response.status === 404 || initialContentType.includes('text/html'))
+        (response.status === 404 ||
+          initialContentType.includes('text/html') ||
+          (!initialContentType.includes('application/json') &&
+            !initialContentType.includes('text/event-stream')))
       ) {
+        const nonStreamPayload = JSON.stringify({
+          ...JSON.parse(payloadBody),
+          stream: false,
+        });
         response = await fetch('/.netlify/functions/ai-chat', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             ...(headers.Authorization ? { Authorization: headers.Authorization } : {}),
           },
-          body: payloadBody,
+          body: nonStreamPayload,
         });
       }
 
@@ -655,9 +771,17 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!response.ok) {
-        const errPayload = await response.json().catch(() => ({}));
+        const rawErrText = await response.text().catch(() => '');
+        let errPayload: any = {};
+        try {
+          errPayload = rawErrText ? JSON.parse(rawErrText) : {};
+        } catch {
+          errPayload = {};
+        }
         throw new Error(
-          errPayload?.message || errPayload?.error || 'AI service request failed'
+          errPayload?.message ||
+            errPayload?.error ||
+            `AI service unavailable (HTTP ${response.status}). Please try again.`
         );
       }
 
@@ -809,6 +933,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       }
 
       isDraftNewChatRef.current = false;
+      manualHistorySelectionRef.current = null;
       setActiveTicketId(ticketId);
       return ticketId;
     },
@@ -922,15 +1047,15 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
 
-        const { position } = await fetchRealQueuePosition(ticketId);
+        const { position, totalQueued } = await fetchRealQueuePosition(ticketId);
         const queueText =
           typeof position === 'number' && position >= 1
-            ? `You have successfully been added to our live customer support queue. You are currently number ${position} in the queue. Your estimated waiting time is approximately ${Math.max(2, position * 3)} minutes. Thank you for your patience and understanding.`
-            : 'You have successfully been added to our live customer support queue. Our team has received your request and will connect with you as soon as an agent is available. Thank you for your patience and understanding.';
+            ? `You are currently in the support queue. Your position is #${position}${totalQueued > 1 ? ` of ${totalQueued}` : ''}. An agent will join this conversation as soon as one is available.`
+            : 'You are currently in the support queue. A support agent will connect with you as soon as one becomes available.';
 
         await appendAuthenticatedMessage(ticketId, {
           senderType: 'system',
-          senderName: 'CGA Support Queue',
+          senderName: 'CGA Support',
           text: queueText,
           markUnreadForAdmin: true,
         });
@@ -1269,8 +1394,12 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         }
 
         const ticketIdToUse = targetTicket?.id || resolvedTicketId!;
-        const isResolved =
-          targetTicket?.status === 'resolved' || targetTicket?.status === 'closed';
+        if (targetTicket && isTicketClosedOrExpired(targetTicket)) {
+          setChatError('This support conversation is closed. Start a new conversation to continue.');
+          setIsSending(false);
+          return;
+        }
+        const isResolved = targetTicket?.status === 'resolved';
         const isAssignedLiveAgent =
           !isResolved &&
           targetTicket?.status === 'assigned' &&
@@ -1427,6 +1556,10 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (activeTicket && isTicketClosedOrExpired(activeTicket)) {
+        setChatError('This support conversation is closed. Start a new conversation to speak with support.');
+        return;
+      }
       if (activeTicket && queueStatus.isAssigned) return;
       if (activeTicket && queueStatus.isQueued) return;
 
@@ -1484,7 +1617,9 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
   const openBankTransferSupport = useCallback(
     async (input: BankTransferSupportInput) => {
-      setIsOpen(true);
+      if (location.pathname !== '/support-chat') {
+        navigate('/support-chat');
+      }
 
       const fullName =
         profile?.name || user?.displayName || profile?.username || 'CGA Investor';
@@ -1572,7 +1707,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         setIsHandoverConnecting(false);
       }
     },
-    [user, profile, ticketHistory, createAuthenticatedTicket]
+    [user, profile, ticketHistory, createAuthenticatedTicket, location.pathname, navigate]
   );
 
   const startNewConversation = useCallback(async () => {
@@ -1593,6 +1728,10 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     }
 
     isDraftNewChatRef.current = true;
+    manualHistorySelectionRef.current = null;
+    try {
+      localStorage.removeItem(`cga_active_chat_ticket_${user.uid}`);
+    } catch {}
     setActiveTicketId(null);
     setAuthMessages([]);
     setWelcomeSessionNonce((n) => n + 1);
@@ -1601,6 +1740,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const selectTicket = useCallback(
     (ticketId: string) => {
       isDraftNewChatRef.current = false;
+      manualHistorySelectionRef.current = ticketId;
       clearChatError();
       setStreamingMessage(null);
       setActiveTicketId(ticketId);
@@ -1611,15 +1751,23 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const reopenTicket = useCallback(
     async (ticketId: string) => {
       if (!user?.uid) return;
+      const target = ticketHistory.find((t) => t.id === ticketId);
+      if (target && isTicketClosedOrExpired(target)) {
+        setChatError('Closed conversations cannot be reopened. Please start a new conversation.');
+        return;
+      }
       try {
         await updateDoc(doc(db, 'support_tickets', ticketId), {
           status: 'reopened',
           handlingMode: 'ai',
+          resolvedAt: null,
+          resolvedAtMs: null,
+          closeAfterMs: null,
           updated_at: serverTimestamp(),
         });
         await appendAuthenticatedMessage(ticketId, {
           senderType: 'system',
-          senderName: 'CGA Support System',
+          senderName: 'CGA Support',
           text: 'Conversation reopened. You can continue chatting with CGA AI Support or request a live agent.',
           markUnreadForAdmin: false,
         });
@@ -1627,12 +1775,32 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, 'support_tickets');
       }
     },
-    [user, appendAuthenticatedMessage]
+    [user, ticketHistory, appendAuthenticatedMessage]
   );
 
-  const openChat = useCallback(() => setIsOpen(true), []);
-  const closeChat = useCallback(() => setIsOpen(false), []);
-  const toggleChat = useCallback(() => setIsOpen((prev) => !prev), []);
+  const openChat = useCallback(() => {
+    if (location.pathname !== '/support-chat') {
+      navigate('/support-chat');
+    }
+  }, [location.pathname, navigate]);
+
+  const closeChat = useCallback(() => {
+    if (location.pathname !== '/support-chat') return;
+    const fallback = user?.uid ? '/home' : '/welcome';
+    const target =
+      returnPathRef.current && returnPathRef.current !== '/support-chat'
+        ? returnPathRef.current
+        : fallback;
+    navigate(target);
+  }, [location.pathname, navigate, user?.uid]);
+
+  const toggleChat = useCallback(() => {
+    if (location.pathname === '/support-chat') {
+      closeChat();
+    } else {
+      openChat();
+    }
+  }, [location.pathname, openChat, closeChat]);
 
   const messages = isAuthenticatedUser ? authMessages : guestMessages;
 

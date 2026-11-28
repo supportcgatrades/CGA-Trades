@@ -11,6 +11,7 @@ import {
   Send,
   ShieldCheck,
   User,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -22,12 +23,48 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { toast } from 'sonner';
-import { db } from '../../lib/firebase';
+import { auth, db } from '../../lib/firebase';
 import { cn } from '../../lib/utils';
 import {
   buildSupportMessageDoc,
   sanitizeFirestoreData,
 } from '../../utils/firestoreSupportUtils';
+
+export const FEMALE_SUPPORT_AGENTS = [
+  'Olivia',
+  'Sophia',
+  'Isabella',
+  'Amelia',
+  'Charlotte',
+  'Ava',
+  'Grace',
+  'Emily',
+  'Victoria',
+  'Chloe',
+] as const;
+
+export const MALE_SUPPORT_AGENTS = [
+  'Daniel',
+  'James',
+  'Michael',
+  'Ethan',
+  'Benjamin',
+] as const;
+
+export const SUPPORT_AGENT_NAMES: readonly string[] = [
+  ...FEMALE_SUPPORT_AGENTS,
+  ...MALE_SUPPORT_AGENTS,
+];
+
+function isValidSupportAgentName(name?: string | null): name is string {
+  return Boolean(name && SUPPORT_AGENT_NAMES.includes(name.trim()));
+}
+
+function sanitizeDisplayAgentName(name?: string | null): string | null {
+  const clean = (name || '').trim();
+  if (!clean || clean.toLowerCase().includes('cipher')) return null;
+  return clean;
+}
 
 type SupportFilterType =
   | 'all'
@@ -46,7 +83,6 @@ interface CipherCustomerSupportProps {
   seenSupportTicketIds: string[];
   setSeenSupportTicketIds: React.Dispatch<React.SetStateAction<string[]>>;
   adminUid?: string;
-  adminName?: string;
 }
 
 function toMs(val: any): number {
@@ -72,25 +108,80 @@ export default function CipherCustomerSupport({
   seenSupportTicketIds,
   setSeenSupportTicketIds,
   adminUid,
-  adminName = 'CGA Support Agent',
 }: CipherCustomerSupportProps) {
   const [filter, setFilter] = useState<SupportFilterType>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [transcript, setTranscript] = useState<any[]>([]);
   const [replyText, setReplyText] = useState('');
+  const [selectedAgentName, setSelectedAgentName] = useState<string>('');
+  const [isAssigningAgent, setIsAssigningAgent] = useState(false);
   const [isSendingReply, setIsSendingReply] = useState(false);
-  const transcriptEndRef = useRef<HTMLDivElement>(null);
+
+  const transcriptBoxRef = useRef<HTMLDivElement>(null);
+  const detailPanelRef = useRef<HTMLDivElement>(null);
 
   const liveTicket = useMemo(() => {
     if (!selectedSupportTicket) return null;
     return supportTickets.find((t) => t.id === selectedSupportTicket.id) || selectedSupportTicket;
   }, [supportTickets, selectedSupportTicket]);
 
+  const liveAssignedValidAgent = useMemo(() => {
+    if (!liveTicket?.assignedAgentName) return '';
+    return isValidSupportAgentName(liveTicket.assignedAgentName)
+      ? liveTicket.assignedAgentName.trim()
+      : '';
+  }, [liveTicket?.assignedAgentName]);
+
+  // Sync selector when switching tickets; never auto-pick random names or 'Cipher'
+  useEffect(() => {
+    if (!liveTicket?.id) {
+      setSelectedAgentName('');
+      return;
+    }
+    if (isValidSupportAgentName(liveTicket.assignedAgentName)) {
+      setSelectedAgentName(liveTicket.assignedAgentName.trim());
+    } else {
+      setSelectedAgentName('');
+    }
+  }, [liveTicket?.id, liveTicket?.assignedAgentName]);
+
+  // Periodically trigger backend reconciliation so completed/resolved chats close cleanly 1 hour after resolution
+  useEffect(() => {
+    let cancelled = false;
+    const triggerReconcile = async () => {
+      try {
+        const currentUser = auth.currentUser;
+        if (!currentUser) return;
+        const token = await currentUser.getIdToken();
+        if (!token || cancelled) return;
+        await fetch('/api/support/reconcile-sessions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+        }).catch(() => {});
+      } catch {
+        // Silent background reconcile failure
+      }
+    };
+
+    triggerReconcile();
+    const timer = setInterval(triggerReconcile, 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
   const matchedUserProfile = useMemo(() => {
     if (!liveTicket || liveTicket.isGuest) return null;
     return (
       users.find(
-        (u) => u.id === liveTicket.userId || u.uid === liveTicket.userId || (liveTicket.email && u.email === liveTicket.email)
+        (u) =>
+          u.id === liveTicket.userId ||
+          u.uid === liveTicket.userId ||
+          (liveTicket.email && u.email === liveTicket.email)
       ) || null
     );
   }, [liveTicket, users]);
@@ -120,8 +211,12 @@ export default function CipherCustomerSupport({
     return () => unsubscribe();
   }, [liveTicket?.id]);
 
+  // Keep transcript scrolled internally without scrolling the outer admin <main> viewport!
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const box = transcriptBoxRef.current;
+    if (box) {
+      box.scrollTop = box.scrollHeight;
+    }
   }, [transcript.length, liveTicket?.id]);
 
   const sortedTickets = useMemo(() => {
@@ -164,6 +259,7 @@ export default function CipherCustomerSupport({
         t.subject,
         t.message,
         t.lastMessage,
+        t.assignedAgentName,
         t.paymentContext?.planName,
         t.paymentContext?.transactionReference,
       ]
@@ -183,7 +279,11 @@ export default function CipherCustomerSupport({
       queued: supportTickets.filter((t) => t.status === 'queued' || t.handlingMode === 'queued')
         .length,
       active: supportTickets.filter(
-        (t) => t.status === 'open' || t.status === 'assigned' || t.status === 'reopened' || t.status === 'in-progress'
+        (t) =>
+          t.status === 'open' ||
+          t.status === 'assigned' ||
+          t.status === 'reopened' ||
+          t.status === 'in-progress'
       ).length,
       resolved: supportTickets.filter((t) => t.status === 'resolved' || t.status === 'closed')
         .length,
@@ -216,17 +316,50 @@ export default function CipherCustomerSupport({
     await setDoc(doc(db, 'support_tickets', ticketId, 'messages', msgId), payload);
   };
 
-  const handleAcceptAndAssign = async (ticket: any) => {
+  const handleApproveAndAssign = async (ticket: any) => {
+    if (!ticket?.id || isAssigningAgent) return;
+
+    if (!isValidSupportAgentName(selectedAgentName)) {
+      toast.error('Please select a support agent name before approving assignment.');
+      return;
+    }
+
+    const chosenAgent = selectedAgentName.trim();
+    const alreadySameAgentAssigned =
+      ticket.status === 'assigned' &&
+      ticket.handlingMode === 'human' &&
+      ticket.assignedAgentName === chosenAgent;
+
+    if (alreadySameAgentAssigned) {
+      toast.info(`${chosenAgent} is already assigned to this conversation.`);
+      return;
+    }
+
+    setIsAssigningAgent(true);
     try {
-      await updateDoc(doc(db, 'support_tickets', ticket.id), {
-        status: 'assigned',
-        handlingMode: 'human',
-        assignedAgentUid: adminUid || 'cipher_admin',
-        assignedAgentName: adminName,
-        unreadForAdmin: false,
-        unreadForUser: true,
-        updated_at: serverTimestamp(),
-      });
+      const nextSeq = Number(ticket.assignmentApprovalSeq || 0) + 1;
+      const welcomeText = `Thank you for contacting us. My name is ${chosenAgent}. How may I help you today?`;
+      // Deterministic ID ensures idempotent welcome delivery once per assignment approval
+      const welcomeMsgId = `assign_welcome_${ticket.id}_${nextSeq}_${chosenAgent.toLowerCase()}`;
+
+      await updateDoc(
+        doc(db, 'support_tickets', ticket.id),
+        sanitizeFirestoreData({
+          status: 'assigned',
+          handlingMode: 'human',
+          assignedAgentUid: adminUid || 'support_desk',
+          assignedAgentName: chosenAgent,
+          assignmentApprovalSeq: nextSeq,
+          lastMessage: welcomeText,
+          lastSenderType: 'admin',
+          unreadForAdmin: false,
+          unreadForUser: true,
+          closeAfterMs: null,
+          resolvedAtMs: null,
+          updated_at: serverTimestamp(),
+        })
+      );
+
       await setDoc(
         doc(db, 'support_queue', ticket.id),
         {
@@ -240,13 +373,26 @@ export default function CipherCustomerSupport({
         },
         { merge: true }
       );
-      await appendAdminSystemMessage(
-        ticket.id,
-        'You are now connected to our live customer support agent. You can continue chatting with our team here.'
+
+      const welcomePayload = buildSupportMessageDoc({
+        ticketId: ticket.id,
+        senderType: 'admin',
+        senderName: chosenAgent,
+        senderUid: adminUid || 'support_desk',
+        text: welcomeText,
+        createdAtSentinel: serverTimestamp(),
+      });
+
+      await setDoc(
+        doc(db, 'support_tickets', ticket.id, 'messages', welcomeMsgId),
+        welcomePayload
       );
-      toast.success('Ticket accepted and assigned to live support.');
+
+      toast.success(`Assignment approved: ${chosenAgent} is now handling this conversation.`);
     } catch (err: any) {
-      toast.error('Failed to assign ticket: ' + (err?.message || 'Unknown error'));
+      toast.error('Failed to assign agent: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsAssigningAgent(false);
     }
   };
 
@@ -257,13 +403,22 @@ export default function CipherCustomerSupport({
     systemNote?: string
   ) => {
     try {
+      const nowMs = Date.now();
       const payload: Record<string, any> = {
         status: nextStatus,
         unreadForAdmin: false,
         updated_at: serverTimestamp(),
       };
       if (nextHandlingMode) payload.handlingMode = nextHandlingMode;
-      if (nextStatus === 'resolved') payload.unreadForUser = true;
+      if (nextStatus === 'resolved') {
+        payload.unreadForUser = true;
+        payload.resolvedAt = serverTimestamp();
+        payload.resolvedAtMs = nowMs;
+        payload.closeAfterMs = nowMs + 60 * 60 * 1000;
+      } else if (nextStatus === 'reopened' || nextStatus === 'open') {
+        payload.resolvedAtMs = null;
+        payload.closeAfterMs = null;
+      }
 
       await updateDoc(doc(db, 'support_tickets', ticket.id), payload);
 
@@ -286,7 +441,11 @@ export default function CipherCustomerSupport({
       if (systemNote) {
         await appendAdminSystemMessage(ticket.id, systemNote);
       }
-      toast.success(`Updated status to ${nextStatus}`);
+      toast.success(
+        nextStatus === 'resolved'
+          ? 'Conversation marked resolved. It will automatically close 1 hour after resolution.'
+          : `Updated status to ${nextStatus}`
+      );
     } catch (err: any) {
       toast.error('Failed to update status: ' + (err?.message || 'Unknown error'));
     }
@@ -296,6 +455,22 @@ export default function CipherCustomerSupport({
     e.preventDefault();
     if (!liveTicket?.id || !replyText.trim() || isSendingReply) return;
 
+    if (liveTicket.status === 'closed') {
+      toast.error('This session is already closed.');
+      return;
+    }
+
+    const activeAgentName = liveAssignedValidAgent
+      ? liveAssignedValidAgent
+      : isValidSupportAgentName(selectedAgentName)
+      ? selectedAgentName.trim()
+      : null;
+
+    if (!activeAgentName) {
+      toast.error('Please select a support agent name and approve assignment first.');
+      return;
+    }
+
     const cleanReply = replyText.trim();
     setIsSendingReply(true);
     try {
@@ -303,8 +478,8 @@ export default function CipherCustomerSupport({
       const msgPayload = buildSupportMessageDoc({
         ticketId: liveTicket.id,
         senderType: 'admin',
-        senderName: adminName || 'CGA Support Agent',
-        senderUid: adminUid || 'cipher_admin',
+        senderName: activeAgentName,
+        senderUid: adminUid || 'support_desk',
         text: cleanReply,
         createdAtSentinel: serverTimestamp(),
       });
@@ -315,8 +490,8 @@ export default function CipherCustomerSupport({
         sanitizeFirestoreData({
           status: 'assigned',
           handlingMode: 'human',
-          assignedAgentUid: adminUid || 'cipher_admin',
-          assignedAgentName: adminName || 'CGA Support Agent',
+          assignedAgentUid: adminUid || 'support_desk',
+          assignedAgentName: activeAgentName,
           lastMessage: msgPayload.text,
           lastSenderType: 'admin',
           unreadForAdmin: false,
@@ -340,13 +515,20 @@ export default function CipherCustomerSupport({
       );
 
       setReplyText('');
-      toast.success('Reply delivered to customer');
+      toast.success(`Reply delivered as ${activeAgentName}`);
     } catch (err: any) {
       toast.error('Failed to send reply: ' + (err?.message || 'Unknown error'));
     } finally {
       setIsSendingReply(false);
     }
   };
+
+  const isSelectedAlreadyApprovedForCurrentChoice =
+    Boolean(liveTicket) &&
+    liveTicket.status === 'assigned' &&
+    liveTicket.handlingMode === 'human' &&
+    isValidSupportAgentName(selectedAgentName) &&
+    liveTicket.assignedAgentName === selectedAgentName.trim();
 
   return (
     <div className="space-y-6">
@@ -357,7 +539,7 @@ export default function CipherCustomerSupport({
             <Headset size={18} /> Customer Support & Live Chat Desk
           </h3>
           <p className="text-[11px] text-aura-muted font-medium">
-            Manage AI handovers, queued live support chats, bank transfer account detail requests, and user tickets in real time.
+            Review live queues, select and approve an agent identity, reply to customers in real time, and resolve conversations.
           </p>
         </div>
 
@@ -375,7 +557,7 @@ export default function CipherCustomerSupport({
             <span className="text-lg font-black text-rose-400 font-mono">{counts.active}</span>
           </div>
           <div className="px-4 py-2 bg-white/5 border border-white/10 rounded-2xl">
-            <span className="text-[9px] font-black uppercase tracking-widest text-white/50 block">Resolved</span>
+            <span className="text-[9px] font-black uppercase tracking-widest text-white/50 block">Resolved / Closed</span>
             <span className="text-lg font-black text-blue-400 font-mono">{counts.resolved}</span>
           </div>
         </div>
@@ -392,7 +574,7 @@ export default function CipherCustomerSupport({
               { id: 'open', label: 'Open' },
               { id: 'assigned', label: 'Assigned' },
               { id: 'pending', label: 'Pending' },
-              { id: 'resolved', label: 'Resolved' },
+              { id: 'resolved', label: 'Resolved / Closed' },
             ] as { id: SupportFilterType; label: string }[]
           ).map((item) => (
             <button
@@ -417,7 +599,7 @@ export default function CipherCustomerSupport({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search name, email, ID, reference..."
+            placeholder="Search name, email, agent, ID..."
             className="w-full pl-9 pr-4 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder:text-white/35 outline-none focus:border-aura-lime"
           />
         </div>
@@ -467,6 +649,7 @@ export default function CipherCustomerSupport({
                 const isSelected = liveTicket?.id === ticket.id;
                 const displayName =
                   ticket.name || ticket.guestName || ticket.username || 'CGA Customer';
+                const publicAssignedName = sanitizeDisplayAgentName(ticket.assignedAgentName);
 
                 return (
                   <button
@@ -512,7 +695,9 @@ export default function CipherCustomerSupport({
                       <span
                         className={cn(
                           'text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0',
-                          ticket.status === 'resolved' || ticket.status === 'closed'
+                          ticket.status === 'closed'
+                            ? 'bg-slate-500/20 text-slate-300 border-slate-500/30'
+                            : ticket.status === 'resolved'
                             ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                             : ticket.status === 'assigned'
                             ? 'bg-blue-500/15 text-blue-400 border-blue-500/30'
@@ -536,11 +721,11 @@ export default function CipherCustomerSupport({
                         </span>
                         <span>•</span>
                         <span className="truncate">{ticket.country || 'Global'}</span>
-                        {ticket.lastSenderType && (
+                        {publicAssignedName && (
                           <>
                             <span>•</span>
-                            <span className="uppercase font-black text-white/60">
-                              Last: {ticket.lastSenderType}
+                            <span className="text-blue-300 font-bold truncate">
+                              Agent: {publicAssignedName}
                             </span>
                           </>
                         )}
@@ -557,7 +742,7 @@ export default function CipherCustomerSupport({
         </div>
 
         {/* Right Detail & Live Chat Workspace */}
-        <div className="xl:col-span-7">
+        <div ref={detailPanelRef} className="xl:col-span-7">
           {liveTicket ? (
             <div className="bg-white/5 border border-white/10 rounded-[32px] p-5 lg:p-6 space-y-5 backdrop-blur-xl">
               {/* Top Ticket Bar */}
@@ -569,6 +754,9 @@ export default function CipherCustomerSupport({
                     </span>
                     <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-aura-lime">
                       Mode: {liveTicket.handlingMode || 'ticket'}
+                    </span>
+                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-white/85">
+                      Status: {liveTicket.status || 'open'}
                     </span>
                   </div>
                   <h3 className="text-base font-black text-white">
@@ -623,10 +811,16 @@ export default function CipherCustomerSupport({
                       {liveTicket.paymentContext.currency || 'USD'}
                     </p>
                     <p className="text-white/85">
-                      Plan / Purpose: <span className="font-bold">{liveTicket.paymentContext.planName || 'Account Funding'}</span>
+                      Plan / Purpose:{' '}
+                      <span className="font-bold">
+                        {liveTicket.paymentContext.planName || 'Account Funding'}
+                      </span>
                     </p>
                     <p className="text-white/75">
-                      Flow: <span className="uppercase font-bold">{liveTicket.paymentContext.flowType || 'invest'}</span>
+                      Flow:{' '}
+                      <span className="uppercase font-bold">
+                        {liveTicket.paymentContext.flowType || 'invest'}
+                      </span>
                     </p>
                     {liveTicket.paymentContext.transactionReference && (
                       <p className="text-white/75 font-mono text-[11px]">
@@ -643,32 +837,116 @@ export default function CipherCustomerSupport({
                       Created: <span className="font-mono">{formatDateLabel(liveTicket.created_at)}</span>
                     </p>
                     <p className="text-white/75">
-                      Updated: <span className="font-mono">{formatDateLabel(liveTicket.updated_at || liveTicket.created_at)}</span>
+                      Updated:{' '}
+                      <span className="font-mono">
+                        {formatDateLabel(liveTicket.updated_at || liveTicket.created_at)}
+                      </span>
                     </p>
-                    {liveTicket.assignedAgentName && (
+                    {liveAssignedValidAgent && (
                       <p className="text-emerald-400 font-bold">
-                        Assigned Agent: {liveTicket.assignedAgentName}
+                        Assigned Agent: {liveAssignedValidAgent}
+                      </p>
+                    )}
+                    {liveTicket.status === 'resolved' && liveTicket.closeAfterMs && (
+                      <p className="text-amber-300 text-[11px]">
+                        Auto-closes at:{' '}
+                        <span className="font-mono">{formatDateLabel(liveTicket.closeAfterMs)}</span>
+                      </p>
+                    )}
+                    {liveTicket.status === 'closed' && (
+                      <p className="text-slate-300 text-[11px]">
+                        Closed:{' '}
+                        <span className="font-mono">
+                          {formatDateLabel(liveTicket.autoClosedAtMs || liveTicket.autoClosedAt)}
+                        </span>
                       </p>
                     )}
                   </div>
                 )}
               </div>
 
+              {/* Explicit Agent Identity Selection & Assignment Approval */}
+              <div className="p-4 rounded-2xl bg-black/35 border border-white/10 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <UserCheck size={14} className="text-aura-lime" />
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white">
+                      Assign Live Support Agent Identity
+                    </span>
+                  </div>
+                  {liveAssignedValidAgent ? (
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-500/20 border border-blue-500/30 text-blue-300">
+                      Active Agent: {liveAssignedValidAgent}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                      Unassigned — Select & Approve Required
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <select
+                    aria-label="Select Support Agent Name"
+                    value={selectedAgentName}
+                    onChange={(e) => setSelectedAgentName(e.target.value)}
+                    disabled={liveTicket.status === 'closed' || isAssigningAgent}
+                    className="flex-1 bg-white/5 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-white outline-none focus:border-aura-lime"
+                  >
+                    <option value="">Select support agent name...</option>
+                    <optgroup label="Female Agents">
+                      {FEMALE_SUPPORT_AGENTS.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Male Agents">
+                      {MALE_SUPPORT_AGENTS.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => handleApproveAndAssign(liveTicket)}
+                    disabled={
+                      liveTicket.status === 'closed' ||
+                      !isValidSupportAgentName(selectedAgentName) ||
+                      isAssigningAgent ||
+                      isSelectedAlreadyApprovedForCurrentChoice
+                    }
+                    className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                  >
+                    <ShieldCheck size={14} />
+                    <span>
+                      {isAssigningAgent
+                        ? 'Approving...'
+                        : isSelectedAlreadyApprovedForCurrentChoice
+                        ? `Assigned (${selectedAgentName})`
+                        : 'Approve & Assign Agent'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
               {/* Action Controls */}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => handleAcceptAndAssign(liveTicket)}
-                  className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ShieldCheck size={13} /> Accept & Assign
-                </button>
-                <button
-                  type="button"
                   onClick={() =>
-                    handleUpdateTicketState(liveTicket, 'pending', undefined, 'Ticket marked as Pending review.')
+                    handleUpdateTicketState(
+                      liveTicket,
+                      'pending',
+                      undefined,
+                      'Ticket marked as Pending review.'
+                    )
                   }
-                  className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                  disabled={liveTicket.status === 'closed'}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 border border-amber-500/30 text-amber-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                 >
                   <Clock size={13} /> Pending
                 </button>
@@ -682,7 +960,8 @@ export default function CipherCustomerSupport({
                       'This support conversation has been marked Resolved by CGA Support.'
                     )
                   }
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                  disabled={liveTicket.status === 'closed'}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                 >
                   <CheckCircle size={13} /> Resolve
                 </button>
@@ -710,14 +989,18 @@ export default function CipherCustomerSupport({
                       'Live agent handed conversation back to CGA AI Support.'
                     )
                   }
-                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-aura-lime text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                  disabled={liveTicket.status === 'closed'}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-40 text-aura-lime text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                 >
                   <Bot size={13} /> Return to AI
                 </button>
               </div>
 
               {/* Transcript Window */}
-              <div className="bg-black/40 border border-white/10 rounded-2xl p-4 h-[340px] overflow-y-auto space-y-3">
+              <div
+                ref={transcriptBoxRef}
+                className="bg-black/40 border border-white/10 rounded-2xl p-4 h-[340px] overflow-y-auto space-y-3"
+              >
                 {transcript.length === 0 ? (
                   <div className="space-y-3">
                     <div className="p-4 rounded-2xl bg-white/5 border border-white/10 text-xs text-slate-200 whitespace-pre-wrap">
@@ -742,6 +1025,10 @@ export default function CipherCustomerSupport({
                     const isAdmin = msg.senderType === 'admin';
                     const isSystem = msg.senderType === 'system';
                     const isAi = msg.senderType === 'ai';
+                    const displayAdminSender =
+                      sanitizeDisplayAgentName(msg.senderName) ||
+                      liveAssignedValidAgent ||
+                      'Support Agent';
 
                     if (isSystem) {
                       return (
@@ -765,7 +1052,7 @@ export default function CipherCustomerSupport({
                           {isAdmin ? (
                             <>
                               <Headset size={11} className="text-blue-400" />
-                              <span className="text-blue-400">{msg.senderName || 'CGA Agent'}</span>
+                              <span className="text-blue-400">{displayAdminSender}</span>
                             </>
                           ) : isAi ? (
                             <>
@@ -797,7 +1084,6 @@ export default function CipherCustomerSupport({
                     );
                   })
                 )}
-                <div ref={transcriptEndRef} />
               </div>
 
               {/* Admin Real-Time Reply Composer */}
@@ -806,12 +1092,24 @@ export default function CipherCustomerSupport({
                   type="text"
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Write a real-time support reply (or send official bank transfer details)..."
-                  className="flex-1 bg-black/40 border border-white/15 rounded-2xl px-4 py-3 text-xs text-white placeholder:text-white/35 outline-none focus:border-aura-lime"
+                  disabled={liveTicket.status === 'closed'}
+                  placeholder={
+                    liveTicket.status === 'closed'
+                      ? 'Conversation is closed (read-only history)...'
+                      : liveAssignedValidAgent
+                      ? `Reply as ${liveAssignedValidAgent}...`
+                      : 'Select an agent name & approve assignment first...'
+                  }
+                  className="flex-1 bg-black/40 border border-white/15 rounded-2xl px-4 py-3 text-xs text-white placeholder:text-white/35 outline-none focus:border-aura-lime disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={!replyText.trim() || isSendingReply}
+                  disabled={
+                    liveTicket.status === 'closed' ||
+                    !replyText.trim() ||
+                    isSendingReply ||
+                    (!liveAssignedValidAgent && !isValidSupportAgentName(selectedAgentName))
+                  }
                   className="px-5 py-3 rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 cursor-pointer shrink-0"
                 >
                   <Send size={14} />

@@ -245,27 +245,44 @@ service cloud.firestore {
         isSignedIn() &&
         resource.data.userId == request.auth.uid &&
         incoming().userId == resource.data.userId &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'status',
-          'handlingMode',
-          'queueEntryTime',
-          'lastMessage',
-          'lastSenderType',
-          'unreadForAdmin',
-          'unreadForUser',
-          'paymentContext',
-          'bankTransferRequest',
-          'category',
-          'updated_at'
-        ]) &&
+        existing().status != 'closed' &&
         (
           (
-            incoming().status in ['open', 'queued', 'reopened'] &&
-            incoming().get('handlingMode', existing().get('handlingMode', 'ai')) in ['ai', 'queued']
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'handlingMode',
+              'queueEntryTime',
+              'lastMessage',
+              'lastSenderType',
+              'unreadForAdmin',
+              'unreadForUser',
+              'paymentContext',
+              'bankTransferRequest',
+              'category',
+              'closeAfterMs',
+              'updated_at'
+            ]) &&
+            (
+              (
+                incoming().status in ['open', 'queued', 'reopened'] &&
+                incoming().get('handlingMode', existing().get('handlingMode', 'ai')) in ['ai', 'queued']
+              ) ||
+              (
+                incoming().status == existing().status &&
+                incoming().get('handlingMode', '') == existing().get('handlingMode', '')
+              )
+            )
           ) ||
           (
-            incoming().status == existing().status &&
-            incoming().get('handlingMode', '') == existing().get('handlingMode', '')
+            existing().status == 'resolved' &&
+            existing().get('resolvedAtMs', 0) is int &&
+            existing().get('resolvedAtMs', 0) > 0 &&
+            existing().get('closeAfterMs', 0) is int &&
+            existing().get('closeAfterMs', 0) >= existing().get('resolvedAtMs', 0) + 3600000 &&
+            request.time.toMillis() >= existing().get('closeAfterMs', 0) &&
+            incoming().status == 'closed' &&
+            incoming().get('autoClosedAtMs', 0) is int &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'autoClosedAt', 'autoClosedAtMs', 'updated_at'])
           )
         )
       );
@@ -292,14 +309,19 @@ service cloud.firestore {
           (
             isCipher() ||
             (
-              isSignedIn() &&
-              get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
-              incoming().senderType in ['user', 'ai', 'system']
-            ) ||
-            (
-              get(/databases/$(database)/documents/support_tickets/$(id)).data.get('isGuest', false) == true &&
-              incoming().senderType in ['user', 'system'] &&
-              incoming().get('guestSessionId', '') == get(/databases/$(database)/documents/support_tickets/$(id)).data.get('guestSessionId', '')
+              get(/databases/$(database)/documents/support_tickets/$(id)).data.status != 'closed' &&
+              (
+                (
+                  isSignedIn() &&
+                  get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
+                  incoming().senderType in ['user', 'ai', 'system']
+                ) ||
+                (
+                  get(/databases/$(database)/documents/support_tickets/$(id)).data.get('isGuest', false) == true &&
+                  incoming().senderType in ['user', 'system'] &&
+                  incoming().get('guestSessionId', '') == get(/databases/$(database)/documents/support_tickets/$(id)).data.get('guestSessionId', '')
+                )
+              )
             )
           );
         allow update, delete: if isCipher();

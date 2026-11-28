@@ -1,4 +1,7 @@
-import { processAiChatRequest } from '../../src/services/aiChatCore';
+import {
+  getGeminiHealthStatus,
+  processAiChatRequest,
+} from '../../src/services/aiChatCore';
 
 interface NetlifyFunctionEvent {
   httpMethod?: string;
@@ -19,7 +22,7 @@ function buildCorsHeaders(reqHeaders?: Record<string, string | undefined>): Reco
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     Vary: 'Origin',
   };
@@ -39,13 +42,22 @@ export const handler = async (
     };
   }
 
+  if (method === 'GET') {
+    const health = getGeminiHealthStatus('netlify-function');
+    return {
+      statusCode: 200,
+      headers,
+      body: JSON.stringify(health),
+    };
+  }
+
   if (method !== 'POST') {
     return {
       statusCode: 405,
       headers,
       body: JSON.stringify({
         error: 'Method not allowed',
-        message: 'Only POST requests are supported.',
+        message: 'Only GET health checks and POST chat requests are supported.',
       }),
     };
   }
@@ -64,15 +76,29 @@ export const handler = async (
         body: JSON.stringify({
           error: 'Invalid JSON body',
           message: 'Request payload must be valid JSON.',
+          errorCategory: 'INVALID_REQUEST',
         }),
       };
     }
   }
 
-  const result = await processAiChatRequest(parsedBody);
-  return {
-    statusCode: result.status,
-    headers,
-    body: JSON.stringify(result.body),
-  };
+  try {
+    const result = await processAiChatRequest(parsedBody);
+    return {
+      statusCode: result.status,
+      headers,
+      body: JSON.stringify(result.body),
+    };
+  } catch (err: any) {
+    console.error('[CGA AI Netlify Function] Unexpected failure:', err?.message || err);
+    return {
+      statusCode: 500,
+      headers,
+      body: JSON.stringify({
+        error: 'AI processing failed',
+        message: 'Unexpected server error while processing your message.',
+        errorCategory: 'BACKEND_ERROR',
+      }),
+    };
+  }
 };

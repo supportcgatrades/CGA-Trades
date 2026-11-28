@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Users, 
@@ -853,6 +853,7 @@ function StatCard({ label, value, icon: Icon, color, onClick }: { label: string,
 export default function CipherAdmin() {
   const { user, profile, logout, plans, isCipher: authIsCipher } = useAuth();
   const navigate = useNavigate();
+  const mainScrollRef = useRef<HTMLElement>(null);
   const [activeTab, setActiveTab] = useState<'canalytics' | 'cdeposits' | 'cwithdrawals' | 'cinvestments' | 'cuser' | 'cinactiveusers' | 'ckycs' | 'csecurity' | 'cplans' | 'cui_editor' | 'cnewsletter' | 'cnotifications' | 'ctransactions' | 'csettings' | 'cadverts' | 'ctwn_token' | 'csupport_tickets' | 'cmining' | 'caimarketplace'>('canalytics');
   const [isMobileAdminMenuOpen, setIsMobileAdminMenuOpen] = useState(false);
   const [initialUsersCount, setInitialUsersCount] = useState<number | null>(null);
@@ -2485,9 +2486,23 @@ export default function CipherAdmin() {
     setAdvIsActive(true);
   };
 
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+  }, [activeTab, isDetailView]);
+
   const handleTabChange = (tab: any) => {
     setActiveTab(tab);
     setIsDetailView(false);
+    setIsMobileAdminMenuOpen(false);
+    requestAnimationFrame(() => {
+      mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      }
+    });
     if (profile?.uid) {
       logAudit(profile.uid, 'admin_tab_navigate', { tab });
     }
@@ -2889,7 +2904,7 @@ export default function CipherAdmin() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-6 lg:p-12 pt-24 lg:pt-12 overflow-y-auto max-h-screen">
+      <main ref={mainScrollRef} className="flex-1 min-w-0 p-6 lg:p-12 pt-24 lg:pt-12 overflow-y-auto max-h-screen">
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-12">
           <div>
             <h1 className="text-4xl lg:text-3xl font-black tracking-[-0.05em] leading-[0.85] text-white font-serif italic mb-2 capitalize">
@@ -4774,7 +4789,6 @@ export default function CipherAdmin() {
             seenSupportTicketIds={seenSupportTicketIds}
             setSeenSupportTicketIds={setSeenSupportTicketIds}
             adminUid={user?.uid}
-            adminName={profile?.name || 'CGA Support Agent'}
           />
         )}
 

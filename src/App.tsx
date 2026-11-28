@@ -163,8 +163,8 @@ export default function App() {
                 <ModeProvider>
                   <ChatbotProvider>
                     <ThemedToaster />
-                    <CGAChatbot />
                     <Routes>
+              <Route path="/support-chat" element={<CGAChatbot />} />
               <Route path="/welcome" element={<LandingPage />} />
               <Route path="/country-selection" element={<LandingPage />} />
               <Route path="/select-country" element={<LandingPage />} />
