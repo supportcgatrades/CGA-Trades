@@ -61,6 +61,8 @@ import { UIProvider } from './contexts/UIContext';
 import { UIConfigProvider } from './contexts/UIConfigContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { ModeProvider } from './contexts/ModeContext';
+import { ChatbotProvider } from './contexts/ChatbotContext';
+import CGAChatbot from './components/Chatbot/CGAChatbot';
 import PremiumLoader from './components/PremiumLoader';
 
 function ThemedToaster() {
@@ -159,8 +161,10 @@ export default function App() {
             <UIConfigProvider>
               <UIProvider>
                 <ModeProvider>
-                  <ThemedToaster />
-                  <Routes>
+                  <ChatbotProvider>
+                    <ThemedToaster />
+                    <CGAChatbot />
+                    <Routes>
               <Route path="/welcome" element={<LandingPage />} />
               <Route path="/country-selection" element={<LandingPage />} />
               <Route path="/select-country" element={<LandingPage />} />
@@ -240,6 +244,7 @@ export default function App() {
               </Route>
               <Route path="*" element={<RootEntryHandler />} />
             </Routes>
+                  </ChatbotProvider>
           </ModeProvider>
         </UIProvider>
         </UIConfigProvider>

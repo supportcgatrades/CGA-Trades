@@ -182,11 +182,21 @@ export async function queryEmailsByPhonesRest(phoneCandidates: string[], timeout
   }
 }
 
+export type RestUserDocStatus =
+  | { status: 'found'; data: Record<string, any> }
+  | { status: 'not_found' }
+  | { status: 'error' };
+
 /**
- * Stateless HTTP read of a user profile document from Firestore REST API.
+ * Stateless HTTP read of a user profile document that distinguishes missing (404)
+ * from transient network/auth errors so callers never overwrite existing accounts.
  */
-export async function fetchUserDocRest(uid: string, idToken?: string, timeoutMs = 3500): Promise<Record<string, any> | null> {
-  if (!uid || !firebaseConfig.projectId) return null;
+export async function fetchUserDocStatusRest(
+  uid: string,
+  idToken?: string,
+  timeoutMs = 4500
+): Promise<RestUserDocStatus> {
+  if (!uid || !firebaseConfig.projectId) return { status: 'error' };
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(uid)}${firebaseConfig.apiKey ? `?key=${encodeURIComponent(firebaseConfig.apiKey)}` : ''}`;
 
   const controller = new AbortController();
@@ -195,44 +205,122 @@ export async function fetchUserDocRest(uid: string, idToken?: string, timeoutMs 
     const headers: Record<string, string> = {};
     if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
     const res = await fetch(url, { headers, signal: controller.signal });
-    if (!res.ok) return null;
+    if (res.status === 404) return { status: 'not_found' };
+    if (!res.ok) return { status: 'error' };
     const data = await res.json();
-    if (!data?.fields) return null;
-    return fromFirestoreRestFields(data.fields);
+    if (!data?.fields) return { status: 'not_found' };
+    return { status: 'found', data: fromFirestoreRestFields(data.fields) };
   } catch {
-    return null;
+    return { status: 'error' };
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * Stateless HTTP write of a user profile document to Firestore REST API (fallback if SDK stream is slow).
+ * Stateless HTTP read of a user profile document from Firestore REST API.
  */
-export async function upsertUserDocRest(uid: string, profileData: Record<string, any>, idToken?: string, timeoutMs = 5000): Promise<boolean> {
+export async function fetchUserDocRest(uid: string, idToken?: string, timeoutMs = 3500): Promise<Record<string, any> | null> {
+  const result = await fetchUserDocStatusRest(uid, idToken, timeoutMs);
+  return result.status === 'found' ? result.data : null;
+}
+
+/**
+ * Stateless HTTP upsert of a user profile document to Firestore REST API.
+ * Creates via POST if absent, and falls back to field-masked PATCH when the document already exists (409).
+ */
+export async function upsertUserDocRest(uid: string, profileData: Record<string, any>, idToken?: string, timeoutMs = 6000): Promise<boolean> {
   if (!uid || !firebaseConfig.projectId) return false;
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/users?documentId=${encodeURIComponent(uid)}${firebaseConfig.apiKey ? `&key=${encodeURIComponent(firebaseConfig.apiKey)}` : ''}`;
+  const baseDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/users`;
+  const createUrl = `${baseDocUrl}?documentId=${encodeURIComponent(uid)}${firebaseConfig.apiKey ? `&key=${encodeURIComponent(firebaseConfig.apiKey)}` : ''}`;
+
+  const fields: Record<string, any> = {};
+  const fieldPaths: string[] = [];
+  for (const [k, v] of Object.entries(profileData)) {
+    if (v !== undefined) {
+      fields[k] = toFirestoreRestValue(v);
+      fieldPaths.push(k);
+    }
+  }
+  if (fieldPaths.length === 0) return true;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const fields: Record<string, any> = {};
-    for (const [k, v] of Object.entries(profileData)) {
-      if (v !== undefined) {
-        fields[k] = toFirestoreRestValue(v);
-      }
-    }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
-    const res = await fetch(url, {
+
+    const res = await fetch(createUrl, {
       method: 'POST',
       headers,
       signal: controller.signal,
       body: JSON.stringify({ fields })
     });
-    return res.ok || res.status === 409;
+
+    if (res.ok) return true;
+
+    if (res.status === 409) {
+      const params = new URLSearchParams();
+      if (firebaseConfig.apiKey) params.set('key', firebaseConfig.apiKey);
+      for (const fp of fieldPaths) {
+        params.append('updateMask.fieldPaths', fp);
+      }
+      const patchUrl = `${baseDocUrl}/${encodeURIComponent(uid)}?${params.toString()}`;
+      const patchRes = await fetch(patchUrl, {
+        method: 'PATCH',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({ fields })
+      });
+      return patchRes.ok;
+    }
+
+    return false;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Stateless HTTP paginated list of all user documents for Cipher Control Panel synchronization.
+ */
+export async function fetchAllUsersRest(idToken?: string, timeoutMs = 8000): Promise<Array<Record<string, any>> | null> {
+  if (!firebaseConfig.projectId) return null;
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/users`;
+  const headers: Record<string, string> = {};
+  if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const allUsers: Array<Record<string, any>> = [];
+    let pageToken: string | undefined;
+
+    for (let page = 0; page < 20; page++) {
+      const params = new URLSearchParams({ pageSize: '200' });
+      if (firebaseConfig.apiKey) params.set('key', firebaseConfig.apiKey);
+      if (pageToken) params.set('pageToken', pageToken);
+
+      const res = await fetch(`${baseUrl}?${params.toString()}`, { headers, signal: controller.signal });
+      if (!res.ok) return page === 0 ? null : allUsers;
+      const data = await res.json();
+      if (Array.isArray(data.documents)) {
+        for (const docItem of data.documents) {
+          const parts = String(docItem.name || '').split('/');
+          const id = parts[parts.length - 1];
+          const parsed = fromFirestoreRestFields(docItem.fields);
+          allUsers.push({ id, uid: parsed.uid || id, ...parsed });
+        }
+      }
+      if (!data.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+
+    return allUsers;
+  } catch {
+    return null;
   } finally {
     clearTimeout(timer);
   }

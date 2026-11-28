@@ -1501,7 +1501,7 @@ export default function Invest() {
                             </div>
                             <div className="min-w-0">
                               <p className="font-sans text-[11px] sm:text-xs font-bold tracking-tight text-white whitespace-nowrap leading-tight">Request Bank Transfer Details</p>
-                              <p className="text-[9px] sm:text-[10px] text-aura-muted font-mono mt-0.5 whitespace-nowrap truncate">WhatsApp or Email Support Verification</p>
+                              <p className="text-[9px] sm:text-[10px] text-aura-muted font-mono mt-0.5 whitespace-nowrap truncate">CGA Support Chat or Email Verification</p>
                             </div>
                           </div>
                           <ArrowRight size={14} className="text-aura-muted group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
@@ -1562,6 +1562,7 @@ export default function Invest() {
                           amountUsd={confirmedAmount}
                           amountLabel="Amount to invest:"
                           planName={selectedPlan.name}
+                          flowType="invest"
                           stage={intlBankStage}
                           contactChannel={intlBankContactChannel}
                           transactionReference={transactionId}

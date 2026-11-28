@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express, { Request, Response, NextFunction } from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
@@ -8,10 +9,10 @@ import { z } from "zod";
 import { query } from "./src/lib/db.js";
 import { hashPassword, comparePassword, generateToken, verifyToken, AuthUser } from "./src/lib/auth_utils.js";
 import { ROIEngine } from "./src/services/roiService.js";
-import { GoogleGenAI } from "@google/genai";
 import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import fs from "fs";
+import { prepareAiChatInputs, processAiChatRequest, streamAiChatRequest } from "./src/services/aiChatCore.js";
 
 // --- VALIDATION SCHEMAS ---
 const SignupSchema = z.object({
@@ -673,58 +674,88 @@ async function startServer() {
     res.json({ status: "Aura Wealth API Core is live", timestamp: new Date().toISOString() });
   });
 
-  // --- AI SUPPORT PROXY ---
+  // --- AI SUPPORT PROXY (Gemini 4 Hydrogen, Grounded CGA Knowledge Base) ---
   app.post("/api/ai/chat", async (req, res) => {
     try {
-      const { message, userName } = req.body;
-      if (!message) return res.status(400).json({ error: "Message is required" });
+      // Verify Firebase ID token if provided to trust identity status
+      let verifiedUid: string | undefined;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith("Bearer ")) {
+        const token = authHeader.split(" ")[1];
+        try {
+          const decoded = await admin.auth().verifyIdToken(token);
+          verifiedUid = decoded?.uid;
+        } catch {
+          // Allow guest or client-provided safe context if token check unavailable
+        }
+      }
 
-      const ai = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY || "",
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          }
+      const wantsStream =
+        req.body?.stream === true ||
+        String(req.headers.accept || "").includes("text/event-stream");
+
+      if (!wantsStream) {
+        const result = await processAiChatRequest(req.body, verifiedUid);
+        return res.status(result.status).json(result.body);
+      }
+
+      // Pre-validate empty message / missing GEMINI_API_KEY before switching to SSE headers
+      const preflight = prepareAiChatInputs(req.body, verifiedUid);
+      if (preflight.error) {
+        return res.status(preflight.error.status).json(preflight.error.body);
+      }
+
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders?.();
+
+      const abortController = new AbortController();
+      req.on("close", () => {
+        if (!res.writableEnded) {
+          abortController.abort();
         }
       });
 
-      const prompt = `
-        You are CGA Assistant, the elite AI-driven support intelligence for the CGA Trades institutional ecosystem.
-        CGA Trades is a high-frequency algorithmic asset management platform powered by neural networks and institutional-grade liquidity protocols.
-        
-        Platform Ecosystem Knowledge:
-        - Investment Architecture: We offer "Neural Nodes" (Investment Nodes) in tiers: Basic (10-15% ROI), Pro (20-30% ROI), and Institutional Elite (40%+ ROI). These nodes leverage HFT algorithms.
-        - Asset Coverage: Real-time access to major Cyber Assets (BTC, ETH, USDT), premium Equities (TSLA, AAPL, NVDA), and Global ETFs.
-        - CGA Token: The native utility token for the CGA Trades Network, used for enhanced yield and governance access.
-        - Financial Protocols: Users can perform secure Deposits (Bank Wire & Cyber Transfer) and Withdrawal Settlements.
-        - Internal Operations: Support for User-to-User "Quick Transfer" and Wallet-to-Wallet bridging within the platform.
-        - Security Matrix: All actions protected by Cipher-grade encryption, Secure Transaction PINs, and the Advanced Cipher Control Panel for administrative audit.
-        - Rewards & Ranking: Features a "Top Investors" leaderboard, Referral Rewards, and the CGA Rewards program.
-        
-        Tone & Personality: 
-        - Professional, precise, and sophisticated. 
-        - Use institutional terminology (e.g., "settlement" instead of "payout", "protocol" instead of "feature", "liquidity" instead of "money").
-        - Be decisive and helpful. Avoid confusion by providing clear, structured answers.
-        
-        User Context: 
-        - Name: ${userName || 'Client'}
-        - Security Level: Standard Protocol
-        
-        User Query: ${message}
-        
-        Operating Directive:
-        Provide comprehensive answers based on the ecosystem details above. If a query falls outside our protocol limits, professionally suggest they "Initiate a priority ticket" via the support form or contact our "Executive Support Channels" on Telegram/WhatsApp. Always maintain the premium CGA Trades elite persona.
-      `;
+      const writeEvent = (payload: Record<string, unknown>) => {
+        if (!res.writableEnded && !abortController.signal.aborted) {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
+      };
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: prompt
+      await streamAiChatRequest(req.body, verifiedUid, {
+        signal: abortController.signal,
+        onDelta: (chunkText) => {
+          writeEvent({ type: "delta", text: chunkText });
+        },
+        onDone: (result) => {
+          writeEvent({ type: "done", ...result });
+          if (!res.writableEnded) res.end();
+        },
+        onError: (status, message) => {
+          writeEvent({ type: "error", status, message });
+          if (!res.writableEnded) res.end();
+        },
       });
-
-      res.json({ text: response.text });
     } catch (error: any) {
       console.error("AI Proxy Error:", error);
-      res.status(500).json({ error: "AI processing failed", message: error.message });
+      if (!res.headersSent) {
+        return res.status(500).json({
+          error: "AI processing failed",
+          message: error?.message || "Unable to process AI support request",
+        });
+      }
+      if (!res.writableEnded) {
+        res.write(
+          `data: ${JSON.stringify({
+            type: "error",
+            status: 500,
+            message: error?.message || "Unable to process AI support request",
+          })}\n\n`
+        );
+        res.end();
+      }
     }
   });
 

@@ -70,15 +70,39 @@ import {
   onSnapshot,
   limit
 } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { db, fetchAllUsersRest } from '../../lib/firebase';
 import { useAuth, getRoiByAmountDynamic, calculateExpectedDailyRoi, isLegacyUser, getEffectiveRoiRate } from '../../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { logAudit } from '../../lib/auth_security';
 import CipherRetirementAdmin from './CipherRetirementAdmin';
 import CipherLoansAdmin from './CipherLoansAdmin';
 import CipherSecuritiesReports from './CipherSecuritiesReports';
+import CipherCustomerSupport from './CipherCustomerSupport';
 
-// --- COMPONENTS ---
+// --- HELPERS & COMPONENTS ---
+
+const parseUserTimestamp = (val: any): number => {
+  if (!val) return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val?.toMillis === 'function') return val.toMillis();
+  if (typeof val?.seconds === 'number') return val.seconds * 1000;
+  const parsed = new Date(val).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const getUserVerificationLabel = (u: any): 'Banned' | 'Suspended' | 'Verified' | 'Pending Verification' => {
+  if (u?.banned) return 'Banned';
+  if (u?.suspended) return 'Suspended';
+  if (u?.email_verified === true || u?.is_google_user === true || u?.role === 'cipher') return 'Verified';
+  return 'Pending Verification';
+};
+
+const getUserCountryDisplay = (u: any): { flag: string; name: string; code: string } => {
+  const name = String(u?.countryName || u?.country || u?.country_code || u?.countryCode || '').trim();
+  const code = String(u?.countryCode || u?.country_code || '').trim().toUpperCase();
+  const flag = String(u?.countryFlag || u?.country_flag || '').trim();
+  return { flag, name: name || 'Unspecified', code };
+};
 
 const AdminNotificationItem = ({ email, username, date, type }: { email: string, username?: string, date: string, type: 'user' | 'newsletter', key?: any }) => {
   return (
@@ -827,7 +851,7 @@ function StatCard({ label, value, icon: Icon, color, onClick }: { label: string,
 }
 
 export default function CipherAdmin() {
-  const { user, profile, logout, plans } = useAuth();
+  const { user, profile, logout, plans, isCipher: authIsCipher } = useAuth();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'canalytics' | 'cdeposits' | 'cwithdrawals' | 'cinvestments' | 'cuser' | 'cinactiveusers' | 'ckycs' | 'csecurity' | 'cplans' | 'cui_editor' | 'cnewsletter' | 'cnotifications' | 'ctransactions' | 'csettings' | 'cadverts' | 'ctwn_token' | 'csupport_tickets' | 'cmining' | 'caimarketplace'>('canalytics');
   const [isMobileAdminMenuOpen, setIsMobileAdminMenuOpen] = useState(false);
@@ -919,6 +943,8 @@ export default function CipherAdmin() {
   }, [logout, navigate]);
 
   const [users, setUsers] = useState<any[]>([]);
+  const [isRefreshingUsers, setIsRefreshingUsers] = useState(false);
+  const [usersSyncError, setUsersSyncError] = useState<string | null>(null);
   const liveUser = useMemo(() => {
     if (!selectedUser) return null;
     return users.find((u: any) => u.id === selectedUser.id) || selectedUser;
@@ -945,8 +971,9 @@ export default function CipherAdmin() {
 
   const pendingSupportTicketsCount = useMemo(() => {
     return supportTickets.filter((st: any) => 
-      st.status === 'open' && 
-      !seenSupportTicketIds.includes(st.id)
+      Boolean(st.unreadForAdmin) ||
+      ((st.status === 'open' || st.status === 'queued' || st.status === 'reopened' || st.status === 'pending') &&
+       !seenSupportTicketIds.includes(st.id))
     ).length;
   }, [supportTickets, seenSupportTicketIds]);
 
@@ -1003,20 +1030,22 @@ export default function CipherAdmin() {
 
   const recentUserNotifications = useMemo(() => {
     return [...users]
-      .filter(u => u.created_at || u.joined_at)
       .sort((a, b) => {
-        const dateA = new Date(a.created_at || a.joined_at || 0).getTime();
-        const dateB = new Date(b.created_at || b.joined_at || 0).getTime();
+        const dateA = parseUserTimestamp(a.created_at || a.joined_at);
+        const dateB = parseUserTimestamp(b.created_at || b.joined_at);
         return dateB - dateA;
       })
       .slice(0, 5)
-      .map(u => ({
-        id: u.id || u.uid,
-        email: u.email || 'no-email@tavari.network',
-        username: u.username || u.name?.toLowerCase().replace(/\s+/g, '_') || 'user',
-        date: u.created_at ? new Date(u.created_at).toLocaleString() : 'Recent',
-        type: 'user' as const
-      }));
+      .map(u => {
+        const ts = parseUserTimestamp(u.created_at || u.joined_at);
+        return {
+          id: u.id || u.uid,
+          email: u.email || 'no-email@tavari.network',
+          username: u.username || u.name?.toLowerCase().replace(/\s+/g, '_') || 'user',
+          date: ts ? new Date(ts).toLocaleString() : 'Recent',
+          type: 'user' as const
+        };
+      });
   }, [users]);
 
   const recentNewsletterNotifications = useMemo(() => {
@@ -1041,34 +1070,49 @@ export default function CipherAdmin() {
 
   const effectiveFilter = activeTab === 'cinactiveusers' ? 'inactive' : userFilter;
 
-  // 1. Newly Registered Users
+  // 1. Newly Registered Users (never drop records missing created_at/joined_at)
   const newlyRegisteredUsers = useMemo(() => {
-    return [...users]
-      .filter(u => u.created_at || u.joined_at)
-      .sort((a, b) => {
-        const dateA = new Date(a.created_at || a.joined_at || 0).getTime();
-        const dateB = new Date(b.created_at || b.joined_at || 0).getTime();
-        return dateB - dateA;
-      });
+    return [...users].sort((a, b) => {
+      const dateA = parseUserTimestamp(a.created_at || a.joined_at);
+      const dateB = parseUserTimestamp(b.created_at || b.joined_at);
+      return dateB - dateA;
+    });
   }, [users]);
 
-  // 2. Filtered Users for Dashboard
+  // 2. Filtered Users for Dashboard (includes empty search safely + country/phone/ID search + newest first)
   const filteredUsers = useMemo(() => {
-    return users.filter(u => {
-      const matchesSearch = 
-        u.name?.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        u.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (u.username && u.username.toLowerCase().includes(searchTerm.toLowerCase()));
+    const term = searchTerm.trim().toLowerCase();
+    return users
+      .filter(u => {
+        const matchesSearch =
+          !term ||
+          u.name?.toLowerCase().includes(term) ||
+          u.email?.toLowerCase().includes(term) ||
+          u.username?.toLowerCase().includes(term) ||
+          u.phone?.toLowerCase().includes(term) ||
+          u.country?.toLowerCase().includes(term) ||
+          u.countryName?.toLowerCase().includes(term) ||
+          u.country_code?.toLowerCase().includes(term) ||
+          u.countryCode?.toLowerCase().includes(term) ||
+          u.public_id?.toLowerCase().includes(term) ||
+          u.referral_code?.toLowerCase().includes(term) ||
+          u.uid?.toLowerCase().includes(term) ||
+          u.id?.toLowerCase().includes(term);
 
-      const hasActiveNode = investments.some(i => i.user_id === u.id && i.status === 'active');
+        const hasActiveNode = investments.some(i => i.user_id === u.id && i.status === 'active');
 
-      if (effectiveFilter === 'all') return matchesSearch;
-      if (effectiveFilter === 'active') return matchesSearch && hasActiveNode;
-      if (effectiveFilter === 'inactive') return matchesSearch && !hasActiveNode;
-      if (effectiveFilter === 'suspended') return matchesSearch && u.suspended && !u.banned;
-      if (effectiveFilter === 'banned') return matchesSearch && u.banned && !u.suspended;
-      return matchesSearch;
-    });
+        if (effectiveFilter === 'all') return matchesSearch;
+        if (effectiveFilter === 'active') return matchesSearch && hasActiveNode;
+        if (effectiveFilter === 'inactive') return matchesSearch && !hasActiveNode;
+        if (effectiveFilter === 'suspended') return matchesSearch && u.suspended && !u.banned;
+        if (effectiveFilter === 'banned') return matchesSearch && u.banned && !u.suspended;
+        return matchesSearch;
+      })
+      .sort((a, b) => {
+        const dateA = parseUserTimestamp(a.created_at || a.joined_at);
+        const dateB = parseUserTimestamp(b.created_at || b.joined_at);
+        return dateB - dateA;
+      });
   }, [users, investments, effectiveFilter, searchTerm]);
 
   // 3. Active Users with Combined Activities
@@ -1113,8 +1157,8 @@ export default function CipherAdmin() {
         setInitialUsersCount(users.length);
       } else if (users.length > initialUsersCount) {
         const sorted = [...users].sort((a, b) => {
-          const dateA = new Date(a.created_at || a.joined_at || 0).getTime();
-          const dateB = new Date(b.created_at || b.joined_at || 0).getTime();
+          const dateA = parseUserTimestamp(a.created_at || a.joined_at);
+          const dateB = parseUserTimestamp(b.created_at || b.joined_at);
           return dateB - dateA;
         });
         const newest = sorted[0];
@@ -1291,6 +1335,53 @@ export default function CipherAdmin() {
     };
   }, [users, deposits, withdrawals, investments, securityLogs]);
 
+  const mergeUserCollections = (primary: any[], secondary: any[]): any[] => {
+    const map = new Map<string, any>();
+    for (const u of secondary) {
+      const key = u?.id || u?.uid;
+      if (key) map.set(key, { id: key, ...u });
+    }
+    for (const u of primary) {
+      const key = u?.id || u?.uid;
+      if (key) {
+        const existing = map.get(key) || {};
+        map.set(key, { ...existing, id: key, ...u });
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  const handleRefreshUsers = async (silent = false) => {
+    if (isRefreshingUsers) return;
+    setIsRefreshingUsers(true);
+    try {
+      const token = await user?.getIdToken().catch(() => undefined);
+      const [sdkSnap, restList] = await Promise.all([
+        getDocs(collection(db, 'users')).catch(() => null),
+        fetchAllUsersRest(token, 8000).catch(() => null),
+      ]);
+      const sdkList = sdkSnap ? sdkSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      if (sdkList.length > 0 || (restList && restList.length > 0)) {
+        setUsers((prev) => {
+          const base = mergeUserCollections(sdkList, restList || []);
+          return base.length >= prev.length ? base : mergeUserCollections(base, prev);
+        });
+        setUsersSyncError(null);
+        if (!silent) {
+          toast.success(`Synchronized ${Math.max(sdkList.length, restList?.length || 0)} user records`);
+        }
+      } else if (!sdkSnap && !restList) {
+        setUsersSyncError('Unable to reach Firestore user directory. Check permissions or network.');
+        if (!silent) toast.error('Failed to refresh user directory');
+      }
+    } catch (err: any) {
+      setUsersSyncError(err?.message || 'User sync error');
+      if (!silent) toast.error('Failed to refresh user directory');
+    } finally {
+      setIsRefreshingUsers(false);
+    }
+  };
+
   useEffect(() => {
     const CIPHER_UID = '3yV3rfcUzob5v9ltfVcMw0PL6tQ2';
     const CIPHER_EMAILS = [
@@ -1300,7 +1391,7 @@ export default function CipherAdmin() {
       'unusualactivitiesteam@gmail.com'
     ];
     
-    const isCipher = user?.uid === CIPHER_UID || (user?.email && CIPHER_EMAILS.includes(user.email.toLowerCase())) || profile?.role === 'cipher';
+    const isCipher = authIsCipher || user?.uid === CIPHER_UID || (user?.email && CIPHER_EMAILS.includes(user.email.toLowerCase())) || profile?.role === 'cipher';
 
     if (!isCipher) return;
     
@@ -1338,9 +1429,27 @@ export default function CipherAdmin() {
       (snap) => {
         const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setUsers(list);
+        setUsersSyncError(null);
       },
-      (err) => console.error("Users list sync failed:", err.message)
+      async (err) => {
+        console.error("Users list sync failed:", err.message);
+        setUsersSyncError(`Live user stream interrupted (${err.message}). Using REST sync fallback.`);
+        const token = await user?.getIdToken().catch(() => undefined);
+        const restList = await fetchAllUsersRest(token, 8000).catch(() => null);
+        if (restList) setUsers(restList);
+      }
     );
+
+    // Parallel REST reconciliation on mount so freshly registered global users always appear immediately
+    void (async () => {
+      try {
+        const token = await user?.getIdToken().catch(() => undefined);
+        const restList = await fetchAllUsersRest(token, 8000);
+        if (restList && restList.length > 0) {
+          setUsers((prev) => mergeUserCollections(prev, restList));
+        }
+      } catch {}
+    })();
 
     const unsubscribeDeposits = onSnapshot(query(collection(db, 'deposits'), orderBy('created_at', 'desc')), 
       (snap) => {
@@ -1482,7 +1591,7 @@ export default function CipherAdmin() {
       unsubscribeAiUpgrades();
       if (unsubscribeNewsletterSubscribers) unsubscribeNewsletterSubscribers();
     };
-  }, [user, profile]);
+  }, [user, profile, authIsCipher]);
 
   const fetchDevices = async (userId: string) => {
     try {
@@ -2695,7 +2804,7 @@ export default function CipherAdmin() {
                 >
                   <div className="flex items-center gap-3">
                     <MessageSquare size={18} />
-                    <span className="text-[10px] uppercase tracking-widest">User Support</span>
+                    <span className="text-[10px] uppercase tracking-widest">Customer Support</span>
                   </div>
                   {pendingSupportTicketsCount > 0 && (
                     <span className="px-2 py-0.5 bg-red-500 text-white font-mono font-black text-[9px] rounded-full">
@@ -2764,7 +2873,7 @@ export default function CipherAdmin() {
           <SidebarItem icon={<History size={18} />} label="Transactions" active={activeTab === 'ctransactions'} onClick={() => handleTabChange('ctransactions')} />
           <SidebarItem icon={<Coins size={18} />} label="TWN Token" active={activeTab === 'ctwn_token'} onClick={() => handleTabChange('ctwn_token')} badge={pendingTwnCount} />
           <SidebarItem icon={<Megaphone size={18} />} label="Adverts" active={activeTab === 'cadverts'} onClick={() => handleTabChange('cadverts')} />
-          <SidebarItem icon={<MessageSquare size={18} />} label="User Support" active={activeTab === 'csupport_tickets'} onClick={() => handleTabChange('csupport_tickets')} badge={pendingSupportTicketsCount} />
+          <SidebarItem icon={<MessageSquare size={18} />} label="Customer Support" active={activeTab === 'csupport_tickets'} onClick={() => handleTabChange('csupport_tickets')} badge={pendingSupportTicketsCount} />
           <SidebarItem icon={<Settings size={18} />} label="Settings" active={activeTab === 'csettings'} onClick={() => handleTabChange('csettings')} />
         </nav>
 
@@ -2784,7 +2893,7 @@ export default function CipherAdmin() {
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-12">
           <div>
             <h1 className="text-4xl lg:text-3xl font-black tracking-[-0.05em] leading-[0.85] text-white font-serif italic mb-2 capitalize">
-              {activeTab === 'cretirement' ? '401(k) Details' : activeTab === 'cloans' ? 'Loans Management' : activeTab === 'csecurities' ? 'Securities & Markets' : activeTab === 'cadverts' ? 'Global Advertising' : (activeTab === 'cuser' || activeTab === 'cinactiveusers') ? 'Users Control Panel' : activeTab.substring(1)}
+              {activeTab === 'cretirement' ? '401(k) Details' : activeTab === 'cloans' ? 'Loans Management' : activeTab === 'csecurities' ? 'Securities & Markets' : activeTab === 'cadverts' ? 'Global Advertising' : activeTab === 'csupport_tickets' ? 'Customer Support' : (activeTab === 'cuser' || activeTab === 'cinactiveusers') ? 'Users Control Panel' : activeTab.substring(1)}
             </h1>
             <p className="text-aura-muted text-[10px] font-bold uppercase tracking-[0.3em]">System Level Access: root_alpha</p>
           </div>
@@ -3584,11 +3693,32 @@ export default function CipherAdmin() {
                       <div>
                         <h2 className="text-lg font-black uppercase tracking-[0.2em] text-white flex items-center gap-2">
                           <UserPlus size={20} className="text-aura-lime animate-pulse" /> New Registrations
+                          <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded bg-aura-lime/10 text-aura-lime border border-aura-lime/20">
+                            {newlyRegisteredUsers.length}
+                          </span>
                         </h2>
                         <p className="text-[9px] text-aura-muted uppercase tracking-widest mt-1">Real-time chronicle of newly registered terminal identities</p>
                       </div>
-                      <span className="text-[9px] font-black uppercase text-aura-muted tracking-widest bg-white/5 px-2.5 py-1 rounded">Live Stream</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleRefreshUsers(false)}
+                          disabled={isRefreshingUsers}
+                          className="text-[9px] font-black uppercase tracking-widest bg-white/5 hover:bg-white/10 text-white px-3 py-1.5 rounded-lg border border-white/10 flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw size={11} className={isRefreshingUsers ? 'animate-spin text-aura-lime' : 'text-aura-lime'} />
+                          {isRefreshingUsers ? 'Syncing...' : 'Refresh'}
+                        </button>
+                        <span className="text-[9px] font-black uppercase text-aura-muted tracking-widest bg-white/5 px-2.5 py-1.5 rounded-lg">Live Stream</span>
+                      </div>
                     </div>
+
+                    {usersSyncError && (
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] font-bold flex items-center gap-2">
+                        <AlertTriangle size={14} className="shrink-0" />
+                        <span>{usersSyncError}</span>
+                      </div>
+                    )}
 
                     <div className="space-y-4">
                       {newlyRegisteredUsers.length === 0 ? (
@@ -3597,8 +3727,9 @@ export default function CipherAdmin() {
                         </div>
                       ) : (
                         newlyRegisteredUsers.map((u: any) => {
-                          const authStatus = u.banned ? 'Banned' : u.suspended ? 'Suspended' : 'Verified';
-                          const joinedDate = u.created_at || u.joined_at;
+                          const authStatus = getUserVerificationLabel(u);
+                          const countryInfo = getUserCountryDisplay(u);
+                          const joinedTs = parseUserTimestamp(u.created_at || u.joined_at);
                           return (
                             <div 
                               key={u.id}
@@ -3620,7 +3751,11 @@ export default function CipherAdmin() {
                             >
                               <div className="flex items-center gap-4 min-w-0 flex-1">
                                 <div className="w-12 h-12 rounded-xl bg-aura-lime/5 border border-aura-lime/10 flex items-center justify-center font-black text-sm text-aura-lime shrink-0">
-                                  {u.name?.[0]?.toUpperCase() || 'U'}
+                                  {countryInfo.flag ? (
+                                    <span className="text-xl leading-none">{countryInfo.flag}</span>
+                                  ) : (
+                                    u.name?.[0]?.toUpperCase() || 'U'
+                                  )}
                                 </div>
                                 <div className="min-w-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-1 flex-1">
                                   <div className="min-w-0">
@@ -3629,15 +3764,20 @@ export default function CipherAdmin() {
                                   </div>
                                   <div className="min-w-0">
                                     <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Email Address</p>
-                                    <p className="text-xs font-semibold text-white/80 truncate font-mono">{u.email}</p>
+                                    <p className="text-xs font-semibold text-white/80 truncate font-mono">{u.email || '---'}</p>
                                   </div>
                                   <div className="min-w-0">
-                                    <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Username</p>
-                                    <p className="text-xs font-semibold text-white/80 truncate">@{u.username || u.name?.toLowerCase().replace(/\s+/g, '_') || 'user'}</p>
+                                    <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Country</p>
+                                    <p className="text-xs font-semibold text-white/80 truncate">
+                                      {countryInfo.flag ? `${countryInfo.flag} ` : ''}{countryInfo.name}
+                                    </p>
                                   </div>
                                   <div className="min-w-0">
-                                    <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">UID</p>
-                                    <p className="text-xs font-semibold text-white/50 truncate font-mono">{u.id}</p>
+                                    <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Username / Phone</p>
+                                    <p className="text-xs font-semibold text-white/60 truncate">
+                                      @{u.username || u.name?.toLowerCase().replace(/\s+/g, '_') || 'user'}
+                                      {u.phone ? ` · ${u.phone}` : ''}
+                                    </p>
                                   </div>
                                 </div>
                               </div>
@@ -3650,14 +3790,17 @@ export default function CipherAdmin() {
                                 <div>
                                   <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest md:text-right">Registered On</p>
                                   <p className="text-xs font-sans font-bold text-white md:text-right">
-                                    {joinedDate ? new Date(joinedDate).toLocaleDateString() : 'Recent'}
+                                    {joinedTs ? new Date(joinedTs).toLocaleDateString() : 'Recent'}
                                   </p>
                                 </div>
                                 <div>
                                   <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest md:text-right">Auth Status</p>
                                   <span className={cn(
                                     "text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded block text-center mt-1",
-                                    authStatus === 'Banned' ? 'bg-red-500/10 text-red-500' : authStatus === 'Suspended' ? 'bg-yellow-500/10 text-yellow-500' : 'bg-aura-lime/10 text-aura-lime'
+                                    authStatus === 'Banned' ? 'bg-red-500/10 text-red-500'
+                                      : authStatus === 'Suspended' ? 'bg-yellow-500/10 text-yellow-500'
+                                      : authStatus === 'Pending Verification' ? 'bg-amber-500/10 text-amber-400'
+                                      : 'bg-aura-lime/10 text-aura-lime'
                                   )}>
                                     {authStatus}
                                   </span>
@@ -3697,7 +3840,22 @@ export default function CipherAdmin() {
                               </div>
                               <div>
                                 <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Email Address</p>
-                                <p className="text-xs font-mono font-bold truncate">{selectedRegUser.email}</p>
+                                <p className="text-xs font-mono font-bold truncate">{selectedRegUser.email || 'N/A'}</p>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4 pt-4 text-white">
+                              <div>
+                                <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Country / Region</p>
+                                <p className="text-xs font-bold">
+                                  {getUserCountryDisplay(selectedRegUser).flag ? `${getUserCountryDisplay(selectedRegUser).flag} ` : ''}
+                                  {getUserCountryDisplay(selectedRegUser).name}
+                                  {getUserCountryDisplay(selectedRegUser).code ? ` (${getUserCountryDisplay(selectedRegUser).code})` : ''}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Phone Number</p>
+                                <p className="text-xs font-mono font-bold truncate">{selectedRegUser.phone || 'Not provided'}</p>
                               </div>
                             </div>
 
@@ -3714,14 +3872,16 @@ export default function CipherAdmin() {
 
                             <div className="grid grid-cols-2 gap-4 pt-4 text-white">
                               <div>
-                                <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Global Dashboard user ID</p>
-                                <p className="text-xs font-mono font-bold">{selectedRegUser.id?.substring(0, 12).toUpperCase()}</p>
+                                <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Auth Method / Public ID</p>
+                                <p className="text-xs font-mono font-bold">
+                                  {(selectedRegUser.auth_provider || (selectedRegUser.is_google_user ? 'google' : 'password')).toUpperCase()} · {selectedRegUser.public_id || selectedRegUser.id?.substring(0, 8).toUpperCase()}
+                                </p>
                               </div>
                               <div>
                                 <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Registration Timestamp</p>
                                 <p className="text-xs font-mono font-bold">
-                                  {selectedRegUser.created_at || selectedRegUser.joined_at 
-                                    ? new Date(selectedRegUser.created_at || selectedRegUser.joined_at).toUTCString() 
+                                  {parseUserTimestamp(selectedRegUser.created_at || selectedRegUser.joined_at)
+                                    ? new Date(parseUserTimestamp(selectedRegUser.created_at || selectedRegUser.joined_at)).toUTCString()
                                     : 'N/A'
                                   }
                                 </p>
@@ -3735,19 +3895,27 @@ export default function CipherAdmin() {
                               </div>
                               <div>
                                 <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Referred By Code / Origin</p>
-                                <p className="text-xs font-mono text-[#a855f7] font-black">{selectedRegUser.referred_by || 'Organic sign-up'}</p>
+                                <p className="text-xs font-mono text-[#a855f7] font-black">{selectedRegUser.referrer_code || selectedRegUser.referred_by || 'Organic sign-up'}</p>
                               </div>
                             </div>
 
                             <div className="grid grid-cols-2 gap-4 pt-4 text-white">
                               <div>
                                 <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Authentication Profile Level</p>
-                                <span className={cn(
-                                  "text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded w-fit block mt-1",
-                                  selectedRegUser.banned ? 'bg-red-500/10 text-red-500' : selectedRegUser.suspended ? 'bg-yellow-500/10 text-yellow-500' : 'bg-aura-lime/10 text-aura-lime'
-                                )}>
-                                  {selectedRegUser.banned ? 'Banned' : selectedRegUser.suspended ? 'Suspended' : 'Verified Client'}
-                                </span>
+                                {(() => {
+                                  const statusLabel = getUserVerificationLabel(selectedRegUser);
+                                  return (
+                                    <span className={cn(
+                                      "text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded w-fit block mt-1",
+                                      statusLabel === 'Banned' ? 'bg-red-500/10 text-red-500'
+                                        : statusLabel === 'Suspended' ? 'bg-yellow-500/10 text-yellow-500'
+                                        : statusLabel === 'Pending Verification' ? 'bg-amber-500/10 text-amber-400'
+                                        : 'bg-aura-lime/10 text-aura-lime'
+                                    )}>
+                                      {statusLabel}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               <div>
                                 <p className="text-[8px] font-black text-aura-muted uppercase tracking-widest">Logged Devices Signature</p>
@@ -3797,17 +3965,31 @@ export default function CipherAdmin() {
                           <div className="flex items-center gap-2">
                             <Users size={18} className="text-aura-lime" />
                             <h2 className="text-xs font-black uppercase tracking-[0.2em] text-white">Users Dashboard</h2>
+                            <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded bg-aura-lime/10 text-aura-lime border border-aura-lime/20">
+                              {filteredUsers.length}
+                            </span>
                           </div>
 
-                          <div className="flex items-center gap-4 bg-white/5 border border-white/5 rounded-2xl px-4 py-2 w-full md:w-80">
-                            <Search size={16} className="text-aura-muted" />
-                            <input 
-                              type="text" 
-                              placeholder="Search Identity..." 
-                              className="bg-transparent border-none outline-none text-[10px] font-bold tracking-widest uppercase text-white w-full"
-                              value={searchTerm}
-                              onChange={(e) => setSearchTerm(e.target.value)}
-                            />
+                          <div className="flex items-center gap-2 w-full md:w-auto">
+                            <div className="flex items-center gap-4 bg-white/5 border border-white/5 rounded-2xl px-4 py-2 flex-1 md:w-80">
+                              <Search size={16} className="text-aura-muted" />
+                              <input 
+                                type="text" 
+                                placeholder="Search name, email, country, phone..." 
+                                className="bg-transparent border-none outline-none text-[10px] font-bold tracking-widest uppercase text-white w-full"
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleRefreshUsers(false)}
+                              disabled={isRefreshingUsers}
+                              className="p-2.5 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 text-aura-lime transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                              title="Refresh users from Firestore"
+                            >
+                              <RefreshCw size={15} className={isRefreshingUsers ? 'animate-spin' : ''} />
+                            </button>
                           </div>
                         </div>
 
@@ -3838,12 +4020,20 @@ export default function CipherAdmin() {
                         </div>
                       </div>
 
+                      {usersSyncError && (
+                        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] font-bold flex items-center gap-2">
+                          <AlertTriangle size={14} className="shrink-0" />
+                          <span>{usersSyncError}</span>
+                        </div>
+                      )}
+
                       <div className="bg-[#090b10] border border-white/5 rounded-[32px] overflow-hidden">
                         <div className="overflow-x-auto">
                           <table className="w-full text-left">
                             <thead>
                               <tr className="border-b border-white/5">
                                 <th className="px-6 py-4 text-[9px] font-black uppercase tracking-widest text-aura-muted">Identity</th>
+                                <th className="px-6 py-4 text-[9px] font-black uppercase tracking-widest text-aura-muted">Country</th>
                                 <th className="px-6 py-4 text-[9px] font-black uppercase tracking-widest text-aura-muted">Balances</th>
                                 <th className="px-6 py-4 text-[9px] font-black uppercase tracking-widest text-aura-muted text-center">Nodes / Plan Details</th>
                                 <th className="px-6 py-4 text-[9px] font-black uppercase tracking-widest text-aura-muted">Status</th>
@@ -3853,7 +4043,7 @@ export default function CipherAdmin() {
                             <tbody className="divide-y divide-white/[0.02]">
                               {filteredUsers.length === 0 ? (
                                 <tr>
-                                  <td colSpan={5} className="px-6 py-8 text-center text-xs font-bold uppercase text-aura-muted tracking-widest bg-white/[0.01]">
+                                  <td colSpan={6} className="px-6 py-8 text-center text-xs font-bold uppercase text-aura-muted tracking-widest bg-white/[0.01]">
                                     No {effectiveFilter !== 'all' ? `${effectiveFilter}` : ''} users currently indexed
                                   </td>
                                 </tr>
@@ -3861,6 +4051,8 @@ export default function CipherAdmin() {
                                 filteredUsers.map((u: any) => {
                                   const userActiveInvestments = investments.filter(i => i.user_id === u.id && i.status === 'active');
                                   const isActiveNodeUser = userActiveInvestments.length > 0;
+                                  const countryInfo = getUserCountryDisplay(u);
+                                  const verificationStatus = getUserVerificationLabel(u);
                                   
                                   return (
                                     <tr 
@@ -3881,10 +4073,22 @@ export default function CipherAdmin() {
                                             </div>
                                           )}
                                           <div className="min-w-0">
-                                            <p className="text-xs font-bold tracking-tight text-white truncate max-w-[150px]">{u.name || 'Anonymous'}</p>
-                                            <p className="text-[9px] text-aura-muted font-bold truncate max-w-[150px] uppercase tracking-widest font-mono">{u.email}</p>
+                                            <p className="text-xs font-bold tracking-tight text-white truncate max-w-[160px]">{u.name || 'Anonymous'}</p>
+                                            <p className="text-[9px] text-aura-muted font-bold truncate max-w-[160px] uppercase tracking-widest font-mono">{u.email || '---'}</p>
+                                            {u.phone && (
+                                              <p className="text-[8px] text-white/40 font-mono truncate max-w-[160px]">{u.phone}</p>
+                                            )}
                                           </div>
                                         </div>
+                                      </td>
+                                      <td className="px-6 py-4">
+                                        <div className="flex items-center gap-1.5 text-xs font-bold text-white/90 whitespace-nowrap">
+                                          {countryInfo.flag && <span className="text-base leading-none">{countryInfo.flag}</span>}
+                                          <span>{countryInfo.name}</span>
+                                        </div>
+                                        {countryInfo.code && (
+                                          <span className="text-[8px] font-mono text-aura-muted uppercase">{countryInfo.code}</span>
+                                        )}
                                       </td>
                                       <td className="px-6 py-4">
                                         <p className="text-xs font-black font-serif italic text-white">{formatCurrency(u.available_balance || 0)}</p>
@@ -3911,10 +4115,12 @@ export default function CipherAdmin() {
                                         )}
                                       </td>
                                       <td className="px-6 py-4">
-                                        {u.banned ? (
+                                        {verificationStatus === 'Banned' ? (
                                           <span className="text-[8px] font-black uppercase tracking-widest px-2.5 py-0.5 bg-red-500/10 text-red-500 rounded-full flex items-center gap-1 w-fit"><Ban size={10} /> Banned</span>
-                                        ) : u.suspended ? (
+                                        ) : verificationStatus === 'Suspended' ? (
                                           <span className="text-[8px] font-black uppercase tracking-widest px-2.5 py-0.5 bg-yellow-500/10 text-yellow-500 rounded-full flex items-center gap-1 w-fit"><Pause size={10} /> Suspended</span>
+                                        ) : verificationStatus === 'Pending Verification' ? (
+                                          <span className="text-[8px] font-black uppercase tracking-widest px-2.5 py-0.5 bg-amber-500/10 text-amber-400 rounded-full flex items-center gap-1 w-fit"><Clock size={10} /> Pending</span>
                                         ) : (
                                           <span className="text-[8px] font-black uppercase tracking-widest px-2.5 py-0.5 bg-aura-lime/10 text-aura-lime rounded-full flex items-center gap-1 w-fit"><ShieldCheck size={10} /> Verified</span>
                                         )}
@@ -4268,7 +4474,18 @@ export default function CipherAdmin() {
                           <div className="space-y-3">
                              <div className="flex justify-between items-center text-[10px] font-bold uppercase text-white/60">
                                 <span>Country</span>
-                                <span>{selectedUser.countryName || 'Global Access'}</span>
+                                <span>
+                                  {getUserCountryDisplay(selectedUser).flag ? `${getUserCountryDisplay(selectedUser).flag} ` : ''}
+                                  {getUserCountryDisplay(selectedUser).name}
+                                </span>
+                             </div>
+                             <div className="flex justify-between items-center text-[10px] font-bold uppercase text-white/60">
+                                <span>Phone</span>
+                                <span className="font-mono text-[9px]">{selectedUser.phone || 'Not provided'}</span>
+                             </div>
+                             <div className="flex justify-between items-center text-[10px] font-bold uppercase text-white/60">
+                                <span>Verification</span>
+                                <span>{getUserVerificationLabel(selectedUser)}</span>
                              </div>
                              <div className="flex justify-between items-center text-[10px] font-bold uppercase text-white/60">
                                 <span>Last Sync</span>
@@ -4549,324 +4766,16 @@ export default function CipherAdmin() {
         )}
 
         {activeTab === 'csupport_tickets' && (
-          <div className="space-y-8">
-            {/* Header info card */}
-            <div className="p-8 bg-white/5 border border-white/5 rounded-[40px] flex flex-col md:flex-row justify-between items-start md:items-center gap-6 relative overflow-hidden backdrop-blur-xl">
-              <div className="space-y-1.5 relative z-10">
-                <h3 className="text-sm font-black uppercase tracking-[0.2em] text-aura-lime flex items-center gap-2">
-                  <MessageSquare size={16} /> User Support Ticket Operations
-                </h3>
-                <p className="text-[10px] text-aura-muted uppercase tracking-widest font-black">
-                  Monitor, review, and handle customer complaints and questions in real-time
-                </p>
-              </div>
-
-              {/* Stats highlights */}
-              <div className="flex gap-4 relative z-10">
-                <div className="px-4 py-2 bg-white/5 border border-white/5 rounded-2xl">
-                  <span className="text-[8px] font-black uppercase tracking-widest text-[#ffffff60] block">Open Tickets</span>
-                  <span className="text-xl font-black text-rose-400 font-mono">
-                    {supportTickets.filter(t => t.status === 'open' || t.status === 'in-progress').length}
-                  </span>
-                </div>
-                <div className="px-4 py-2 bg-white/5 border border-white/5 rounded-2xl">
-                  <span className="text-[8px] font-black uppercase tracking-widest text-[#ffffff60] block">Resolved</span>
-                  <span className="text-xl font-black text-emerald-400 font-mono">
-                    {supportTickets.filter(t => t.status === 'resolved').length}
-                  </span>
-                </div>
-              </div>
-
-              {/* Decorative elements */}
-              <div className="absolute top-0 right-0 w-85 h-85 bg-aura-lime/5 rounded-full -translate-y-1/2 translate-x-1/2 blur-3xl pointer-events-none" />
-              <div className="absolute bottom-0 left-0 w-85 h-85 bg-blue-500/5 rounded-full translate-y-1/2 -translate-x-1/2 blur-3xl pointer-events-none" />
-            </div>
-
-            {/* List and Details Layout */}
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-              {/* Left column - Tickets List */}
-              <div className="xl:col-span-7 space-y-4">
-                <div className="flex justify-between items-center bg-white/5 border border-white/5 p-4 rounded-3xl">
-                  <span className="text-xs font-black uppercase tracking-widest text-white/90">Tickets queue ({supportTickets.length})</span>
-                  {supportTickets.length > 0 && (
-                    <button 
-                      onClick={() => {
-                        const allIds = supportTickets.map(t => t.id);
-                        setSeenSupportTicketIds(allIds);
-                        localStorage.setItem('seen_support_ticket_ids', JSON.stringify(allIds));
-                        toast.success("All tickets marked as read");
-                      }}
-                      className="text-[10px] font-black uppercase tracking-widest text-aura-lime hover:underline"
-                    >
-                      Mark all read
-                    </button>
-                  )}
-                </div>
-
-                {supportTickets.length === 0 ? (
-                  <div className="p-16 text-center border border-dashed border-white/15 rounded-[40px] bg-white/[0.01]">
-                    <MessageSquare className="mx-auto text-white/10 mb-4 animate-bounce" size={48} />
-                    <p className="text-sm font-semibold text-white/40">No priority support tickets found</p>
-                    <p className="text-[10px] text-white/20 mt-1 uppercase tracking-widest leading-none font-bold">Inbox clear</p>
-                  </div>
-                ) : (
-                  <div className="space-y-3 max-h-[700px] overflow-y-auto pr-2 scrollbar-none">
-                    {supportTickets.map((ticket) => {
-                      const isUnseen = !seenSupportTicketIds.includes(ticket.id) && ticket.status === 'open';
-                      const createdStr = ticket.created_at ? 
-                        (ticket.created_at.toDate ? ticket.created_at.toDate().toLocaleString() : new Date(ticket.created_at.seconds ? ticket.created_at.seconds * 1000 : ticket.created_at).toLocaleString()) 
-                        : "No date";
-                      
-                      return (
-                        <div 
-                          key={ticket.id}
-                          onClick={() => {
-                            setSelectedSupportTicket(ticket);
-                            if (!seenSupportTicketIds.includes(ticket.id)) {
-                              const updated = [...seenSupportTicketIds, ticket.id];
-                              setSeenSupportTicketIds(updated);
-                              localStorage.setItem('seen_support_ticket_ids', JSON.stringify(updated));
-                            }
-                          }}
-                          className={cn(
-                            "p-5 border rounded-3xl transition-all duration-300 cursor-pointer text-left relative overflow-hidden flex flex-col gap-3",
-                            selectedSupportTicket?.id === ticket.id
-                              ? "bg-white/10 border-aura-lime/40 ring-1 ring-aura-lime/20"
-                              : "bg-white/[0.02] border-white/5 hover:bg-white/[0.04] hover:border-white/10"
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-4">
-                            <div className="space-y-1">
-                              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                                {isUnseen && <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-ping" />}
-                                Ticket ID: <span className="font-mono bg-white/5 px-1.5 py-0.5 rounded text-white">{ticket.id.substring(0, 8)}...</span>
-                              </span>
-                              <h4 className="text-sm font-bold text-white leading-snug tracking-tight mt-1">
-                                {ticket.subject || ticket.message.substring(0, 40) + '...'}
-                              </h4>
-                            </div>
-
-                            <span className={cn(
-                              "text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded border leading-none",
-                              ticket.status === 'resolved' 
-                                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                : ticket.status === 'in-progress'
-                                  ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                                  : "bg-red-500/10 text-red-400 border-red-500/20 animate-pulse"
-                            )}>
-                              {ticket.status || 'open'}
-                            </span>
-                          </div>
-
-                          <p className="text-xs text-white/60 line-clamp-2 leading-relaxed">
-                            {ticket.message}
-                          </p>
-
-                          <div className="flex justify-between items-center pt-2 border-t border-white/5 text-[9px] font-bold text-white/45">
-                            <div className="flex items-center gap-2">
-                              <span className="text-aura-lime">@{ticket.username || 'user'}</span>
-                              <span className="text-white/20">•</span>
-                              <span>{ticket.email}</span>
-                            </div>
-                            <span className="font-mono text-[8px]">{createdStr}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Right column - Ticket Details */}
-              <div className="xl:col-span-5">
-                {selectedSupportTicket ? (
-                  <div className="bg-white/5 border border-white/5 p-6 rounded-[36px] space-y-6 relative overflow-hidden backdrop-blur-xl">
-                    <div className="flex items-center justify-between border-b border-white/5 pb-4">
-                      <div>
-                        <span className="text-[8px] font-black uppercase tracking-widest text-aura-muted">Active Ticket File</span>
-                        <h3 className="text-md font-bold text-white mt-1">
-                          Subject: {selectedSupportTicket.subject || 'Platform Support Request'}
-                        </h3>
-                      </div>
-                      <button 
-                        onClick={() => setSelectedSupportTicket(null)}
-                        className="p-1 px-2.5 bg-white/20 border border-white/20 rounded-xl text-xs text-slate-300 hover:bg-white/30"
-                      >
-                        Clear
-                      </button>
-                    </div>
-
-                    {/* Quick user meta info card */}
-                    <div className="space-y-3 bg-white/[0.02] border border-white/5 p-4 rounded-2xl">
-                      <h4 className="text-[10px] font-black uppercase tracking-widest text-[#ffffff50] border-b border-white/5 pb-1.5">User Profile</h4>
-                      
-                      <div className="grid grid-cols-2 gap-3 text-xs leading-none">
-                        <div>
-                          <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] mb-1">Username</p>
-                          <p className="font-bold text-white">@{selectedSupportTicket.username || 'user'}</p>
-                        </div>
-                        <div>
-                          <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] mb-1">Account Public ID</p>
-                          <p className="font-bold text-white font-mono">{selectedSupportTicket.publicId || selectedSupportTicket.userId || 'N/A'}</p>
-                        </div>
-                      </div>
-
-                      <div className="pt-2">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] mb-1">Email</p>
-                        <p className="font-bold text-white break-all">{selectedSupportTicket.email}</p>
-                      </div>
-                    </div>
-
-                    {/* Timestamp Info */}
-                    <div className="grid grid-cols-2 gap-3 bg-white/[0.02] border border-white/5 p-4 rounded-2xl text-xs leading-none">
-                      <div>
-                        <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] mb-1">Created Date</p>
-                        <p className="font-bold text-white font-mono">
-                          {selectedSupportTicket.created_at ? 
-                            (selectedSupportTicket.created_at.toDate ? selectedSupportTicket.created_at.toDate().toLocaleDateString() : new Date(selectedSupportTicket.created_at.seconds ? selectedSupportTicket.created_at.seconds * 1000 : selectedSupportTicket.created_at).toLocaleDateString()) 
-                            : 'N/A'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] mb-1">Created Time</p>
-                        <p className="font-bold text-white font-mono">
-                          {selectedSupportTicket.created_at ? 
-                            (selectedSupportTicket.created_at.toDate ? selectedSupportTicket.created_at.toDate().toLocaleTimeString() : new Date(selectedSupportTicket.created_at.seconds ? selectedSupportTicket.created_at.seconds * 1000 : selectedSupportTicket.created_at).toLocaleTimeString()) 
-                            : 'N/A'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Query Message Description */}
-                    <div className="space-y-2">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] ml-1">Message Description</p>
-                      <div className="p-5 bg-white/5 border border-white/5 rounded-3xl text-sm font-medium text-slate-200 leading-relaxed whitespace-pre-wrap">
-                        {selectedSupportTicket.message}
-                      </div>
-                    </div>
-
-                    {/* Screenshot Attachment if exists */}
-                    {selectedSupportTicket.screenshot && (
-                      <div className="space-y-2">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] ml-1">Attached Screenshot / Photo</p>
-                        <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-black/40 p-2 max-h-[300px] flex items-center justify-center">
-                          <img 
-                            src={selectedSupportTicket.screenshot} 
-                            alt="Ticket Attachment" 
-                            className="max-w-full max-h-[284px] object-contain rounded-lg"
-                            referrerPolicy="no-referrer"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Support history matching emails/usernames */}
-                    <div className="space-y-2">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-[#ffffff30] ml-1">User Support History</p>
-                      {supportTickets.filter(t => t.email === selectedSupportTicket.email && t.id !== selectedSupportTicket.id).length === 0 ? (
-                        <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest ml-1">No prior tickets for this user.</p>
-                      ) : (
-                        <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
-                          {supportTickets
-                            .filter(t => t.email === selectedSupportTicket.email && t.id !== selectedSupportTicket.id)
-                            .map(prevTicket => (
-                              <div 
-                                key={prevTicket.id}
-                                onClick={() => setSelectedSupportTicket(prevTicket)}
-                                className="p-3 bg-white/[0.01] border border-white/5 rounded-xl flex justify-between items-center hover:bg-white/[0.03] cursor-pointer"
-                              >
-                                <div className="space-y-0.5">
-                                  <p className="text-xs font-bold text-white truncate max-w-[200px]">{prevTicket.subject || prevTicket.message}</p>
-                                  <p className="text-[8px] font-black uppercase font-mono text-slate-500">Doc ID: {prevTicket.id.substring(0,8)}</p>
-                                </div>
-                                <span className={cn(
-                                  "text-[7px] font-black uppercase px-2 py-0.5 rounded leading-none border",
-                                  prevTicket.status === 'resolved' 
-                                    ? "bg-emerald-500/10 text-emerald-450 border-emerald-500/15" 
-                                    : "bg-red-500/10 text-red-500 border-red-500/15"
-                                )}>
-                                  {prevTicket.status || 'open'}
-                                </span>
-                              </div>
-                            ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Action Controls for Status */}
-                    <div className="space-y-3 pt-4 border-t border-white/5">
-                      <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#ffffff50] ml-1">Update Status</p>
-                      <div className="grid grid-cols-3 gap-3">
-                        <button 
-                          onClick={async () => {
-                            try {
-                              await updateDoc(doc(db, 'support_tickets', selectedSupportTicket.id), { status: 'open' });
-                              setSelectedSupportTicket(prev => ({ ...prev, status: 'open' }));
-                              toast.success("Updated status to open");
-                            } catch (err: any) {
-                              toast.error("Failed to update status: " + err.message);
-                            }
-                          }}
-                          className={cn(
-                            "py-3 rounded-xl font-bold uppercase tracking-widest text-[9px] transition-all",
-                            selectedSupportTicket.status === 'open'
-                              ? "bg-rose-500 text-white"
-                              : "bg-white/5 border border-white/5 text-rose-400 hover:bg-white/10"
-                          )}
-                        >
-                          Open
-                        </button>
-                        <button 
-                          onClick={async () => {
-                            try {
-                              await updateDoc(doc(db, 'support_tickets', selectedSupportTicket.id), { status: 'in-progress' });
-                              setSelectedSupportTicket(prev => ({ ...prev, status: 'in-progress' }));
-                              toast.success("Updated status to in-progress");
-                            } catch (err: any) {
-                              toast.error("Failed to update status: " + err.message);
-                            }
-                          }}
-                          className={cn(
-                            "py-3 rounded-xl font-bold uppercase tracking-widest text-[9px] transition-all",
-                            selectedSupportTicket.status === 'in-progress'
-                              ? "bg-amber-500 text-white"
-                              : "bg-white/5 border border-white/5 text-amber-400 hover:bg-white/10"
-                          )}
-                        >
-                          In Progress
-                        </button>
-                        <button 
-                          onClick={async () => {
-                            try {
-                              await updateDoc(doc(db, 'support_tickets', selectedSupportTicket.id), { status: 'resolved' });
-                              setSelectedSupportTicket(prev => ({ ...prev, status: 'resolved' }));
-                              toast.success("Updated status to resolved");
-                            } catch (err: any) {
-                              toast.error("Failed to update status: " + err.message);
-                            }
-                          }}
-                          className={cn(
-                            "py-3 rounded-xl font-bold uppercase tracking-widest text-[9px] transition-all",
-                            selectedSupportTicket.status === 'resolved'
-                              ? "bg-emerald-500 text-white"
-                              : "bg-white/5 border border-white/5 text-emerald-400 hover:bg-white/10"
-                          )}
-                        >
-                          Resolved
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-16 text-center border border-dashed border-white/10 rounded-[40px] bg-white/[0.01]">
-                    <MessageSquare className="mx-auto text-white/5 mb-4 animate-pulse" size={48} />
-                    <p className="text-sm font-semibold text-white/30">Select a support ticket to audit details & responses</p>
-                    <p className="text-[9px] text-white/15 mt-1 uppercase tracking-widest font-bold">Awaiting Selection</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          <CipherCustomerSupport
+            supportTickets={supportTickets}
+            users={users}
+            selectedSupportTicket={selectedSupportTicket}
+            setSelectedSupportTicket={setSelectedSupportTicket}
+            seenSupportTicketIds={seenSupportTicketIds}
+            setSeenSupportTicketIds={setSeenSupportTicketIds}
+            adminUid={user?.uid}
+            adminName={profile?.name || 'CGA Support Agent'}
+          />
         )}
 
         {activeTab === 'csettings' && (

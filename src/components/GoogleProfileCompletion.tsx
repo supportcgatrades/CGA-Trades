@@ -27,6 +27,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { COUNTRIES, Country } from '../constants/countries';
 import { normalizePhoneNumber } from '../utils/phone';
+import { readConfirmedSignupCountry, cachePhoneEmailPair } from '../utils/userProfileSync';
 import { db, upsertUserDocRest } from '../lib/firebase';
 import { useTheme } from '../contexts/ThemeContext';
 import { useUI } from '../contexts/UIContext';
@@ -126,11 +127,23 @@ export default function GoogleProfileCompletion({
   );
   const userEmail = user.email || profile?.email || '';
 
-  // Country State
-  const initialCountryName = getAccountCountryName(profile) || profile?.country || profile?.countryName || 'Nigeria';
+  // Country State (preserve confirmed signup country instead of silently defaulting to Nigeria)
+  const confirmedCountry = readConfirmedSignupCountry();
+  const initialCountryName =
+    getAccountCountryName(profile) ||
+    profile?.country ||
+    profile?.countryName ||
+    confirmedCountry?.countryName ||
+    'Nigeria';
+  const initialCountryCode =
+    profile?.countryCode ||
+    profile?.country_code ||
+    confirmedCountry?.countryCode ||
+    '';
   const foundInitialCountry = COUNTRIES.find(
-    c => c.name.toLowerCase() === initialCountryName.toLowerCase() ||
-         c.code.toUpperCase() === (profile?.countryCode || profile?.country_code || '').toUpperCase()
+    c =>
+      (initialCountryCode && c.code.toUpperCase() === initialCountryCode.toUpperCase()) ||
+      c.name.toLowerCase() === initialCountryName.toLowerCase()
   ) || COUNTRIES.find(c => c.code === 'NG') || COUNTRIES[0];
 
   const [selectedCountry, setSelectedCountry] = useState<Country>(foundInitialCountry);
@@ -266,12 +279,7 @@ export default function GoogleProfileCompletion({
     try {
       // 1. Format phone number & update local phone-email mapping for quick login
       const canonicalPhone = normalizePhoneNumber(cleanPhone, selectedCountry.code);
-      try {
-        const cacheKey = 'cga_phone_email_cache_v1';
-        const existingCache = JSON.parse(localStorage.getItem(cacheKey) || '{}');
-        existingCache[canonicalPhone] = userEmail.toLowerCase();
-        localStorage.setItem(cacheKey, JSON.stringify(existingCache));
-      } catch {}
+      cachePhoneEmailPair(canonicalPhone, userEmail);
 
       // 2. Update Firestore User Profile document with transfer_pin (reusing existing PIN field)
       const userRef = doc(db, 'users', user.uid);
@@ -308,6 +316,8 @@ export default function GoogleProfileCompletion({
         transaction_pin: cleanPin, // Securely saved in both fields to guarantee compatibility
         profile_completed: true,
         is_google_user: true,
+        auth_provider: 'google',
+        email_verified: true,
         updated_at: new Date().toISOString()
       };
 
@@ -327,9 +337,8 @@ export default function GoogleProfileCompletion({
           await setDoc(userRef, updatePayload, { merge: true });
           saveSucceeded = true;
         } catch {
-          const token = await user.getIdToken().catch(() => undefined);
-          await upsertUserDocRest(user.uid, updatePayload, token, 5000);
-          saveSucceeded = true;
+          const token = await user.getIdToken(true).catch(() => undefined);
+          saveSucceeded = await upsertUserDocRest(user.uid, updatePayload, token, 6000);
         }
       }
 

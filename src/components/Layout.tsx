@@ -61,7 +61,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import MarketTicker from './MarketTicker';
 import Footer from './Footer';
-import WhatsAppCommunitySlider, { WhatsAppIcon, CGA_WHATSAPP_SUPPORT_URL } from './WhatsAppCommunitySlider';
+import ChatbotLauncher from './Chatbot/ChatbotLauncher';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 
 // --- SUB-COMPONENTS ---
@@ -1314,17 +1314,6 @@ export default function Layout() {
                   )}
                 </AnimatePresence>
               </div>
-
-              <a
-                href={CGA_WHATSAPP_SUPPORT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-1.5 transition-all flex items-center justify-center cursor-pointer hover:scale-110 active:scale-95"
-                title="WhatsApp Support"
-                aria-label="WhatsApp Support"
-              >
-                <WhatsAppIcon className="w-5.5 h-5.5 flex-shrink-0 filter drop-shadow-[0_1.5px_3px_rgba(0,0,0,0.3)]" />
-              </a>
 
               <button 
                 onClick={() => handleNavigation('/help')}
@@ -2683,21 +2672,21 @@ export default function Layout() {
       <AnimatePresence>
         {(location.pathname === '/home' || location.pathname === '/' || location.pathname === '/dashboard') && (
           <React.Fragment key="floating-controls-wrapper">
-            {/* Desktop and Tablet: Floating WhatsApp Button at the bottom right side */}
+            {/* Desktop and Tablet: Floating CGA AI Support Launcher at the bottom right side */}
             <motion.div 
-              key="desktop-whatsapp-container"
+              key="desktop-chatbot-container"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.15 }}
               className="hidden md:block fixed right-8 bottom-8 z-[110] pointer-events-auto"
             >
-              <WhatsAppCommunitySlider />
+              <ChatbotLauncher />
             </motion.div>
 
-            {/* Mobile Bottom Right: Floating WhatsApp Button comfortably above bottom navigation */}
+            {/* Mobile Bottom Right: Floating CGA AI Support Launcher comfortably above bottom navigation */}
             <motion.div 
-              key="mobile-whatsapp-container"
+              key="mobile-chatbot-container"
               id="whatsapp-floating-btn"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -2705,7 +2694,7 @@ export default function Layout() {
               transition={{ duration: 0.15 }}
               className="md:hidden fixed right-4 bottom-[calc(88px+env(safe-area-inset-bottom,0px))] z-[450] pointer-events-auto"
             >
-              <WhatsAppCommunitySlider />
+              <ChatbotLauncher />
             </motion.div>
 
             {/* Choice Modal for Spin & Mine */}

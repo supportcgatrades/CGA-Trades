@@ -4,25 +4,26 @@ import {
   ChevronLeft,
   Building2,
   Mail,
-  MessageCircle,
+  MessageSquare,
   ExternalLink,
   ShieldCheck,
   ArrowRight,
   AlertCircle,
   Copy,
-  Check
+  Check,
+  Bot
 } from 'lucide-react';
 import {
   SUPPORT_BANK_REQUEST_EMAIL,
   buildBankTransferRequestMessage,
-  getWhatsAppBankTransferUrl,
   getEmailBankTransferUrl,
   WhatsAppBankTransferDetails
 } from '../services/paymentRouting';
+import { useChatbot } from '../contexts/ChatbotContext';
 import { cn } from '../lib/utils';
 
 export type IntlBankTransferStage = 'contact' | 'confirm';
-export type IntlBankContactChannel = 'whatsapp' | 'email';
+export type IntlBankContactChannel = 'chatbot' | 'email';
 
 interface InternationalBankTransferFlowProps {
   amountUsd: number;
@@ -38,6 +39,7 @@ interface InternationalBankTransferFlowProps {
   onBackToMethodSelect: () => void;
   onSubmitPayment: () => void;
   transferDetails?: WhatsAppBankTransferDetails;
+  flowType?: 'fund' | 'invest';
 }
 
 export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFlowProps> = ({
@@ -53,12 +55,14 @@ export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFl
   onInitiateContact,
   onBackToMethodSelect,
   onSubmitPayment,
-  transferDetails
+  transferDetails,
+  flowType
 }) => {
+  const { openBankTransferSupport } = useChatbot();
   const [validationError, setValidationError] = useState<string | null>(null);
   const [copiedMessage, setCopiedMessage] = useState(false);
 
-  const whatsappUrl = getWhatsAppBankTransferUrl(amountUsd, transferDetails);
+  const resolvedFlowType: 'fund' | 'invest' = flowType || (planName ? 'invest' : 'fund');
   const emailUrl = getEmailBankTransferUrl(amountUsd, transferDetails);
   const requestMessage = buildBankTransferRequestMessage(amountUsd, transferDetails);
 
@@ -141,39 +145,46 @@ export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFl
               Request Bank Transfer Details
             </h3>
             <p className="text-xs text-slate-600 dark:text-gray-300 leading-relaxed">
-              Select WhatsApp or Email below to request official bank details for this transfer. Your request details will be pre-filled automatically.
+              Select CGA Support Chat or Email below to request official bank details for this transfer. Your request details will be pre-filled automatically.
             </p>
           </div>
 
           <div className="space-y-3">
-            {/* Option 1: WhatsApp */}
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => onInitiateContact('whatsapp')}
+            {/* Option 1: CGA Support Chat */}
+            <button
+              type="button"
+              onClick={() => {
+                openBankTransferSupport({
+                  amountUsd,
+                  currency: 'USD',
+                  planName: planName || (resolvedFlowType === 'fund' ? 'Account Funding' : 'Investment Plan'),
+                  transactionReference,
+                  flowType: resolvedFlowType,
+                });
+                onInitiateContact('chatbot');
+              }}
               className="w-full p-4 rounded-2xl border border-[#009e42]/30 bg-[#009e42]/10 hover:bg-[#009e42]/15 hover:border-[#009e42]/60 transition-all flex items-center justify-between gap-3 cursor-pointer group text-left"
             >
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-11 h-11 rounded-2xl bg-[#009e42] text-white flex items-center justify-center shadow-md shadow-[#009e42]/25 group-hover:scale-105 transition-transform shrink-0">
-                  <MessageCircle size={20} />
+                  <Bot size={20} />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <p className="text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
-                      WhatsApp
+                      CGA Support Chat
                     </p>
                     <span className="px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-[#009e42]/20 text-[#009e42] border border-[#009e42]/30">
                       Instant
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-aura-muted truncate mt-0.5">
-                    Message CGA Support on WhatsApp
+                    Request bank details directly in CGA Support Chat
                   </p>
                 </div>
               </div>
-              <ExternalLink size={16} className="text-[#009e42] group-hover:translate-x-0.5 transition-transform shrink-0" />
-            </a>
+              <MessageSquare size={16} className="text-[#009e42] group-hover:translate-x-0.5 transition-transform shrink-0" />
+            </button>
 
             {/* Option 2: Email */}
             <a
@@ -227,8 +238,8 @@ export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFl
               <p className="text-xs font-bold text-slate-900 dark:text-white">
                 {contactChannel === 'email'
                   ? 'Email Bank Details Request Ready'
-                  : contactChannel === 'whatsapp'
-                  ? 'WhatsApp Bank Details Request Initiated'
+                  : contactChannel === 'chatbot'
+                  ? 'Bank Transfer Request Sent to CGA Support Chat'
                   : 'Bank Transfer Verification'}
               </p>
               <p className="text-[11px] text-slate-600 dark:text-gray-300 leading-relaxed">
@@ -296,7 +307,7 @@ export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFl
               onClick={() => onStageChange('contact')}
               className="text-[11px] font-semibold text-slate-500 dark:text-aura-muted hover:text-[#009e42] transition-colors cursor-pointer"
             >
-              Need the bank details again? Open WhatsApp or Email
+              Need the bank details again? Open CGA Support Chat or Email
             </button>
           </div>
         </form>

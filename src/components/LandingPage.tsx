@@ -6,6 +6,7 @@ import {
   sendEmailVerification,
   signInWithPopup,
   updatePassword,
+  updateProfile,
   EmailAuthProvider,
   linkWithCredential,
   User as FirebaseUser
@@ -24,7 +25,7 @@ import {
   addDoc,
   limit
 } from 'firebase/firestore';
-import { auth, db, googleProvider, queryEmailsByPhonesRest, fetchUserDocRest, upsertUserDocRest } from '../lib/firebase';
+import { auth, db, googleProvider, queryEmailsByPhonesRest, fetchUserDocRest, fetchUserDocStatusRest, upsertUserDocRest } from '../lib/firebase';
 import { 
   getDeviceFingerprint, 
   checkDeviceStatus, 
@@ -73,6 +74,13 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useAuth, isCipherAdmin } from '../contexts/AuthContext';
 import PremiumLoader from './PremiumLoader';
 import { normalizePhoneNumber, getPhoneLookupCandidates, getCountryDialCode, getCountryMaxNationalLength } from '../utils/phone';
+import {
+  ensureUserProfileInFirestore,
+  readConfirmedSignupCountry,
+  cachePhoneEmailPair,
+  EnsureProfileResult,
+} from '../utils/userProfileSync';
+import ChatbotLauncher from './Chatbot/ChatbotLauncher';
 
 // --- HELPERS ---
 const generateReferralCode = () => {
@@ -153,24 +161,20 @@ function getFriendlyVerificationErrorMessage(error: any): string {
 }
 
 function cachePhoneEmailMapping(normalizedPhone: string, cleanEmail: string) {
-  if (!normalizedPhone || !cleanEmail) return;
-  try {
-    const raw = localStorage.getItem('cga_phone_email_cache');
-    const map = raw ? JSON.parse(raw) : {};
-    map[normalizedPhone] = cleanEmail.toLowerCase();
-    localStorage.setItem('cga_phone_email_cache', JSON.stringify(map));
-  } catch (e) {}
+  cachePhoneEmailPair(normalizedPhone, cleanEmail);
 }
 
 function lookupCachedEmailByPhone(candidates: string[]): string | null {
-  try {
-    const raw = localStorage.getItem('cga_phone_email_cache');
-    if (!raw) return null;
-    const map = JSON.parse(raw);
-    for (const c of candidates) {
-      if (map[c]) return map[c];
-    }
-  } catch (e) {}
+  for (const key of ['cga_phone_email_cache', 'cga_phone_email_cache_v1']) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const map = JSON.parse(raw);
+      for (const c of candidates) {
+        if (map[c]) return map[c];
+      }
+    } catch (e) {}
+  }
   return null;
 }
 
@@ -807,182 +811,25 @@ export default function LandingPage() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const ensureSignupProfileCreated = async (firebaseUser: FirebaseUser, pendingDataInput?: any): Promise<void> => {
-    const uid = firebaseUser.uid;
-    const existingTask = profileCreationInFlight.get(uid);
-    if (existingTask) {
-      return existingTask;
+  const ensureSignupProfileCreated = async (
+    firebaseUser: FirebaseUser,
+    pendingDataInput?: any
+  ): Promise<EnsureProfileResult> => {
+    try {
+      return await ensureUserProfileInFirestore(firebaseUser, {
+        pendingData: pendingDataInput,
+        selectedCountry: selectedCountry || readConfirmedSignupCountry(),
+        fullName,
+        username,
+        email,
+        phone: phone || signinPhone,
+        referralCode,
+        broadcastSignup: true,
+      });
+    } catch (profileErr) {
+      console.warn("Deferred profile creation will complete on verified sign-in:", profileErr);
+      return { status: 'deferred' };
     }
-
-    const task = (async () => {
-      try {
-        const userDocRef = doc(db, 'users', uid);
-        try {
-          const existingSnap = await withOperationTimeout(getDoc(userDocRef), 5000, "Profile check timeout");
-          if (existingSnap.exists()) {
-            if (firebaseUser.emailVerified && existingSnap.data()?.email_verified !== true) {
-              updateDoc(userDocRef, { email_verified: true }).catch(() => {});
-            }
-            try {
-              localStorage.removeItem(`pending_signup_${uid}`);
-            } catch (e) {}
-            return;
-          }
-        } catch (readErr) {
-          console.warn("Profile existence check warning:", readErr);
-          // Safety guard: If reading user profile failed or timed out, do NOT overwrite it!
-          return;
-        }
-
-        // Financial integrity: Before treating as brand new account, verify no historical ledger records exist
-        const [existingTxSnap, existingInvSnap] = await Promise.all([
-          withOperationTimeout(getDocs(query(collection(db, 'transactions'), where('user_id', '==', uid), limit(1))), 3000, "").catch(() => null),
-          withOperationTimeout(getDocs(query(collection(db, 'investments'), where('user_id', '==', uid), limit(1))), 3000, "").catch(() => null)
-        ]);
-
-        if ((existingTxSnap && !existingTxSnap.empty) || (existingInvSnap && !existingInvSnap.empty)) {
-          // This UID already has historical ledger records! Abort signup creation to protect their balances!
-          return;
-        }
-
-        let pendingData = pendingDataInput;
-        if (!pendingData) {
-          try {
-            const cachedStr = localStorage.getItem(`pending_signup_${uid}`);
-            if (cachedStr) pendingData = JSON.parse(cachedStr);
-          } catch (e) {}
-        }
-
-        const fallbackCountry = selectedCountry || {
-          countryName: 'Nigeria',
-          countryCode: 'NG',
-          countryFlag: '🇳🇬'
-        };
-
-        let referrerId: string | null = null;
-        let referrerCodeValue: string | null = null;
-        const rawRefCode = (pendingData?.referralCode || referralCode || '').trim().toUpperCase();
-        if (rawRefCode) {
-          try {
-            const q = query(collection(db, 'users'), where('referral_code', '==', rawRefCode));
-            const snap = await withOperationTimeout(getDocs(q), 4000, "Referral lookup timeout");
-            if (!snap.empty) {
-              referrerId = snap.docs[0].id;
-              referrerCodeValue = rawRefCode;
-            }
-          } catch (refErr) {
-            console.warn("Referral code lookup skipped or failed:", refErr);
-          }
-        }
-
-        const isCipherUser = isCipherAdmin(firebaseUser);
-        const userRefCode = isCipherUser ? 'CIPHER' : generateReferralCode();
-
-        const resolvedCountryName = pendingData?.country || pendingData?.countryName || fallbackCountry.countryName || 'Nigeria';
-        const resolvedCountryCode = pendingData?.country_code || pendingData?.countryCode || fallbackCountry.countryCode || 'NG';
-        const resolvedCountryFlag = pendingData?.country_flag || pendingData?.countryFlag || fallbackCountry.countryFlag || '🇳🇬';
-        const resolvedPhone = normalizePhoneNumber(
-          pendingData?.phone || phone || signinPhone,
-          resolvedCountryCode
-        );
-        const resolvedEmail = (pendingData?.email || firebaseUser.email || email || '').trim().toLowerCase();
-
-        if (resolvedPhone && resolvedEmail) {
-          cachePhoneEmailMapping(resolvedPhone, resolvedEmail);
-        }
-
-        const newUserProfile = {
-          uid: firebaseUser.uid,
-          name: isCipherUser ? 'Cipher' : (pendingData?.fullName || fullName.trim() || firebaseUser.displayName || 'Nexus User'),
-          username: isCipherUser ? 'cipher_root' : (pendingData?.username || username.trim().toLowerCase() || firebaseUser.email?.split('@')[0]?.toLowerCase() || 'user'),
-          email: resolvedEmail,
-          phone: resolvedPhone,
-          country: resolvedCountryName,
-          countryName: resolvedCountryName,
-          country_code: resolvedCountryCode,
-          countryCode: resolvedCountryCode,
-          country_flag: resolvedCountryFlag,
-          countryFlag: resolvedCountryFlag,
-          public_id: generatePublicId(),
-          referral_code: userRefCode,
-          referral_link: `${window.location.origin}/signup?ref=${userRefCode}`,
-          referred_by: referrerId,
-          referrer_uid: referrerId,
-          referrer_code: referrerCodeValue,
-          referrals_count: 0,
-          active_referrals: 0,
-          referral_earnings: 0,
-          role: isCipherUser ? 'cipher' : 'user',
-          funding_balance: 0,
-          available_balance: 0,
-          total_earnings: 0,
-          total_invested: 10, // $10 signup bonus directly into Assets Balance
-          email_verified: Boolean(firebaseUser.emailVerified),
-          suspended: false,
-          banned: false,
-          roi_disabled: false,
-          withdrawals_frozen: false,
-          transfers_frozen: false,
-          created_at: new Date().toISOString(),
-          roi_cycle_start: new Date().toISOString(),
-          last_rebook: new Date().toISOString()
-        };
-
-        try {
-          await withOperationTimeout(setDoc(userDocRef, newUserProfile, { merge: true }), 4000, "Profile write timeout");
-        } catch (sdkWriteErr) {
-          console.warn("SDK profile write slow, using stateless REST fallback:", sdkWriteErr);
-          const token = await firebaseUser.getIdToken().catch(() => undefined);
-          const restOk = await upsertUserDocRest(uid, newUserProfile, token, 5000);
-          if (!restOk) throw sdkWriteErr;
-        }
-
-        void broadcastActivity(
-          newUserProfile.name || "New Partner",
-          "Registered",
-          undefined,
-          true,
-          "👤"
-        );
-
-        const txId = `signup-bonus-${firebaseUser.uid}`;
-        const bonusTxRef = doc(db, 'transactions', txId);
-        const existingBonusSnap = await getDoc(bonusTxRef).catch(() => null);
-        if (!existingBonusSnap?.exists()) {
-          withOperationTimeout(
-            setDoc(bonusTxRef, {
-              user_id: firebaseUser.uid,
-              type: 'signup_bonus',
-              amount: 10,
-              created_at: new Date().toISOString(),
-              status: 'approved',
-              description: "Congratulations, you have just received a $10 signup bonus into your assets balance."
-            }),
-            4000,
-            "Signup bonus write timeout"
-          ).catch(() => {});
-        }
-
-        if (referrerId) {
-          updateDoc(doc(db, 'users', referrerId), {
-            referrals_count: increment(1)
-          }).catch((e) => {
-            console.warn("Failed to increment referrals_count:", e);
-          });
-        }
-
-        try {
-          localStorage.removeItem(`pending_signup_${uid}`);
-        } catch (e) {}
-      } catch (profileErr) {
-        console.warn("Deferred profile creation will complete on verified sign-in:", profileErr);
-      } finally {
-        profileCreationInFlight.delete(uid);
-      }
-    })();
-
-    profileCreationInFlight.set(uid, task);
-    return task;
   };
 
   const verifyCipherRole = async (firebaseUser: FirebaseUser, profileData?: any): Promise<boolean> => {
@@ -1039,8 +886,8 @@ export default function LandingPage() {
       if (refreshedUser.emailVerified) {
         const isCipherUser = await verifyCipherRole(refreshedUser);
         setVerificationError(null);
+        await ensureSignupProfileCreated(refreshedUser);
         toast.success(isCipherUser ? "Cipher Terminal Accessed" : "Your email is already verified! Signing you in...");
-        updateDoc(doc(db, 'users', refreshedUser.uid), { email_verified: true }).catch(() => {});
         void syncAuthSession(refreshedUser);
         setVerificationSent(false);
         navigate(isCipherUser ? '/cipher' : '/home', { replace: true, ...(isCipherUser ? {} : { state: { verified: true } }) });
@@ -1081,7 +928,7 @@ export default function LandingPage() {
         const refreshedUser = auth.currentUser || targetUser;
         if (refreshedUser.emailVerified) {
           const isCipherUser = await verifyCipherRole(refreshedUser);
-          updateDoc(doc(db, 'users', refreshedUser.uid), { email_verified: true }).catch(() => {});
+          await ensureSignupProfileCreated(refreshedUser);
           void syncAuthSession(refreshedUser);
           setVerificationSent(false);
           setVerificationError(null);
@@ -1115,7 +962,7 @@ export default function LandingPage() {
         const refreshedUser = auth.currentUser || targetUser;
         if (refreshedUser.emailVerified) {
           const isCipherUser = await verifyCipherRole(refreshedUser);
-          updateDoc(doc(db, 'users', refreshedUser.uid), { email_verified: true }).catch(() => {});
+          await ensureSignupProfileCreated(refreshedUser);
           void syncAuthSession(refreshedUser);
           setVerificationSent(false);
           setVerificationError(null);
@@ -1174,11 +1021,19 @@ export default function LandingPage() {
       toast.error("Valid phone number is required.");
       return;
     }
-    const countryContext = selectedCountry || {
-      countryName: 'Nigeria',
-      countryCode: 'NG',
-      countryFlag: '🇳🇬'
-    };
+    const resolvedSignupCountry = selectedCountry
+      ? {
+          countryName: selectedCountry.countryName || selectedCountry.name || '',
+          countryCode: selectedCountry.countryCode || selectedCountry.code || '',
+          countryFlag: selectedCountry.countryFlag || selectedCountry.flag || '',
+        }
+      : readConfirmedSignupCountry();
+    if (!resolvedSignupCountry || !resolvedSignupCountry.countryCode) {
+      toast.error("Please select your country before creating an account.");
+      handleOpenCountrySelection();
+      return;
+    }
+    const countryContext = resolvedSignupCountry;
     const normalizedPhone = normalizePhoneNumber(phone, countryContext.countryCode);
     if (!normalizedPhone || normalizedPhone.replace(/\D/g, '').length < 7) {
       toast.error("Valid phone number is required.");
@@ -1205,6 +1060,9 @@ export default function LandingPage() {
         "Network timeout while creating your account. Please check your internet connection and try again."
       );
       const firebaseUser = userCredential.user;
+
+      // Persist displayName directly on Firebase Auth user for cross-device recovery
+      updateProfile(firebaseUser, { displayName: cleanFullName }).catch(() => {});
 
       pendingVerificationUserRef.current = firebaseUser;
       setPendingVerificationUser(firebaseUser);
@@ -1234,23 +1092,32 @@ export default function LandingPage() {
         console.warn("Failed to cache signup data to localStorage:", cacheError);
       }
 
-      // 3. Start Firestore profile creation asynchronously so it NEVER delays the verification email
-      void ensureSignupProfileCreated(firebaseUser, pendingData);
+      // 3. Run Firestore profile creation and verification email send concurrently and await both
+      //    so profile persistence is guaranteed while verification email sends immediately.
+      const [, emailResult] = await Promise.all([
+        ensureSignupProfileCreated(firebaseUser, pendingData),
+        (async (): Promise<{ ok: true; error: null } | { ok: false; error: any }> => {
+          try {
+            await withOperationTimeout(
+              sendEmailVerification(firebaseUser),
+              20000,
+              "Unable to send the verification email right now. Please try again."
+            );
+            return { ok: true, error: null };
+          } catch (verifyError: any) {
+            return { ok: false, error: verifyError };
+          }
+        })(),
+      ]);
 
-      // 4. Send verification email IMMEDIATELY after account creation
-      try {
-        await withOperationTimeout(
-          sendEmailVerification(firebaseUser),
-          20000,
-          "Unable to send the verification email right now. Please try again."
-        );
+      if (emailResult.ok) {
         setVerificationError(null);
         setVerificationSent(true);
         startResendCooldown(60);
         toast.success("Verification email sent!");
-      } catch (verifyError: any) {
-        console.warn("Initial verification email send notice:", verifyError);
-        const friendlyVerifyErr = getFriendlyVerificationErrorMessage(verifyError);
+      } else {
+        console.warn("Initial verification email send notice:", emailResult.error);
+        const friendlyVerifyErr = getFriendlyVerificationErrorMessage(emailResult.error);
         setVerificationError(friendlyVerifyErr);
         setResendCooldown(0);
         setVerificationSent(true);
@@ -1290,7 +1157,11 @@ export default function LandingPage() {
             cachePhoneEmailMapping(normalizedPhone, cleanEmail);
           } catch (e) {}
 
-          void ensureSignupProfileCreated(existingUser, pendingData);
+          if (!existingUser.displayName && cleanFullName) {
+            updateProfile(existingUser, { displayName: cleanFullName }).catch(() => {});
+          }
+
+          await ensureSignupProfileCreated(existingUser, pendingData);
 
           if (!existingUser.emailVerified) {
             try {
@@ -1302,6 +1173,7 @@ export default function LandingPage() {
           const isCipherUser = await verifyCipherRole(existingUser);
 
           if (existingUser.emailVerified || isCipherUser) {
+            await ensureSignupProfileCreated(existingUser, pendingData);
             void syncAuthSession(existingUser);
             toast.success(isCipherUser ? "Cipher Terminal Accessed" : "Welcome back! Signing you into your account.");
             navigate(isCipherUser ? '/cipher' : '/home', { replace: true, ...(isCipherUser ? {} : { state: { verified: true } }) });
@@ -1551,14 +1423,14 @@ export default function LandingPage() {
       if (!firebaseUser.emailVerified && !isCipherUser) {
         pendingVerificationUserRef.current = firebaseUser;
         setPendingVerificationUser(firebaseUser);
-        void ensureSignupProfileCreated(firebaseUser);
+        await ensureSignupProfileCreated(firebaseUser);
         setVerificationError(null);
         setVerificationSent(true);
         toast.error("Please verify your email before signing in.");
         return;
       }
 
-      // STEP 3: Trust current device locally and run profile/audit sync completely in the background
+      // STEP 3: Trust current device locally and ensure Firestore profile exists & verification status is synced
       const deviceId = getDeviceFingerprint();
       const trustedDevicesKey = `trusted_devices_${firebaseUser.uid}`;
       try {
@@ -1569,26 +1441,27 @@ export default function LandingPage() {
         }
       } catch (e) {}
 
-      // Background profile verification & healing (NEVER blocks login navigation)
-      void (async () => {
-        try {
-          const token = await firebaseUser.getIdToken().catch(() => undefined);
-          const restDoc = await fetchUserDocRest(firebaseUser.uid, token, 3000);
-          if (restDoc) {
-            if (restDoc.email_verified !== true) {
-              updateDoc(doc(db, 'users', firebaseUser.uid), { email_verified: true }).catch(() => {});
-            }
-            if (restDoc.phone) {
-              const canonicalPhone = normalizePhoneNumber(restDoc.phone, restDoc.countryCode || selectedCountry?.countryCode);
-              if (canonicalPhone) {
-                cachePhoneEmailMapping(canonicalPhone, resolvedEmail || firebaseUser.email || '');
-              }
-            }
+      const syncTask = ensureUserProfileInFirestore(firebaseUser, {
+        selectedCountry: selectedCountry || readConfirmedSignupCountry(),
+        email: resolvedEmail || firebaseUser.email || '',
+        phone: !trimmedInput.includes('@') ? trimmedInput : '',
+      }).then((res) => {
+        const syncedPhone = res.profile?.phone;
+        if (syncedPhone) {
+          const canonicalPhone = normalizePhoneNumber(
+            syncedPhone,
+            res.profile?.countryCode || res.profile?.country_code || selectedCountry?.countryCode
+          );
+          if (canonicalPhone) {
+            cachePhoneEmailMapping(canonicalPhone, resolvedEmail || firebaseUser.email || '');
           }
-        } catch (e) {
-          console.warn("Background signin sync note:", e);
         }
-      })();
+      }).catch((e) => {
+        console.warn("Signin profile sync note:", e);
+      });
+
+      // Wait briefly so newly verified / recovered profiles are already in Firestore before entering /home
+      await Promise.race([syncTask, new Promise((resolve) => setTimeout(resolve, 2500))]);
 
       registerDevice(firebaseUser.uid, deviceId).catch(() => {});
       logAudit(firebaseUser.uid, 'login_success').catch(() => {});
@@ -1714,15 +1587,29 @@ export default function LandingPage() {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
 
-      await withOperationTimeout(user.getIdToken(true), 4000, "Token refresh timeout").catch(() => {});
+      const idToken = await withOperationTimeout(user.getIdToken(true), 4000, "Token refresh timeout").catch(() => undefined);
 
-      let userDoc = null;
-      let fetchSuccess = false;
+      let profileData: Record<string, any> | null = null;
+      let docExists = false;
+      let docConfirmedMissing = false;
+
       try {
-        userDoc = await withOperationTimeout(getDoc(doc(db, 'users', user.uid)), 5000, "Profile fetch timeout");
-        fetchSuccess = true;
+        const userDoc = await withOperationTimeout(getDoc(doc(db, 'users', user.uid)), 5000, "Profile fetch timeout");
+        if (userDoc.exists()) {
+          docExists = true;
+          profileData = userDoc.data();
+        } else {
+          docConfirmedMissing = true;
+        }
       } catch (err: any) {
-        console.warn("Soft-caught Firestore permission/fetch error in handleGoogleAuth:", err);
+        console.warn("SDK fetch fallback to REST in handleGoogleAuth:", err);
+        const restStatus = await fetchUserDocStatusRest(user.uid, idToken, 4500);
+        if (restStatus.status === 'found') {
+          docExists = true;
+          profileData = restStatus.data;
+        } else if (restStatus.status === 'not_found') {
+          docConfirmedMissing = true;
+        }
       }
 
       // Device Fingerprint & Security Verification matching the email/password sign-in flow
@@ -1731,7 +1618,6 @@ export default function LandingPage() {
       const trustedDevices = JSON.parse(localStorage.getItem(trustedDevicesKey) || '[]');
       const isNewDevice = !trustedDevices.includes(deviceId);
 
-      const profileData = userDoc?.exists() ? userDoc.data() : null;
       const isCipher = await verifyCipherRole(user, profileData);
       const userPin = profileData?.transfer_pin;
 
@@ -1743,9 +1629,35 @@ export default function LandingPage() {
         return;
       }
 
-      // Safeguard: Only create an initial Google profile if the fetch actually succeeded and confirmed no doc exists
-      if (fetchSuccess && (!userDoc || !userDoc.exists())) {
-        // Also check if any historical transactions or investments exist for this user before setting 0 balances
+      const confirmedCountry = selectedCountry
+        ? {
+            countryName: selectedCountry.countryName || selectedCountry.name || '',
+            countryCode: selectedCountry.countryCode || selectedCountry.code || '',
+            countryFlag: selectedCountry.countryFlag || selectedCountry.flag || '',
+          }
+        : readConfirmedSignupCountry();
+
+      if (docExists && profileData) {
+        // Safely backfill missing country or verification metadata for existing Google user
+        const googleUpdates: Record<string, any> = {};
+        if (profileData.email_verified !== true) googleUpdates.email_verified = true;
+        if (!profileData.auth_provider) googleUpdates.auth_provider = 'google';
+        if (!(profileData.country || profileData.countryName) && confirmedCountry?.countryName) {
+          googleUpdates.country = confirmedCountry.countryName;
+          googleUpdates.countryName = confirmedCountry.countryName;
+          googleUpdates.country_code = confirmedCountry.countryCode;
+          googleUpdates.countryCode = confirmedCountry.countryCode;
+          googleUpdates.country_flag = confirmedCountry.countryFlag;
+          googleUpdates.countryFlag = confirmedCountry.countryFlag;
+        }
+        if (Object.keys(googleUpdates).length > 0) {
+          googleUpdates.updated_at = new Date().toISOString();
+          updateDoc(doc(db, 'users', user.uid), googleUpdates).catch(() =>
+            upsertUserDocRest(user.uid, googleUpdates, idToken, 4500)
+          );
+        }
+      } else if (docConfirmedMissing) {
+        // Check if any historical transactions or investments exist for this user before setting 0 balances
         let hasHistoricalRecords = false;
         try {
           const [txSnap, invSnap] = await Promise.all([
@@ -1759,8 +1671,14 @@ export default function LandingPage() {
           console.warn("Historical check error in handleGoogleAuth:", hErr);
         }
 
-        if (!hasHistoricalRecords) {
-          // Create initial Google user profile immediately so new user can enter Home without blocking
+        if (hasHistoricalRecords) {
+          await ensureUserProfileInFirestore(user, {
+            selectedCountry: confirmedCountry,
+            referralCode,
+            broadcastSignup: false,
+          });
+        } else {
+          // Create initial Google user profile immediately with selected country preserved
           const nowIso = new Date().toISOString();
           const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
           let randCode = 'CGA-';
@@ -1790,14 +1708,14 @@ export default function LandingPage() {
             uid: user.uid,
             name: isCipher ? 'Cipher' : (user.displayName || user.email?.split('@')[0] || 'Nexus User'),
             username: isCipher ? 'cipher_root' : (user.email?.split('@')[0] || 'user').toLowerCase().replace(/[^a-z0-9_]/g, ''),
-            email: user.email || '',
-            phone: '',
-            country: '',
-            countryName: '',
-            country_code: '',
-            countryCode: '',
-            country_flag: '',
-            countryFlag: '',
+            email: (user.email || '').trim().toLowerCase(),
+            phone: user.phoneNumber || '',
+            country: confirmedCountry?.countryName || '',
+            countryName: confirmedCountry?.countryName || '',
+            country_code: confirmedCountry?.countryCode || '',
+            countryCode: confirmedCountry?.countryCode || '',
+            country_flag: confirmedCountry?.countryFlag || '',
+            countryFlag: confirmedCountry?.countryFlag || '',
             public_id: publicId,
             referral_code: userRefCode,
             referral_link: `${window.location.origin}/signup?ref=${userRefCode}`,
@@ -1808,6 +1726,7 @@ export default function LandingPage() {
             active_referrals: 0,
             referral_earnings: 0,
             role: isCipher ? 'cipher' : 'user',
+            auth_provider: 'google',
             funding_balance: 0,
             available_balance: 0,
             total_earnings: 0,
@@ -1822,10 +1741,10 @@ export default function LandingPage() {
           };
 
           try {
-            await setDoc(doc(db, 'users', user.uid), initialGoogleProfile, { merge: true });
+            await withOperationTimeout(setDoc(doc(db, 'users', user.uid), initialGoogleProfile, { merge: true }), 5000, "Google profile write timeout");
           } catch {
-            const token = await user.getIdToken().catch(() => undefined);
-            await upsertUserDocRest(user.uid, initialGoogleProfile, token, 4000);
+            const token = idToken || await user.getIdToken(true).catch(() => undefined);
+            await upsertUserDocRest(user.uid, initialGoogleProfile, token, 6000);
           }
         }
       }
@@ -1890,7 +1809,7 @@ export default function LandingPage() {
         }
       }
 
-      const countryContext = selectedCountry || {
+      const countryContext = selectedCountry || readConfirmedSignupCountry() || {
         countryName: 'Nigeria',
         countryCode: 'NG',
         countryFlag: '🇳🇬'
@@ -1917,9 +1836,14 @@ export default function LandingPage() {
 
       const isCipher = await verifyCipherRole(googleSetupUser, existingData);
       const userRefCode = isCipher ? 'CIPHER' : generateReferralCode();
+      const canonicalPhone = normalizePhoneNumber(googlePhone, countryContext.countryCode);
+
+      if (canonicalPhone && googleSetupUser.email) {
+        cachePhoneEmailPair(canonicalPhone, googleSetupUser.email);
+      }
 
       const updates: any = {
-        phone: normalizePhoneNumber(googlePhone, countryContext.countryCode),
+        phone: canonicalPhone,
         country: countryContext.countryName,
         countryName: countryContext.countryName,
         country_code: countryContext.countryCode,
@@ -1947,7 +1871,16 @@ export default function LandingPage() {
         updates.total_invested = 10;
       }
 
-      await updateDoc(doc(db, 'users', googleSetupUser.uid), updates);
+      try {
+        await updateDoc(doc(db, 'users', googleSetupUser.uid), updates);
+      } catch {
+        try {
+          await setDoc(doc(db, 'users', googleSetupUser.uid), updates, { merge: true });
+        } catch {
+          const token = await googleSetupUser.getIdToken().catch(() => undefined);
+          await upsertUserDocRest(googleSetupUser.uid, updates, token, 5000);
+        }
+      }
 
       broadcastActivity(
         existingData?.name || googleSetupUser.displayName || "New Partner",
@@ -2514,6 +2447,9 @@ export default function LandingPage() {
                   )}
                 </div>
               </div>
+        </div>
+        <div className="fixed right-4 bottom-4 z-[200] pointer-events-auto">
+          <ChatbotLauncher />
         </div>
       </div>
     );
@@ -3838,6 +3774,12 @@ export default function LandingPage() {
       </section>
 
       <Footer />
+      <div className="hidden lg:block fixed right-8 bottom-8 z-[110] pointer-events-auto">
+        <ChatbotLauncher />
+      </div>
+      <div className="lg:hidden fixed right-4 bottom-4 z-[110] pointer-events-auto">
+        <ChatbotLauncher />
+      </div>
     </div>
   );
 }

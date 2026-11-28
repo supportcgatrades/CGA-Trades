@@ -122,7 +122,8 @@ service cloud.firestore {
                           'auto_compound_end_date', 'auto_compound_expired', 'compounded_amounts',
                           'migration_status', 'original_assets_before_upgrade', 'remaining_upgraded_assets',
                           'active_robot', 'unlocked_robots', 'profile_completed', 'bonus_credited', 'signup_bonus_credited',
-                          'updated_at', 'is_google_user'
+                          'updated_at', 'is_google_user', 'referrer_uid', 'referrer_code', 'auth_provider', 'joined_at',
+                          'last_login', 'cga_mode'
                         ])) ||
                        (isSignedIn() && existing().get('referred_by', '') == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['last_rebook'])) ||
                        (isSignedIn() && !isOwner(userId) && 
@@ -215,10 +216,116 @@ service cloud.firestore {
     }
 
     match /support_tickets/{id} {
-      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isCipher());
+      allow get: if isCipher() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow list: if isCipher() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() && incoming().userId == request.auth.uid;
-      allow update: if isCipher();
+      allow create: if isValidId(id) && (
+        (
+          isSignedIn() &&
+          incoming().userId == request.auth.uid &&
+          incoming().status in ['open', 'queued'] &&
+          incoming().get('handlingMode', 'ai') in ['ai', 'queued'] &&
+          !incoming().keys().hasAny(['assignedAgentUid', 'assignedAgentName'])
+        ) ||
+        (
+          incoming().get('isGuest', false) == true &&
+          incoming().userId is string &&
+          incoming().userId.matches('^guest_[a-zA-Z0-9_\\-]+$') &&
+          incoming().guestName is string &&
+          incoming().guestName.size() >= 1 && incoming().guestName.size() <= 120 &&
+          incoming().guestEmail is string &&
+          incoming().guestEmail.size() >= 3 && incoming().guestEmail.size() <= 180 &&
+          incoming().guestSessionId is string &&
+          incoming().guestSessionId.size() >= 6 && incoming().guestSessionId.size() <= 128 &&
+          incoming().status == 'queued' &&
+          incoming().handlingMode == 'queued' &&
+          incoming().message is string && incoming().message.size() <= 4000
+        )
+      );
+      allow update: if isCipher() || (
+        isSignedIn() &&
+        resource.data.userId == request.auth.uid &&
+        incoming().userId == resource.data.userId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'handlingMode',
+          'queueEntryTime',
+          'lastMessage',
+          'lastSenderType',
+          'unreadForAdmin',
+          'unreadForUser',
+          'paymentContext',
+          'bankTransferRequest',
+          'category',
+          'updated_at'
+        ]) &&
+        (
+          (
+            incoming().status in ['open', 'queued', 'reopened'] &&
+            incoming().get('handlingMode', existing().get('handlingMode', 'ai')) in ['ai', 'queued']
+          ) ||
+          (
+            incoming().status == existing().status &&
+            incoming().get('handlingMode', '') == existing().get('handlingMode', '')
+          )
+        )
+      );
+      allow delete: if isCipher();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(id) && isValidId(messageId) && (
+          isCipher() ||
+          (
+            isSignedIn() &&
+            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid
+          )
+        );
+        allow list: if isValidId(id) && (
+          isCipher() ||
+          (
+            isSignedIn() &&
+            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid
+          )
+        );
+        allow create: if isValidId(id) && isValidId(messageId) &&
+          incoming().ticketId == id &&
+          incoming().text is string && incoming().text.trim().size() >= 1 && incoming().text.size() <= 8000 &&
+          (
+            isCipher() ||
+            (
+              isSignedIn() &&
+              get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
+              incoming().senderType in ['user', 'ai', 'system']
+            ) ||
+            (
+              get(/databases/$(database)/documents/support_tickets/$(id)).data.get('isGuest', false) == true &&
+              incoming().senderType in ['user', 'system'] &&
+              incoming().get('guestSessionId', '') == get(/databases/$(database)/documents/support_tickets/$(id)).data.get('guestSessionId', '')
+            )
+          );
+        allow update, delete: if isCipher();
+      }
+    }
+
+    match /support_queue/{ticketId} {
+      allow get, list: if isCipher() || isSignedIn();
+      allow create, update: if isValidId(ticketId) && (
+        isCipher() ||
+        (
+          isSignedIn() &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().ticketId == ticketId &&
+          incoming().status == 'queued' &&
+          incoming().keys().hasOnly(['ticketId', 'ownerUid', 'status', 'category', 'isGuest', 'queueEntryTime', 'updatedAt'])
+        ) ||
+        (
+          incoming().get('isGuest', false) == true &&
+          incoming().ownerUid is string &&
+          incoming().ownerUid.matches('^guest_[a-zA-Z0-9_\\-]+$') &&
+          incoming().ticketId == ticketId &&
+          incoming().status == 'queued' &&
+          incoming().keys().hasOnly(['ticketId', 'ownerUid', 'status', 'category', 'isGuest', 'queueEntryTime', 'updatedAt'])
+        )
+      );
       allow delete: if isCipher();
     }
 

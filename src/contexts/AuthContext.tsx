@@ -22,6 +22,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, fetchUserDocRest, upsertUserDocRest } from '../lib/firebase';
 import { getRoiByAmount, isWeekendROI } from '../lib/utils';
+import { ensureUserProfileInFirestore, readConfirmedSignupCountry } from '../utils/userProfileSync';
 
 export const CIPHER_ADMIN_EMAILS = [
   'support@tavariwave.network',
@@ -340,160 +341,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     bootstrappedProfilesRef.current.add(uid);
 
     try {
-      const userDocRef = doc(db, 'users', uid);
-      let existingUserSnap: any = null;
-      try {
-        existingUserSnap = await getDoc(userDocRef);
-        if (existingUserSnap.exists()) {
-          const existingDocData = existingUserSnap.data();
-          setProfile(existingDocData as UserProfile);
-          return;
-        }
-      } catch (readErr) {
-        console.warn("User profile read deferred during bootstrap check:", readErr);
-        // CRITICAL FINANCIAL INTEGRITY: Never overwrite an existing user's balances if reading failed or was slow!
+      const result = await ensureUserProfileInFirestore(targetUser, {
+        selectedCountry: readConfirmedSignupCountry(),
+      });
+      if (result.status === 'deferred') {
+        // Release guard so subsequent retries or sign-ins can recover the profile
+        bootstrappedProfilesRef.current.delete(uid);
         return;
       }
-
-      // Mandatory check: Before treating user as new and writing default balances, verify if historical records exist
-      let hasHistoricalRecords = false;
-      let existingInvsSum = 0;
-      let earliestHistoricalDate: string | null = null;
-      try {
-        const [txSnap, invSnap] = await Promise.all([
-          getDocs(query(collection(db, 'transactions'), where('user_id', '==', uid), limit(10))),
-          getDocs(query(collection(db, 'investments'), where('user_id', '==', uid)))
-        ]);
-        if (!txSnap.empty || !invSnap.empty) {
-          hasHistoricalRecords = true;
-          existingInvsSum = invSnap.docs.reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
-          txSnap.docs.forEach(d => {
-            const c = d.data().created_at;
-            if (c && (!earliestHistoricalDate || new Date(c).getTime() < new Date(earliestHistoricalDate).getTime())) {
-              earliestHistoricalDate = c;
-            }
-          });
-        }
-      } catch (historyCheckErr) {
-        console.warn("Historical records audit note:", historyCheckErr);
+      if (result.profile) {
+        setProfile((prev) => prev || (result.profile as UserProfile));
       }
-
-      let pendingData: any = null;
-      try {
-        const rawPending = localStorage.getItem(`pending_signup_${uid}`);
-        if (rawPending) pendingData = JSON.parse(rawPending);
-      } catch {}
-
-      const resolvedEmail = (pendingData?.email || targetUser.email || '').trim().toLowerCase();
-      let recoveredPhone = pendingData?.phone || '';
-      if (!recoveredPhone && resolvedEmail) {
-        try {
-          const rawPhoneCache = localStorage.getItem('cga_phone_email_cache_v1');
-          if (rawPhoneCache) {
-            const parsedCache = JSON.parse(rawPhoneCache) as Record<string, string>;
-            const matchedPhones = Object.entries(parsedCache)
-              .filter(([, em]) => String(em || '').trim().toLowerCase() === resolvedEmail)
-              .map(([ph]) => ph);
-            recoveredPhone = matchedPhones.find((p) => p.startsWith('+')) || matchedPhones[0] || '';
-          }
-        } catch {}
-      }
-
-      let storedCountry: any = null;
-      try {
-        const rawCountry = localStorage.getItem('selected_country');
-        if (rawCountry) storedCountry = JSON.parse(rawCountry);
-      } catch {}
-
-      const countryName = pendingData?.country || pendingData?.countryName || storedCountry?.countryName || 'Nigeria';
-      const countryCode = pendingData?.country_code || pendingData?.countryCode || storedCountry?.countryCode || 'NG';
-      const countryFlag = pendingData?.country_flag || pendingData?.countryFlag || storedCountry?.countryFlag || '🇳🇬';
-
-      const isCipher = isCipherAdmin(targetUser);
-      const isGoogle = targetUser.providerData?.some(p => p.providerId === 'google.com');
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let randCode = 'CGA-';
-      for (let i = 0; i < 5; i++) {
-        randCode += chars.charAt(Math.floor(Math.random() * chars.length));
-      }
-      const userRefCode = isCipher ? 'CIPHER' : (pendingData?.userRefCode || randCode);
-      const publicId = pendingData?.public_id || `CGA${Math.floor(100000 + Math.random() * 900000)}`;
-      const nowIso = earliestHistoricalDate || new Date().toISOString();
-
-      const calculatedTotalInvested = hasHistoricalRecords 
-        ? Math.max(existingInvsSum, 0)
-        : (isGoogle ? (recoveredPhone && recoveredPhone.length >= 5 ? 10 : 0) : 10);
-
-      const healedProfile: UserProfile = {
-        uid,
-        name: isCipher ? 'Cipher' : (pendingData?.fullName || targetUser.displayName || resolvedEmail.split('@')[0] || 'Nexus User'),
-        username: isCipher ? 'cipher_root' : (pendingData?.username || resolvedEmail.split('@')[0]?.toLowerCase() || 'user'),
-        email: resolvedEmail,
-        phone: recoveredPhone,
-        country: countryName,
-        countryName,
-        country_code: countryCode,
-        countryCode,
-        country_flag: countryFlag,
-        countryFlag,
-        public_id: publicId,
-        referral_code: userRefCode,
-        referral_link: `${window.location.origin}/signup?ref=${userRefCode}`,
-        referred_by: null,
-        referrer_uid: null,
-        referrer_code: null,
-        referrals_count: 0,
-        active_referrals: 0,
-        referral_earnings: 0,
-        role: isCipher ? 'cipher' : 'user',
-        funding_balance: 0,
-        available_balance: 0,
-        total_earnings: 0,
-        total_invested: calculatedTotalInvested,
-        email_verified: Boolean(targetUser.emailVerified || isCipher),
-        profile_completed: isGoogle ? Boolean(recoveredPhone && recoveredPhone.length >= 5) : true,
-        is_google_user: Boolean(isGoogle),
-        bonus_credited: isGoogle ? Boolean(recoveredPhone && recoveredPhone.length >= 5) : true,
-        suspended: false,
-        banned: false,
-        roi_disabled: false,
-        withdrawals_frozen: false,
-        transfers_frozen: false,
-        created_at: nowIso,
-        roi_cycle_start: nowIso,
-        last_rebook: nowIso
-      };
-
-      setProfile((prev) => prev || healedProfile);
-
-      try {
-        await setDoc(userDocRef, healedProfile, { merge: true });
-      } catch {
-        const token = await targetUser.getIdToken().catch(() => undefined);
-        await upsertUserDocRest(uid, healedProfile, token, 5000);
-      }
-
-      // Safeguard: NEVER overwrite or recreate signup bonus if user has historical records or if it already exists
-      const isEligibleForBonus = !isGoogle || Boolean(recoveredPhone && recoveredPhone.length >= 5);
-      if (isEligibleForBonus && !hasHistoricalRecords) {
-        const txId = `signup-bonus-${uid}`;
-        const bonusDocRef = doc(db, 'transactions', txId);
-        const existingBonusSnap = await getDoc(bonusDocRef).catch(() => null);
-        if (!existingBonusSnap?.exists()) {
-          setDoc(bonusDocRef, {
-            user_id: uid,
-            type: 'signup_bonus',
-            amount: 10,
-            created_at: nowIso,
-            status: 'approved',
-            description: "Congratulations, you have just received a $10 signup bonus into your assets balance."
-          }).catch(() => {});
-        }
-      }
-
-      try {
-        localStorage.removeItem(`pending_signup_${uid}`);
-      } catch {}
     } catch (err) {
       bootstrappedProfilesRef.current.delete(uid);
       console.warn("Profile auto-bootstrap notice:", err);
@@ -1575,6 +1433,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setProfile(profileData);
           setProfileLoaded(true);
           setLoading(false);
+
+          // Sync email_verified & any missing country metadata non-destructively
+          const metadataPatch: Record<string, any> = {};
+          if (currentCheckUser.emailVerified && profileData.email_verified !== true) {
+            metadataPatch.email_verified = true;
+          }
+          const hasStoredCountry = Boolean(
+            String(profileData.country || profileData.countryName || profileData.country_code || profileData.countryCode || '').trim()
+          );
+          if (!hasStoredCountry) {
+            const confirmedCountry = readConfirmedSignupCountry();
+            if (confirmedCountry) {
+              metadataPatch.country = confirmedCountry.countryName;
+              metadataPatch.countryName = confirmedCountry.countryName;
+              metadataPatch.country_code = confirmedCountry.countryCode;
+              metadataPatch.countryCode = confirmedCountry.countryCode;
+              metadataPatch.country_flag = confirmedCountry.countryFlag;
+              metadataPatch.countryFlag = confirmedCountry.countryFlag;
+            }
+          }
+          if (Object.keys(metadataPatch).length > 0) {
+            metadataPatch.updated_at = new Date().toISOString();
+            updateDoc(docRef, metadataPatch).catch(async () => {
+              const token = await currentCheckUser.getIdToken().catch(() => undefined);
+              await upsertUserDocRest(currentCheckUser.uid, metadataPatch, token, 4500);
+            });
+          }
 
           // Safe trigger existing reward balance correction once
           if (!profileData.withdraw_methods?.rewards_migrated_v2) {

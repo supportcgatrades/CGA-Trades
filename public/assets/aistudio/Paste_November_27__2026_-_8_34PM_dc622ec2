@@ -1,0 +1,813 @@
+# CGA COMPLETE AI CHATBOT INTEGRATION — APPLICATION KNOWLEDGE, LIVE CUSTOMER SUPPORT, CIPHER ADMIN PANEL & BANK TRANSFER REQUEST INTEGRATION
+
+**PRIORITY: MAJOR APPLICATION FEATURE IMPLEMENTATION**
+
+I want you to integrate a complete, intelligent AI customer support chatbot into the existing Capital Growth Alliance (CGA) application.
+
+This is not a simple floating chat icon or a basic automated FAQ chatbot. It must become an integrated customer communication and support system that understands the existing CGA application, answers customer questions accurately, handles payment-information requests, creates customer support sessions, and allows the Cipher administrator to communicate with users in real time.
+
+**Inspect the existing application thoroughly before implementation. Reuse existing components, authentication, user profiles, payment workflows, Firebase infrastructure, and admin authorization wherever possible. Do not rewrite the application or modify unrelated systems.**
+
+There are FIVE implementation sections.
+
+---
+
+# PART 1 — REPLACE THE WHATSAPP FLOATING BUTTON WITH THE CGA AI CHATBOT
+
+## A. Replace the existing floating WhatsApp button
+
+On the CGA user homepage, locate the existing floating WhatsApp support button.
+
+Remove its WhatsApp launch functionality and replace it with the new CGA AI chatbot launcher.
+
+### Exact visual requirements
+
+The new chatbot launcher must:
+
+- Have exactly the same external dimensions as the existing floating WhatsApp button.
+- Occupy exactly the same position on the screen.
+- Preserve the existing floating-button positioning, margins, responsive behaviour, and stacking position.
+- Remain accessible on mobile, tablet, and desktop.
+- Look premium, unique, modern, and professionally designed.
+- Use CGA's existing brand identity and primary green colour.
+- Have a distinctive chatbot or AI support icon.
+- Have a subtle, premium animation that does not distract users.
+
+Do not enlarge the button.
+
+Do not create a second floating button.
+
+Do not change the layout of the homepage.
+
+## B. Chatbot interface
+
+When a user clicks the new floating chatbot button, open a sleek, premium CGA AI chat interface.
+
+The interface should include:
+
+- CGA AI Support identity.
+- A clean conversation area.
+- A welcome message.
+- A message input field.
+- A send button.
+- A typing indicator.
+- Clear timestamps where appropriate.
+- A visible option to request a live human support agent.
+- A close/minimize control.
+
+The chatbot should feel like a professional financial-platform customer support assistant.
+
+It must work properly on mobile and desktop without covering important navigation or interfering with existing application interactions.
+
+## C. Remove the WhatsApp button from CGA Beta navigation
+
+Locate the WhatsApp button in the top navigation bar of CGA Beta.
+
+Remove that button completely.
+
+Do not replace it with another navigation button.
+
+Do not remove the existing WhatsApp support destination or alter any unrelated WhatsApp functionality elsewhere in the application.
+
+The homepage floating WhatsApp button is the one being replaced by the chatbot. The separate WhatsApp button in the CGA Beta top navigation must simply be removed.
+
+---
+
+# PART 2 — INVESTIGATE AND TRAIN THE AI ON THE COMPLETE CGA APPLICATION
+
+This is one of the most important parts of the implementation.
+
+I do not want a chatbot that only knows a few manually entered questions and answers.
+
+I want the AI to understand the actual CGA platform and communicate intelligently with users about the different sections and services available.
+
+## A. Perform a complete application knowledge audit
+
+Before configuring the chatbot's knowledge, inspect the existing CGA application and investigate its actual pages, features, descriptions, configurations, and available user-facing information.
+
+Study the following sections, including their relevant subpages and functionality:
+
+1. User Dashboard.
+2. Investments.
+3. Regular Investment Plan.
+4. Premium Investment Plan.
+5. Elite Investment Plan.
+6. Markets and Securities.
+7. 401K.
+8. Loans.
+9. Fund / Deposits.
+10. Withdrawals.
+11. Rewards.
+12. CGA Token.
+13. Mining.
+14. Reviews.
+15. Partners.
+16. How It Works.
+17. About CGA.
+18. Join Us.
+19. User Guide.
+20. Help and Support.
+21. Account Verification.
+22. Referral Programme.
+23. Payment Methods.
+24. Transaction History.
+25. Any other existing pages, services, features, or informational sections.
+
+Do not assume that every module works in the same way or that its information can be inferred from its title.
+
+Inspect the actual implementation and collect the relevant information.
+
+The chatbot should understand:
+
+- What each section does.
+- How users access each service.
+- The steps involved in using each feature.
+- Existing eligibility requirements.
+- Existing payment requirements.
+- Relevant restrictions and limitations.
+- How customers can resolve common problems.
+- Where users should navigate to complete specific actions.
+
+Use the actual application as the primary source of truth.
+
+## B. Create a centralized CGA chatbot knowledge base
+
+Organize the information collected from the application into a structured knowledge base that the chatbot can retrieve when answering questions.
+
+The knowledge base should be organized into categories, including:
+
+- CGA general information.
+- Investment plans.
+- Deposits and payments.
+- Withdrawals.
+- Bonuses and rewards.
+- Referrals.
+- CGA Token.
+- Mining.
+- Markets and securities.
+- 401K.
+- Loans.
+- Account verification.
+- User dashboard.
+- Transaction management.
+- Customer support.
+- Frequently asked questions.
+- Application navigation.
+
+Keep this knowledge maintainable so that future changes to the application can be reflected without manually rewriting the entire chatbot.
+
+Where appropriate, use existing application configuration and database data instead of duplicating information that may change.
+
+**Important:** The AI must not invent services, payment methods, investment conditions, returns, guarantees, or platform policies that are not supported by the actual application or the confirmed information below.
+
+If information is unavailable or unclear, the chatbot should say so and offer to connect the user to live support.
+
+---
+
+# PART 3 — CONFIGURE THE OFFICIAL CGA INFORMATION THE CHATBOT MUST UNDERSTAND
+
+The following information must be included in the chatbot's knowledge configuration.
+
+Treat these as the supplied CGA business requirements, while checking the actual application configuration for consistency before making customer-facing claims.
+
+## A. Investment plans and regional minimums and maximums
+
+CGA has THREE investment plans:
+
+1. Regular.
+2. Premium.
+3. Elite.
+
+The investment limits depend on the user's registration country.
+
+### Users registering from countries other than Nigeria
+
+**REGULAR PLAN**
+
+- Minimum investment: $100.
+- Maximum investment: $90,000.
+
+**PREMIUM PLAN**
+
+- Minimum investment: $100,000.
+- Maximum investment: $900,000.
+
+**ELITE PLAN**
+
+- Minimum investment: $1,000,000.
+- Maximum investment: $50,000,000.
+
+### Users registering from Nigeria
+
+**REGULAR PLAN**
+
+- Minimum investment: $10.
+- Maximum investment: $90,000.
+
+**PREMIUM PLAN**
+
+- Minimum investment: $100,000.
+- Maximum investment: $900,000.
+
+**ELITE PLAN**
+
+- Minimum investment: $1,000,000.
+- Maximum investment: $50,000,000.
+
+### Critical regional rules
+
+The chatbot must identify the user's existing registered country from their authenticated profile or existing regional configuration.
+
+It must provide the correct investment limits based on that country.
+
+Examples:
+
+If a user asks:
+
+"What is the minimum investment?"
+
+The chatbot must determine their registered country before providing the answer.
+
+For a Nigerian user, the answer is $10 for the Regular Plan.
+
+For a user registered in the United States, United Kingdom, Canada, or another supported non-Nigerian country, the answer is $100 for the Regular Plan.
+
+Do not use the Nigerian minimum for international users.
+
+Do not use international minimums for Nigerian users.
+
+Do not change the existing investment limits or investment validation logic as part of chatbot integration.
+
+## B. Withdrawal schedule
+
+The CGA withdrawal portal operates according to the user's local regional time zone.
+
+The general schedule is:
+
+- Opens Monday at 9:00 AM.
+- Closes Friday at 4:00 PM.
+
+For Nigeria:
+
+- Opening: Monday, 9:00 AM GMT+1.
+- Closing: Friday, 4:00 PM GMT+1.
+
+For users in other countries, the chatbot must explain the schedule using the applicable local time zone.
+
+Do not incorrectly apply Nigerian time to every international user.
+
+Use the user's registered country and the correct time-zone information when explaining withdrawal availability.
+
+If the application has an authoritative withdrawal availability indicator, use it as the final source of truth.
+
+Do not tell a user that withdrawals are currently open or closed without checking the relevant time and existing portal status.
+
+## C. Investment bonus
+
+The chatbot must understand the supplied CGA investment bonus information:
+
+Users receive a 300% bonus on every investment they make.
+
+When explaining this, the chatbot must use the existing application's actual bonus configuration, eligibility conditions, and crediting rules.
+
+Do not change bonus calculations, wallet balances, investment processing, or reward logic.
+
+Do not claim that a bonus has already been credited unless the existing transaction or wallet records confirm it.
+
+## D. Referral bonus
+
+CGA offers a 5% referral bonus.
+
+The chatbot should explain the referral programme, how users participate, and how the bonus works using the actual existing referral implementation.
+
+Do not invent additional referral levels, payment conditions, or reward calculations.
+
+## E. Welcome bonus
+
+Users receive a $10 welcome bonus after successfully signing up and verifying their accounts.
+
+The chatbot must explain that account verification is required.
+
+Do not tell unverified users that the bonus has already been credited.
+
+Where account information is available and the user is authenticated, the chatbot may explain their actual bonus status using the existing records.
+
+Do not create, modify, or duplicate the welcome bonus system.
+
+## F. Other platform information
+
+The chatbot must also understand the actual information found during the application audit, especially:
+
+- CGA services and products.
+- Payment and deposit procedures.
+- Crypto payment instructions.
+- Bank transfer account-detail requests.
+- Investment activation.
+- Account verification.
+- Withdrawal procedures.
+- Transaction status.
+- Referral information.
+- CGA Token.
+- Mining.
+- User rewards.
+- Customer support.
+
+The chatbot must distinguish between general information and actions that require a user's authenticated account.
+
+It must never request passwords, transaction PINs, OTPs, or other confidential authentication credentials in the chat.
+
+---
+
+# PART 4 — CREATE A COMPLETE CUSTOMER SUPPORT SYSTEM IN THE CIPHER CONTROL PANEL
+
+This is a critical requirement.
+
+I want every chatbot conversation to be associated with a persistent customer support session.
+
+Every user who opens the chatbot and starts a conversation must have an identifiable support session.
+
+## A. Automatically create customer support sessions
+
+When a user initiates a chatbot conversation, create a support session using the existing authenticated user identity where available.
+
+For logged-in users, associate the session with their existing CGA profile.
+
+Capture the relevant information already available from their profile, such as:
+
+- User ID / Firebase UID.
+- Username.
+- Full name.
+- Email address.
+- Phone number, where available.
+- Country.
+- Support session ID.
+- Ticket ID.
+- Conversation creation time.
+- Current conversation status.
+- Assigned support agent, if applicable.
+
+For unauthenticated visitors, allow the chatbot to provide general information and create an appropriately limited guest support session if they request human assistance.
+
+Do not force users to register simply to ask general questions.
+
+Do not create duplicate support profiles for the same authenticated user.
+
+A user may have multiple support conversations over time, but each conversation must have its own identifiable ticket or session.
+
+## B. Store conversations persistently
+
+Store the conversation messages in the existing Firebase infrastructure, using a secure and appropriate data structure.
+
+Each message should retain:
+
+- Message ID.
+- Session/ticket ID.
+- Sender identity.
+- Sender type: user, AI, or administrator.
+- Message content.
+- Timestamp.
+- Relevant delivery or processing status.
+
+Messages must remain available after:
+
+- Refreshing the browser.
+- Closing and reopening the chatbot.
+- Logging out and logging in again, where the session belongs to the same authenticated user.
+
+Use secure, scalable message storage.
+
+Do not store conversations only in temporary frontend state.
+
+## C. Create a new Customer Support page in the Cipher Control Panel
+
+Add a dedicated page or section to the existing Cipher Control Panel.
+
+Suggested page name:
+
+**CUSTOMER SUPPORT**
+
+This page must allow authorized administrators to manage customer conversations.
+
+The interface should be premium, clean, modern, and consistent with the existing Cipher Control Panel design.
+
+The page should have:
+
+### 1. Conversation/ticket list
+
+Display support conversations with:
+
+- Customer name or username.
+- Country.
+- Ticket ID.
+- Last message.
+- Date and time.
+- Conversation status.
+- Whether the latest message is from the customer.
+- Whether a human agent is assigned.
+
+### 2. Conversation details
+
+When the administrator selects a customer or ticket, open the complete conversation.
+
+Display messages in a familiar chat layout.
+
+Clearly distinguish:
+
+- Customer messages.
+- AI chatbot messages.
+- Administrator messages.
+
+Show the relevant customer profile information without exposing unnecessary sensitive data.
+
+### 3. Administrator reply interface
+
+The administrator must be able to type and send a reply directly from the Cipher Control Panel.
+
+When the administrator sends a message:
+
+- Save it to the correct conversation.
+- Associate it with the administrator's authenticated identity.
+- Deliver it to the customer's chatbot interface in real time.
+- Display it in the conversation history.
+- Update the ticket's last-message timestamp.
+
+The customer should receive the administrator's reply without having to refresh the application.
+
+Likewise, new customer messages must appear in the administrator's conversation interface in real time.
+
+### 4. Support management
+
+Provide appropriate existing-system-compatible controls for:
+
+- Open conversations.
+- Pending conversations.
+- Assigned conversations.
+- Resolved conversations.
+- Reopened conversations.
+
+Allow the administrator to open a ticket, respond, and resolve it.
+
+Do not create duplicate ticket records when the same user reopens an existing conversation.
+
+Only authorized Cipher administrators should be able to access this page and its customer conversations.
+
+---
+
+# PART 5 — AI-TO-HUMAN LIVE CUSTOMER SUPPORT HANDOVER
+
+The AI chatbot must answer customers automatically whenever possible.
+
+However, users must always be able to request a human support agent.
+
+## A. Recognize requests for live support
+
+The chatbot must understand different expressions that indicate a user wants to speak to a human.
+
+Examples include:
+
+- I want to speak to live customer support.
+- I want to talk to an agent.
+- Connect me to support.
+- I need a human representative.
+- I don't want to talk to a bot.
+- Let me speak with someone.
+- I need help from your team.
+- Connect me to CGA support.
+- I want a real person.
+- I need an administrator.
+- I want to speak with customer service.
+
+Recognize the intent even when the user phrases it differently.
+
+When this intent is detected, the AI must stop treating the request as an ordinary FAQ and initiate the live-support handover.
+
+## B. Initial handover message
+
+Immediately respond with a message similar to:
+
+"Certainly! I'm connecting you to one of our live customer support agents. Kindly hold on while we arrange your connection."
+
+## C. Support queue
+
+Create a genuine support queue based on the actual number of waiting customers and available agents.
+
+When the user enters the queue:
+
+- Create or update their support ticket.
+- Record their queue entry time.
+- Determine their actual queue position.
+- Consider agent availability and existing waiting tickets.
+- Display the correct queue information.
+
+The intended experience is:
+
+"You're now connected to our live customer support queue. You are currently number 5 in the queue. Your estimated waiting time is approximately 15 minutes. Thank you for your patience and understanding."
+
+Another customer may be number 11 or number 20 depending on the actual queue.
+
+**Important accuracy requirement:**
+
+Do not generate fake queue positions or randomly invent waiting times.
+
+The requested queue experience may support positions within the general range of approximately 8–27 when that is what the real queue produces, but actual positions must always reflect real outstanding support requests.
+
+Do not tell users that they have been connected to an agent if they are only waiting in a queue.
+
+If no reliable queue or agent availability information exists, tell the customer that their support request has been received and that an agent will respond as soon as available.
+
+## D. Real-time administrator connection
+
+Once an authorized administrator or support agent accepts a ticket:
+
+- Update the ticket status.
+- Assign the administrator or agent.
+- Notify the user in the chatbot.
+- Allow the administrator and customer to communicate in real time.
+- Preserve the complete conversation history.
+
+The AI should stop independently answering as the primary support representative once a human agent takes over, unless the administrator explicitly returns the conversation to AI handling.
+
+The administrator must also be able to return a conversation to AI support or resolve it.
+
+## E. Queue transparency
+
+If the estimated waiting time changes, update the customer using actual queue information.
+
+Do not use arbitrary 10–15 second delays to pretend that an agent has connected.
+
+If a short connection message is displayed, it must accurately represent the actual handover process.
+
+---
+
+# PART 6 — INTEGRATE THE CHATBOT INTO FOREIGN-COUNTRY BANK TRANSFER REQUESTS
+
+This is another critical integration.
+
+Currently, users from countries other than Nigeria can request bank transfer account details through two contact options:
+
+1. WhatsApp.
+2. Email.
+
+I want the WhatsApp request option removed from this particular foreign-country bank transfer request flow and replaced with the integrated CGA chatbot.
+
+Do not remove WhatsApp functionality elsewhere unless explicitly instructed.
+
+## A. Remove the WhatsApp option from this payment flow
+
+Locate the existing foreign-country investment/deposit bank transfer request interface.
+
+Remove the WhatsApp contact option from that interface.
+
+The chatbot must become the new account-detail request channel.
+
+Preserve the existing crypto payment option.
+
+Do not change Nigerian payment methods or payment flows.
+
+## B. Redirect users into the integrated chatbot
+
+When an international user:
+
+1. Selects an investment plan.
+2. Enters their investment amount.
+3. Proceeds to payment.
+4. Chooses the option to request bank transfer account details.
+
+The application must open the integrated CGA chatbot.
+
+It must not open an external WhatsApp page.
+
+It must not lose the user's current payment progress.
+
+## C. Automatically transfer the existing request information
+
+This is extremely important.
+
+The current WhatsApp and email request processes already collect relevant customer and payment information.
+
+Inspect the existing request-message generation and data payload.
+
+Reuse that information and pass it into the chatbot automatically.
+
+Where available, include:
+
+- User's full name.
+- Username.
+- Email address.
+- Phone number.
+- Registered country.
+- Selected investment plan.
+- Investment amount.
+- Currency.
+- Existing transaction or payment reference.
+- Any other relevant information already collected by the current request process.
+
+Do not ask users to enter information that the application already knows.
+
+Do not invent missing values.
+
+Preserve the selected amount and payment context exactly.
+
+## D. Automatically create a bank transfer request ticket
+
+When the user enters the chatbot through this payment flow, create a support ticket specifically categorized as:
+
+**BANK TRANSFER ACCOUNT DETAILS REQUEST**
+
+The conversation should begin with a message such as:
+
+"Hello CGA Support, I would like to request bank transfer account details for my investment."
+
+Include the relevant payment and user information in the ticket context.
+
+The chatbot should recognize the request immediately.
+
+It should explain that the request has been received and that the appropriate support team will provide the applicable bank transfer details.
+
+The request must also appear in the Cipher Control Panel under Customer Support.
+
+The administrator must be able to identify it as a bank transfer request and respond directly with the relevant account details.
+
+## E. Preserve payment security
+
+Do not treat the opening of the chatbot as a completed payment.
+
+Do not mark an investment as paid, approved, or active merely because a bank account request was submitted.
+
+The user must still follow the existing payment confirmation process and provide the required transaction information.
+
+The existing administrator verification and payment approval workflow must remain intact.
+
+Do not automatically credit wallets or activate investments.
+
+---
+
+# PART 7 — AI RESPONSE QUALITY, SECURITY AND RELIABILITY
+
+The chatbot must behave like a professional CGA customer support assistant.
+
+It should:
+
+- Understand natural language.
+- Handle spelling mistakes and different ways of asking questions.
+- Maintain conversational context.
+- Avoid repeating the same answers unnecessarily.
+- Ask for clarification when a request is ambiguous.
+- Give clear, concise, helpful instructions.
+- Understand the difference between Nigerian and international users.
+- Recognize when a request requires account-specific information.
+- Escalate unresolved or sensitive cases to human support.
+
+### AI accuracy rules
+
+The chatbot must not:
+
+- Invent account balances.
+- Invent transaction statuses.
+- Claim a deposit has been received without verified records.
+- Claim an investment is active without confirmation.
+- Claim a withdrawal has been approved without confirmation.
+- Invent bank account details.
+- Promise returns or guaranteed outcomes beyond the actual application terms.
+- Reveal administrator-only information.
+- Expose another customer's profile or conversation.
+- Ask users for passwords, OTPs, or transaction PINs.
+
+When account-specific information is requested, retrieve it only through properly authenticated and authorized existing systems.
+
+If the chatbot cannot verify information, it must explain that it cannot confirm the information and offer live support.
+
+### AI integration security
+
+Use a secure server-side AI integration.
+
+Do not expose AI provider API keys, service credentials, Firebase administrative credentials, or other secrets in frontend code.
+
+Use existing backend services and approved environment variables where possible.
+
+Do not introduce insecure direct database access or public write permissions.
+
+---
+
+# PART 8 — STRICT IMPLEMENTATION AND PRESERVATION REQUIREMENTS
+
+Before writing or modifying code, inspect:
+
+1. Existing floating WhatsApp component.
+2. CGA Beta top navigation.
+3. Existing user authentication and profile system.
+4. Existing Firebase and Firestore structure.
+5. Existing backend services and environment variables.
+6. Existing payment request flow for international users.
+7. Existing WhatsApp and email request-message generation.
+8. Existing Cipher Control Panel authentication and authorization.
+9. Existing admin dashboard architecture.
+10. Existing transaction and payment approval mechanisms.
+
+Then implement the chatbot as a properly integrated feature.
+
+**DO NOT:**
+
+- Rewrite the entire application.
+- Replace Firebase Authentication.
+- Create duplicate user profiles.
+- Create a second administrator authentication system.
+- Weaken Firestore security rules.
+- Expose API keys or private credentials.
+- Modify investment calculations.
+- Change the investment plan limits.
+- Change bonus calculations.
+- Change deposit or withdrawal rules.
+- Change Nigerian payment methods.
+- Modify existing crypto payment functionality.
+- Modify existing transaction approval logic.
+- Remove unrelated WhatsApp integrations.
+- Change unrelated navigation items.
+- Redesign unrelated pages.
+- Modify unrelated components.
+- Break existing mobile or desktop responsiveness.
+
+Reuse existing architecture wherever possible.
+
+If additional database collections or backend endpoints are genuinely necessary for chat sessions, messages, tickets, and support assignments, create only the minimum compatible additions and protect them with proper authorization.
+
+Do not replace existing data structures unnecessarily.
+
+---
+
+# PART 9 — MANDATORY END-TO-END TESTING
+
+Before declaring completion, test the following.
+
+### Chatbot interface
+
+- Floating WhatsApp button is replaced by the CGA chatbot.
+- Chatbot has exactly the same external size and position as the original button.
+- Chatbot opens and closes correctly.
+- Chat interface works on desktop and mobile.
+- CGA Beta top-navigation WhatsApp button is removed.
+- Other unrelated WhatsApp functionality remains intact.
+
+### AI knowledge
+
+- Nigerian user asks about Regular Plan minimum → $10.
+- International user asks about Regular Plan minimum → $100.
+- User asks about Premium Plan → $100,000 minimum and $900,000 maximum.
+- User asks about Elite Plan → $1 million minimum and $50 million maximum.
+- User asks about withdrawal schedule → Correct regional time-zone explanation.
+- User asks about the referral bonus → Correct 5% information.
+- User asks about the welcome bonus → Correct $10 information and verification condition.
+- User asks about investment bonus → Correct supplied 300% information, consistent with verified application rules.
+- User asks about any existing application module → Appropriate answer based on the actual CGA knowledge base.
+
+### Customer support
+
+- New conversation creates a support session.
+- Authenticated user is correctly identified.
+- Ticket information is saved persistently.
+- Conversation history survives refresh.
+- Customer messages appear in Cipher Control Panel.
+- Administrator replies appear in the customer's chatbot in real time.
+- Multiple customers have separate conversation sessions.
+- Customer data is not visible to other users.
+
+### Live support
+
+- User requests a human agent.
+- AI recognizes different natural-language expressions.
+- Support ticket is placed in the actual queue.
+- Actual queue position is displayed.
+- Administrator can accept the request.
+- Customer receives the agent's response.
+- Administrator can resolve the conversation.
+- AI and human messages are correctly distinguished.
+
+### Bank transfer integration
+
+- International user selects an investment.
+- User enters an amount.
+- User selects bank transfer account details.
+- Integrated chatbot opens.
+- Existing user and payment details are passed automatically.
+- Bank transfer request ticket is created.
+- Request appears in Cipher Control Panel.
+- Administrator can respond with account details.
+- Existing payment confirmation and approval mechanisms remain intact.
+- Crypto payments continue to work.
+- Nigerian payment flows remain unchanged.
+
+---
+
+# FINAL NON-NEGOTIABLE INSTRUCTION
+
+I want a complete CGA AI customer support system, not a decorative chatbot.
+
+It must understand the application, answer questions using verified CGA information, maintain individual customer conversations, create support tickets, allow real-time administrator responses through the Cipher Control Panel, support a genuine human-agent queue, and handle international bank transfer account-detail requests.
+
+**The chatbot must be connected to the actual application systems, not just simulate these functions on the frontend.**
+
+Inspect first. Understand the existing architecture. Implement only the required changes. Test the complete workflows.
+
+Keep the design sleek, premium, responsive, and consistent with CGA branding.
+
+**Do not touch any page, component, code, or business logic unrelated to this chatbot implementation. Do not declare completion until the AI responses, persistent conversations, administrator replies, support queue, and bank transfer integration have all been tested successfully.**

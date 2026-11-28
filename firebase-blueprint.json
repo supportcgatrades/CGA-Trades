@@ -123,18 +123,72 @@
     },
     "SupportTicket": {
       "title": "Support Ticket",
-      "description": "User support query ticket.",
+      "description": "Persistent customer support conversation and ticket record.",
       "type": "object",
       "properties": {
         "username": { "type": "string" },
+        "name": { "type": "string" },
         "userId": { "type": "string" },
         "publicId": { "type": "string" },
         "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "country": { "type": "string" },
+        "subject": { "type": "string" },
         "message": { "type": "string" },
-        "status": { "type": "string", "enum": ["open", "closed"] },
-        "created_at": { "type": "string", "format": "date-time" }
+        "category": { "type": "string" },
+        "source": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "pending", "queued", "assigned", "resolved", "reopened", "in-progress", "closed"] },
+        "handlingMode": { "type": "string", "enum": ["ai", "queued", "human"] },
+        "isGuest": { "type": "boolean" },
+        "guestName": { "type": "string" },
+        "guestEmail": { "type": "string" },
+        "guestSessionId": { "type": "string" },
+        "bankTransferRequest": { "type": "boolean" },
+        "paymentContext": { "type": "object" },
+        "queueEntryTime": { "type": "string", "format": "date-time" },
+        "assignedAgentUid": { "type": "string" },
+        "assignedAgentName": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastSenderType": { "type": "string", "enum": ["user", "ai", "admin", "system"] },
+        "unreadForAdmin": { "type": "boolean" },
+        "unreadForUser": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "email", "message", "status", "created_at"]
+    },
+    "SupportMessage": {
+      "title": "Support Chat Message",
+      "description": "Individual message inside a support ticket conversation thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ticketId": { "type": "string" },
+        "senderType": { "type": "string", "enum": ["user", "ai", "admin", "system"] },
+        "senderName": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "text": { "type": "string" },
+        "topicCategory": { "type": "string" },
+        "metadata": { "type": "object" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "senderType", "text", "created_at"]
+    },
+    "SupportQueueEntry": {
+      "title": "PII-Free Live Support Queue Entry",
+      "description": "Minimal queue status entry without customer PII used to calculate real live wait positions.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["queued", "assigned", "resolved"] },
+        "category": { "type": "string" },
+        "isGuest": { "type": "boolean" },
+        "queueEntryTime": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "ownerUid", "status", "queueEntryTime"]
     },
     "InvestmentPlan": {
       "title": "Investment Plan",
@@ -511,7 +565,15 @@
     },
     "/support_tickets/{id}": {
       "schema": "SupportTicket",
-      "description": "User support queries."
+      "description": "User support queries and persistent live chat sessions."
+    },
+    "/support_tickets/{ticketId}/messages/{messageId}": {
+      "schema": "SupportMessage",
+      "description": "Transcript messages for each support conversation."
+    },
+    "/support_queue/{ticketId}": {
+      "schema": "SupportQueueEntry",
+      "description": "PII-free queue entries for live human support position calculation."
     },
     "/settings/system": {
       "schema": "SystemSettings",

@@ -38,12 +38,7 @@ import { useNavigate } from 'react-router-dom';
 import { db } from '../lib/firebase';
 import { collection, addDoc, serverTimestamp, query, where, onSnapshot } from 'firebase/firestore';
 import { WhatsAppIcon, CGA_WHATSAPP_SUPPORT_URL, CGA_WHATSAPP_SUPPORT_DISPLAY } from './WhatsAppCommunitySlider';
-
-interface ChatMessage {
-  role: 'user' | 'bot';
-  text: string;
-  id: string;
-}
+import ChatbotLauncher from './Chatbot/ChatbotLauncher';
 
 export default function Support() {
   const { profile, user } = useAuth();
@@ -120,19 +115,6 @@ export default function Support() {
     toast.success(`Attached from Google Drive: ${df.name}`);
     setIsDriveModalOpen(false);
   };
-
-  // Chatbot State (not auto-opening by default)
-  const [isChatOpen, setIsChatOpen] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: 'bot', text: `Hello ${profile?.name || 'there'}! I'm CGA Trades Assistance. How can I assist you with your institutional asset flow today?`, id: '1' }
-  ]);
-  const [isTyping, setIsTyping] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isTyping]);
 
   // Sync profile values to ticket form in background
   useEffect(() => {
@@ -377,42 +359,6 @@ export default function Support() {
       handleFirestoreError(error, OperationType.WRITE, path);
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleSendMessage = async () => {
-    if (!chatInput.trim()) return;
-
-    const userMessage: ChatMessage = { role: 'user', text: chatInput, id: `user-${Date.now()}-${Math.random().toString(36).substring(7)}` };
-    setMessages(prev => [...prev, userMessage]);
-    setChatInput('');
-    setIsTyping(true);
-
-    try {
-      const response = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: chatInput, userName: profile?.name })
-      });
-      
-      const data = await response.json();
-
-      const botMessage: ChatMessage = { 
-        role: 'bot', 
-        text: data.text || "I apologize, I'm having trouble processing your request. Please try contacting our support team directly.", 
-        id: `bot-${Date.now()}-${Math.random().toString(36).substring(7)}` 
-      };
-      setMessages(prev => [...prev, botMessage]);
-    } catch (error) {
-      console.error(error);
-      const botMessage: ChatMessage = { 
-        role: 'bot', 
-        text: "I encountered an error. Please contact our support team via WhatsApp or Telegram.", 
-        id: `bot-err-${Date.now()}-${Math.random().toString(36).substring(7)}` 
-      };
-      setMessages(prev => [...prev, botMessage]);
-    } finally {
-      setIsTyping(false);
     }
   };
 
@@ -778,113 +724,10 @@ export default function Support() {
         </div>
       </div>
 
-      {/* Floating Chatbot Launch Trigger if minimized (Default Behavior) */}
-      <AnimatePresence>
-        {!isChatOpen && (
-          <motion.button
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
-            onClick={() => setIsChatOpen(true)}
-            className="fixed bottom-6 right-6 z-[2000] w-14 h-14 bg-gradient-to-tr from-aura-lime via-emerald-500 to-teal-500 text-slate-950 rounded-full flex items-center justify-center shadow-[0_10px_25px_rgba(16,185,129,0.35)] hover:scale-110 active:scale-95 transition-all cursor-pointer"
-          >
-            <Bot size={26} className="text-slate-950" />
-            <span className="absolute top-0 right-0 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-            </span>
-          </motion.button>
-        )}
-      </AnimatePresence>
-
-      {/* Chatbot Popup */}
-      <AnimatePresence>
-        {isChatOpen && (
-          <motion.div 
-            initial={{ opacity: 0, y: 100, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 100, scale: 0.9 }}
-            className="fixed bottom-6 right-6 z-[2000] w-[350px] md:w-[400px] h-[500px] md:h-[600px] bg-[#0a0c10] border border-white/10 rounded-[32px] shadow-2xl flex flex-col overflow-hidden"
-          >
-             {/* Chat Header */}
-             <div className="bg-slate-900 p-5 flex items-center justify-between text-white border-b border-white/5">
-                <div className="flex items-center gap-3">
-                   <div className="w-10 h-10 bg-aura-lime rounded-xl flex items-center justify-center text-slate-950 shadow-lg shadow-aura-lime/20">
-                     <Bot size={22} className="text-slate-950" />
-                   </div>
-                   <div>
-                       <h4 className="text-xs font-black uppercase tracking-widest italic font-serif text-white">CGA Assistance</h4>
-                       <p className="text-[10px] text-aura-lime font-bold uppercase tracking-widest">Online & Ready</p>
-                   </div>
-                </div>
-                <button 
-                  onClick={() => setIsChatOpen(false)}
-                  className="p-2 hover:bg-white/10 rounded-lg transition-all text-white"
-                >
-                  <X size={20} />
-                </button>
-             </div>
-
-             {/* Chat Messages */}
-             <div className="flex-1 overflow-y-auto p-5 space-y-4 scrollbar-hide bg-transparent">
-                {messages.map((msg) => (
-                  <div 
-                    key={msg.id}
-                    className={cn(
-                       "flex flex-col max-w-[85%] space-y-1",
-                       msg.role === 'user' ? "ml-auto items-end" : "mr-auto items-start"
-                    )}
-                  >
-                    <div className={cn(
-                      "p-4 text-xs font-medium leading-relaxed",
-                      msg.role === 'user' 
-                        ? "bg-blue-600 text-white rounded-t-2xl rounded-bl-2xl shadow-md" 
-                        : "bg-white/5 border border-white/10 text-slate-200 rounded-t-2xl rounded-br-2xl shadow-sm"
-                    )}>
-                       {msg.text}
-                    </div>
-                    <span className="text-[8px] font-bold text-slate-400 uppercase tracking-widest px-1">
-                      {msg.role === 'user' ? 'Me' : 'CGA Assistance'}
-                    </span>
-                  </div>
-                ))}
-                {isTyping && (
-                  <div className="flex flex-col items-start space-y-1 max-w-[85%]">
-                    <div className="bg-white/5 border border-white/10 p-4 rounded-t-2xl rounded-br-2xl">
-                       <div className="flex gap-1">
-                         <motion.div animate={{ opacity: [0.4, 1, 0.4] }} transition={{ repeat: Infinity, duration: 1 }} className="w-1.5 h-1.5 bg-slate-400 rounded-full" />
-                         <motion.div animate={{ opacity: [0.4, 1, 0.4] }} transition={{ repeat: Infinity, duration: 1, delay: 0.2 }} className="w-1.5 h-1.5 bg-slate-400 rounded-full" />
-                         <motion.div animate={{ opacity: [0.4, 1, 0.4] }} transition={{ repeat: Infinity, duration: 1, delay: 0.4 }} className="w-1.5 h-1.5 bg-slate-400 rounded-full" />
-                       </div>
-                    </div>
-                  </div>
-                )}
-                <div ref={chatEndRef} />
-             </div>
-
-             {/* Chat Input */}
-             <div className="p-4 bg-[#0a0c10] border-t border-white/10">
-                <div className="relative">
-                   <input 
-                     type="text"
-                     placeholder="Type your message..."
-                     value={chatInput}
-                     onChange={(e) => setChatInput(e.target.value)}
-                     onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
-                     className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 pl-5 pr-14 text-xs font-bold text-slate-200 outline-none focus:border-blue-500 transition-all"
-                   />
-                   <button 
-                     onClick={handleSendMessage}
-                     disabled={!chatInput.trim() || isTyping}
-                     className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 bg-aura-lime text-slate-950 rounded-xl flex items-center justify-center transition-all hover:scale-105 active:scale-95 disabled:opacity-30 disabled:scale-100 cursor-pointer"
-                   >
-                     <Send size={16} className="text-slate-950" />
-                   </button>
-                </div>
-             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Unified CGA AI Support Launcher */}
+      <div className="fixed right-4 bottom-[calc(88px+env(safe-area-inset-bottom,0px))] md:right-8 md:bottom-8 z-[450] pointer-events-auto">
+        <ChatbotLauncher />
+      </div>
 
       {/* Google Drive Mock Modal */}
       <AnimatePresence>
