@@ -1,6 +1,4 @@
 import React from 'react';
-import { motion } from 'motion/react';
-import { Bot } from 'lucide-react';
 import { useChatbot } from '../../contexts/ChatbotContext';
 import { cn } from '../../lib/utils';
 
@@ -33,30 +31,57 @@ export default function ChatbotLauncher({ id, className }: ChatbotLauncherProps)
         onTouchStart={handleTouch}
         onTouchMove={handleTouch}
         onTouchEnd={handleTouch}
-        className="w-12 h-12 md:w-14 md:h-14 min-w-[48px] min-h-[48px] rounded-full bg-[#009e42] hover:bg-[#02b54d] active:scale-95 text-white flex items-center justify-center cursor-pointer relative shadow-[0_6px_18px_rgba(0,158,66,0.45)] hover:shadow-[0_8px_24px_rgba(0,158,66,0.6)] border border-emerald-300/30 transition-all touch-manipulation z-10 pointer-events-auto"
-        title="Open CGA AI Support"
-        aria-label="Open CGA AI Support"
+        data-testid="chatbot-launcher-btn"
+        className="cga-chatbot-launcher-btn w-12 h-12 md:w-14 md:h-14 min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center cursor-pointer relative touch-manipulation z-10 pointer-events-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[#02d147] focus-visible:ring-offset-2 focus-visible:ring-offset-transparent"
+        title="Open CGA Customer Support"
+        aria-label="Open CGA customer support chat"
       >
-        <motion.div
-          animate={{ y: [0, -3, 0] }}
-          transition={{
-            duration: 3.5,
-            repeat: Infinity,
-            repeatType: 'reverse',
-            ease: 'easeInOut',
-          }}
-          className="w-full h-full flex items-center justify-center pointer-events-none relative"
+        <svg
+          viewBox="0 0 32 32"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+          focusable="false"
+          className="w-7 h-7 md:w-[30px] md:h-[30px] pointer-events-none select-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]"
         >
-          <Bot className="w-6 h-6 md:w-7 md:h-7 text-white stroke-[2.2]" />
-          <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-white text-[#009e42] flex items-center justify-center text-[7px] font-black shadow-sm border border-[#009e42]/30">
-            AI
-          </span>
-        </motion.div>
+          <path
+            d="M7.5 6.5H24.5C26.433 6.5 28 8.067 28 10V18.5C28 20.433 26.433 22 24.5 22H12.4C11.95 22 11.52 22.16 11.18 22.45L7.45 25.65C6.78 26.22 5.75 25.7 5.82 24.82L6.05 21.82C4.84 21.25 4 20.02 4 18.5V10C4 8.067 5.567 6.5 7.5 6.5Z"
+            fill="rgba(255, 255, 255, 0.14)"
+            stroke="#ffffff"
+            strokeWidth="1.95"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle
+            cx="11.2"
+            cy="14.25"
+            r="1.65"
+            fill="#ffffff"
+            className="cga-chat-dot cga-chat-dot-1"
+          />
+          <circle
+            cx="16"
+            cy="14.25"
+            r="1.65"
+            fill="#ffffff"
+            className="cga-chat-dot cga-chat-dot-2"
+          />
+          <circle
+            cx="20.8"
+            cy="14.25"
+            r="1.65"
+            fill="#ffffff"
+            className="cga-chat-dot cga-chat-dot-3"
+          />
+        </svg>
 
         {hasAttentionDot && (
-          <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 pointer-events-none">
+          <span
+            aria-hidden="true"
+            className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 pointer-events-none"
+          >
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-80" />
-            <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-400 border-2 border-white" />
+            <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-[#02d147] border-2 border-white" />
           </span>
         )}
       </button>

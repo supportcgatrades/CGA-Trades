@@ -11,13 +11,33 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import {
+  databaseId,
+  db,
+  firebaseConfig,
+  fromFirestoreRestFields,
+  upsertUserDocRest,
+} from '../lib/firebase';
 import { useAuth, handleFirestoreError, OperationType } from './AuthContext';
 import { useMode } from './ModeContext';
+import { isGoogleProfileIncomplete } from '../utils/googleProfile';
+import { buildSafeUserContext } from '../data/cgaKnowledgeBase';
 import {
-  buildSafeUserContext,
+  DEFAULT_SUPPORT_KB_ENTRIES,
+  DEFAULT_WELCOME_QUESTIONS,
+  SupportKnowledgeEntry,
+  SupportWelcomeQuestion,
+  UNMATCHED_FALLBACK_MESSAGE,
+} from '../data/supportKnowledgeDefaults';
+import {
+  computeCanonicalQuestionKey,
   detectHumanAgentIntent,
-} from '../data/cgaKnowledgeBase';
+  inferSupportCategory,
+  isGenuineSupportQuestion,
+  isKnowledgeEntryPubliclyActive,
+  matchKnowledgeBaseQuestion,
+  normalizeQueryText,
+} from '../services/supportKbMatcher';
 import { readConfirmedSignupCountry } from '../utils/userProfileSync';
 import {
   buildSupportMessageDoc,
@@ -96,6 +116,9 @@ export interface SupportConversationTicket {
   queueEntryTime?: any;
   assignedAgentUid?: string;
   assignedAgentName?: string;
+  agentTypingName?: string;
+  agentTypingUntilMs?: number;
+  greetingSentForSeq?: number;
   lastMessage?: string;
   lastSenderType?: SupportSenderType;
   unreadForAdmin?: boolean;
@@ -133,8 +156,16 @@ export interface StreamingSupportMessage {
   text: string;
 }
 
+export interface AssignedAgentTypingState {
+  ticketId: string;
+  agentName: string;
+}
+
 interface ChatbotContextValue {
   isOpen: boolean;
+  isClosing: boolean;
+  showOnboardingWelcomeBanner: boolean;
+  dismissOnboardingWelcomeBanner: () => void;
   isLoading: boolean;
   isAiTyping: boolean;
   isSending: boolean;
@@ -144,8 +175,11 @@ interface ChatbotContextValue {
   ticketHistory: SupportConversationTicket[];
   messages: SupportChatMessage[];
   streamingMessage: StreamingSupportMessage | null;
+  assignedAgentTyping: AssignedAgentTypingState | null;
   queueStatus: QueueStatusSummary;
   unreadAgentCount: number;
+  welcomeQuestions: string[];
+  welcomeQuestionsLoaded: boolean;
   welcomeSessionNonce: number;
   chatError: string | null;
   failedRetryMessage: string | null;
@@ -167,9 +201,38 @@ const GUEST_SESSION_KEY = 'cga_guest_session_id_v1';
 const GUEST_TICKET_KEY = 'cga_guest_escalated_ticket_v1';
 const GUEST_QUEUED_KEY = 'cga_guest_queued_v1';
 const ONE_HOUR_MS = 60 * 60 * 1000;
+const CHATBOT_EXCLUDED_PATHS = new Set([
+  '/',
+  '/welcome',
+  '/country-selection',
+  '/select-country',
+  '/signup',
+  '/cga-traits',
+  '/traits',
+  '/support-chat',
+  '/cipher',
+]);
 
-const HANDOVER_CONNECTING_TEXT =
-  'Your request has been received. You are now being connected to a live support agent. Kindly hold on while we arrange assistance for you.';
+function isExcludedAutoOpenPath(pathname: string): boolean {
+  return CHATBOT_EXCLUDED_PATHS.has(pathname) || pathname.startsWith('/cipher');
+}
+
+function getWelcomeDoneKey(uid: string): string {
+  return `cga_cb_welcome_done_${uid}`;
+}
+
+function getSessionHandledKey(uid: string): string {
+  return `cga_cb_session_handled_${uid}`;
+}
+
+function getSessionDelayKey(uid: string): string {
+  return `cga_cb_session_delay_${uid}`;
+}
+
+export function buildCombinedQueueNotificationText(position: number | null): string {
+  const pos = typeof position === 'number' && position >= 1 ? position : 1;
+  return `You are now being connected to a live support agent. You are currently in a support queue. Your position is ${pos}. An agent will join this conversation as soon as possible.`;
+}
 
 export function sanitizePublicAgentName(name?: string | null): string | undefined {
   const clean = (name || '').trim();
@@ -251,27 +314,119 @@ function parseGuestContactInput(rawText: string): { name: string; email: string 
   return { name, email };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function fetchActiveKbViaRestFallback(
+  timeoutMs = 3500
+): Promise<{ entries: SupportKnowledgeEntry[]; seeded: boolean } | null> {
+  if (!firebaseConfig.projectId) return null;
+  const baseRoot = `projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(
+    databaseId
+  )}/documents`;
+  const keySuffix = firebaseConfig.apiKey ? `?key=${encodeURIComponent(firebaseConfig.apiKey)}` : '';
+  const metaUrl = `https://firestore.googleapis.com/v1/${baseRoot}/settings/support_kb_meta${keySuffix}`;
+  const runQueryUrl = `https://firestore.googleapis.com/v1/${baseRoot}:runQuery${keySuffix}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const [metaRes, queryRes] = await Promise.all([
+      fetch(metaUrl, { signal: controller.signal }).catch(() => null),
+      fetch(runQueryUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'support_knowledge_base' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'isActive' },
+                op: 'EQUAL',
+                value: { booleanValue: true },
+              },
+            },
+            limit: 500,
+          },
+        }),
+      }),
+    ]);
+
+    let seeded = false;
+    if (metaRes && metaRes.ok) {
+      const metaJson: any = await metaRes.json().catch(() => null);
+      seeded = fromFirestoreRestFields(metaJson?.fields)?.seeded === true;
+    }
+
+    if (!queryRes.ok) return null;
+    const rows: any[] = await queryRes.json().catch(() => []);
+    const entries: SupportKnowledgeEntry[] = [];
+    for (const row of rows) {
+      const docObj = row?.document;
+      if (!docObj?.fields) continue;
+      const fields = fromFirestoreRestFields(docObj.fields);
+      const parts = String(docObj.name || '').split('/');
+      const docId = parts[parts.length - 1] || String(fields.id || '');
+      if (!docId || fields.isActive !== true) continue;
+      const candidateEntry: SupportKnowledgeEntry = {
+        id: String(fields.id || docId),
+        title: String(fields.title || ''),
+        alternativeQuestions: Array.isArray(fields.alternativeQuestions)
+          ? fields.alternativeQuestions.map(String)
+          : [],
+        answer: String(fields.answer || ''),
+        category: String(fields.category || 'Frequently asked questions'),
+        keywords: Array.isArray(fields.keywords) ? fields.keywords.map(String) : [],
+        isActive: fields.isActive === true,
+        publicationStatus: fields.publicationStatus || undefined,
+        triggersLiveSupport: Boolean(fields.triggersLiveSupport),
+        dynamicContextType: fields.dynamicContextType || 'none',
+        sortOrder: typeof fields.sortOrder === 'number' ? fields.sortOrder : 999,
+      };
+      if (!isKnowledgeEntryPubliclyActive(candidateEntry)) continue;
+      entries.push(candidateEntry);
+    }
+    entries.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+    return { entries, seeded };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const ChatbotContext = createContext<ChatbotContextValue | undefined>(undefined);
 
 export function ChatbotProvider({ children }: { children: React.ReactNode }) {
-  const { user, profile } = useAuth();
+  const { user, profile, loading: authLoading, profileLoaded, isCipher } = useAuth();
   const { mode } = useMode();
   const location = useLocation();
   const navigate = useNavigate();
 
   const isOpen = location.pathname === '/support-chat';
+  const [isClosing, setIsClosing] = useState(false);
+  const [showOnboardingWelcomeBanner, setShowOnboardingWelcomeBanner] = useState(false);
   const returnPathRef = useRef<string>('/welcome');
   const manualHistorySelectionRef = useRef<string | null>(null);
+  const autoOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeAutoOpenUidRef = useRef<string | null>(null);
+  const lastAuthUidRef = useRef<string | null>(null);
+  const sessionHandledUidsRef = useRef<Set<string>>(new Set());
+  const sessionDelayByUidRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     if (location.pathname !== '/support-chat') {
       returnPathRef.current = `${location.pathname}${location.search}${location.hash}`;
+      setIsClosing(false);
     }
   }, [location.pathname, location.search, location.hash]);
+
+  const [kbEntries, setKbEntries] = useState<SupportKnowledgeEntry[]>([]);
+  const [kbSnapshotReady, setKbSnapshotReady] = useState(false);
+  const [kbSeeded, setKbSeeded] = useState<boolean | null>(null);
+
+  const [welcomeQuestionDocs, setWelcomeQuestionDocs] = useState<SupportWelcomeQuestion[]>([]);
+  const [welcomeSnapshotReady, setWelcomeSnapshotReady] = useState(false);
+  const [welcomeMetaSeeded, setWelcomeMetaSeeded] = useState<boolean | null>(null);
 
   const [ticketHistory, setTicketHistory] = useState<SupportConversationTicket[]>([]);
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
@@ -307,17 +462,17 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const [guestAwaitingContactInfo, setGuestAwaitingContactInfo] = useState(false);
   const [queueEntries, setQueueEntries] = useState<QueueEntryRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [isAiTyping, setIsAiTyping] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isHandoverConnecting, setIsHandoverConnecting] = useState(false);
-  const [streamingMessage, setStreamingMessage] = useState<StreamingSupportMessage | null>(null);
   const [welcomeSessionNonce, setWelcomeSessionNonce] = useState(0);
   const [chatError, setChatError] = useState<string | null>(null);
   const [failedRetryMessage, setFailedRetryMessage] = useState<string | null>(null);
+  const [typingClockNow, setTypingClockNow] = useState<number>(() => Date.now());
 
   const guestSessionIdRef = useRef<string>(getOrCreateGuestSessionId());
   const isDraftNewChatRef = useRef(false);
   const inFlightSendRef = useRef(false);
+  const recordedUnansweredKeysRef = useRef<Set<string>>(new Set());
   const failedRetryMetaRef = useRef<{ ticketId: string | null; skipUserEcho: boolean }>({
     ticketId: null,
     skipUserEcho: false,
@@ -328,6 +483,78 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     () => ticketHistory.find((t) => t.id === activeTicketId) || null,
     [ticketHistory, activeTicketId]
   );
+
+  // Real-time listener to ONLY active published Knowledge Base entries + seed meta
+  useEffect(() => {
+    const kbQuery = query(
+      collection(db, 'support_knowledge_base'),
+      where('isActive', '==', true)
+    );
+    const unsubKb = onSnapshot(
+      kbQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            ...(d.data() as any),
+            id: d.id,
+          }))
+          .filter((entry: SupportKnowledgeEntry) => isKnowledgeEntryPubliclyActive(entry));
+        list.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+        setKbEntries(list);
+        setKbSnapshotReady(true);
+      },
+      (err) => {
+        console.warn('Public support knowledge base listener notice:', err?.message || err);
+      }
+    );
+
+    const unsubMeta = onSnapshot(
+      doc(db, 'settings', 'support_kb_meta'),
+      (snap) => {
+        setKbSeeded(snap.exists() && snap.data()?.seeded === true);
+      },
+      () => {
+        setKbSeeded(false);
+      }
+    );
+
+    const wqQuery = query(
+      collection(db, 'support_welcome_questions'),
+      where('isActive', '==', true)
+    );
+    const unsubWq = onSnapshot(
+      wqQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          ...(d.data() as any),
+          id: d.id,
+        })) as SupportWelcomeQuestion[];
+        list.sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+        setWelcomeQuestionDocs(list);
+        setWelcomeSnapshotReady(true);
+      },
+      (err) => {
+        console.warn('Public welcome questions listener notice:', err?.message || err);
+      }
+    );
+
+    const unsubWqMeta = onSnapshot(
+      doc(db, 'settings', 'support_welcome_meta'),
+      (snap) => {
+        setWelcomeMetaSeeded(snap.exists() && snap.data()?.seeded === true);
+      },
+      () => {
+        setWelcomeMetaSeeded(false);
+      }
+    );
+
+    return () => {
+      unsubKb();
+      unsubMeta();
+      unsubWq();
+      unsubWqMeta();
+    };
+  }, []);
 
   // Persist guest messages in sessionStorage
   useEffect(() => {
@@ -540,6 +767,75 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => {});
   }, [isOpen, user?.uid, activeTicket]);
 
+  // Drive bounded ~2s clock for assigned live-agent typing indicator so it never gets stuck
+  useEffect(() => {
+    if (
+      !activeTicket ||
+      activeTicket.status !== 'assigned' ||
+      activeTicket.handlingMode !== 'human'
+    ) {
+      return;
+    }
+    const approvalSeq = Number(activeTicket.assignmentApprovalSeq || 0);
+    const sentSeq = Number(activeTicket.greetingSentForSeq || 0);
+    const untilMs = Number(activeTicket.agentTypingUntilMs || 0);
+    if (approvalSeq <= sentSeq || untilMs <= 0 || Date.now() >= untilMs + 1500) {
+      return;
+    }
+
+    setTypingClockNow(Date.now());
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setTypingClockNow(now);
+      if (now >= untilMs + 1500) {
+        clearInterval(timer);
+      }
+    }, 200);
+
+    return () => clearInterval(timer);
+  }, [
+    activeTicket?.id,
+    activeTicket?.status,
+    activeTicket?.handlingMode,
+    activeTicket?.assignmentApprovalSeq,
+    activeTicket?.greetingSentForSeq,
+    activeTicket?.agentTypingUntilMs,
+  ]);
+
+  const assignedAgentTyping = useMemo<AssignedAgentTypingState | null>(() => {
+    if (!activeTicket || isTicketClosedOrExpired(activeTicket)) return null;
+    if (activeTicket.status !== 'assigned' || activeTicket.handlingMode !== 'human') {
+      return null;
+    }
+    const agentName = sanitizePublicAgentName(
+      activeTicket.agentTypingName || activeTicket.assignedAgentName
+    );
+    if (!agentName) return null;
+
+    const approvalSeq = Number(activeTicket.assignmentApprovalSeq || 0);
+    const sentSeq = Number(activeTicket.greetingSentForSeq || 0);
+    const untilMs = Number(activeTicket.agentTypingUntilMs || 0);
+    if (approvalSeq <= 0 || sentSeq >= approvalSeq || untilMs <= 0) {
+      return null;
+    }
+
+    const expectedGreetingId = `greet_${activeTicket.id}_${approvalSeq}`;
+    const alreadyGreeted = authMessages.some(
+      (m) =>
+        m.id === expectedGreetingId ||
+        (Boolean(m.metadata?.isAssignmentGreeting) && Number(m.metadata?.approvalSeq) === approvalSeq)
+    );
+    if (alreadyGreeted) return null;
+
+    if (typingClockNow < untilMs + 1500) {
+      return {
+        ticketId: activeTicket.id,
+        agentName,
+      };
+    }
+    return null;
+  }, [activeTicket, authMessages, typingClockNow]);
+
   const queueStatus = useMemo<QueueStatusSummary>(() => {
     if (!activeTicket) {
       return {
@@ -594,30 +890,9 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     [ticketHistory]
   );
 
-  const animateBufferedReply = useCallback(
-    async (fullText: string, onDelta: (partial: string) => void) => {
-      const length = fullText.length;
-      if (length <= 16) {
-        onDelta(fullText);
-        await sleep(80);
-        return;
-      }
-      const stepSize = Math.max(4, Math.min(18, Math.ceil(length / 45)));
-      for (let cursor = stepSize; cursor < length; cursor += stepSize) {
-        onDelta(fullText.slice(0, cursor));
-        await sleep(18);
-      }
-      onDelta(fullText);
-    },
-    []
-  );
-
-  const callAiEndpoint = useCallback(
-    async (
-      userText: string,
-      historyList: SupportChatMessage[],
-      onStreamDelta?: (accumulatedText: string) => void
-    ) => {
+  // Rule-based deterministic Firestore knowledge base lookup (NO external AI / Gemini)
+  const resolveAutomatedSupportReply = useCallback(
+    async (userText: string) => {
       const browserTimeZone =
         typeof Intl !== 'undefined'
           ? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -642,240 +917,75 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         browserTimeZone,
       });
 
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream, application/json',
-      };
-      if (user) {
-        try {
-          const token = await user.getIdToken();
-          if (token) headers.Authorization = `Bearer ${token}`;
-        } catch {}
+      let effectiveEntries: SupportKnowledgeEntry[] = kbEntries;
+      let effectiveSeeded = kbSeeded === true;
+
+      if (!kbSnapshotReady) {
+        const restRes = await fetchActiveKbViaRestFallback();
+        if (restRes) {
+          effectiveEntries = restRes.entries;
+          effectiveSeeded = restRes.seeded;
+        }
       }
 
-      const requestPayloadObj = {
-        message: userText,
-        userName: profile?.name || user?.displayName || undefined,
-        interfaceMode: mode,
-        browserTimeZone,
-        userContext: safeContext,
-        stream: true,
-        history: historyList
-          .filter((m) => m && typeof m.text === 'string' && m.text.trim().length > 0)
-          .slice(-14)
-          .map((m) => ({
-            senderType: m.senderType,
-            text: m.text.trim(),
-          })),
-      };
+      if (effectiveEntries.length === 0 && !effectiveSeeded) {
+        effectiveEntries = DEFAULT_SUPPORT_KB_ENTRIES.map((e) => ({ ...e }));
+      }
 
-      const fetchNonStreamFallback = async () => {
-        const nonStreamBody = JSON.stringify({ ...requestPayloadObj, stream: false });
-        const jsonHeaders: Record<string, string> = {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          ...(headers.Authorization ? { Authorization: headers.Authorization } : {}),
-        };
-        let res = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: jsonHeaders,
-          body: nonStreamBody,
-        });
-        const ct = res.headers.get('content-type') || '';
-        if (
-          !res.ok &&
-          (res.status === 404 || ct.includes('text/html') || !ct.includes('application/json'))
-        ) {
-          res = await fetch('/.netlify/functions/ai-chat', {
-            method: 'POST',
-            headers: jsonHeaders,
-            body: nonStreamBody,
-          });
-        }
-        return res;
-      };
+      return matchKnowledgeBaseQuestion(userText, effectiveEntries, safeContext);
+    },
+    [user, profile, mode, kbEntries, kbSnapshotReady, kbSeeded]
+  );
 
-      let response = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(requestPayloadObj),
+  // Save genuine unmatched customer questions to support_unanswered_questions for Cipher Admin review
+  const recordUnansweredQuestion = useCallback(
+    async (questionText: string, ticketId?: string) => {
+      const cleanQuestion = questionText.trim().slice(0, 1000);
+      if (!cleanQuestion || !isGenuineSupportQuestion(cleanQuestion)) return;
+
+      const normalized =
+        normalizeQueryText(cleanQuestion).slice(0, 1000) || cleanQuestion.toLowerCase();
+      const canonicalKey = computeCanonicalQuestionKey(cleanQuestion);
+      const suggestedCategory = inferSupportCategory(cleanQuestion);
+
+      const sessionDedupKey = `${user?.uid || guestSessionIdRef.current}:${canonicalKey}`;
+      if (recordedUnansweredKeysRef.current.has(sessionDedupKey)) {
+        return;
+      }
+      recordedUnansweredKeysRef.current.add(sessionDedupKey);
+
+      const uqId = makeClientId('uq');
+      const sid = guestSessionIdRef.current;
+
+      const docData = sanitizeFirestoreData({
+        id: uqId,
+        questionText: cleanQuestion,
+        normalizedQuestion: normalized,
+        canonicalKey,
+        suggestedCategory,
+        occurrenceCount: 1,
+        alternativePhrasings: [],
+        userId: user?.uid ? user.uid : `guest_${sid}`,
+        userName: user?.uid
+          ? profile?.name || user.displayName || profile?.username || 'CGA Customer'
+          : 'Guest Visitor',
+        ticketId: ticketId || undefined,
+        isGuest: !user?.uid,
+        guestSessionId: !user?.uid ? sid : undefined,
+        status: 'new',
+        lastAskedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
 
-      const initialContentType = response.headers.get('content-type') || '';
-      if (
-        !response.ok &&
-        (response.status === 404 ||
-          initialContentType.includes('text/html') ||
-          (!initialContentType.includes('application/json') &&
-            !initialContentType.includes('text/event-stream')))
-      ) {
-        const nonStreamPayload = JSON.stringify({
-          ...requestPayloadObj,
-          stream: false,
-        });
-        response = await fetch('/.netlify/functions/ai-chat', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(headers.Authorization ? { Authorization: headers.Authorization } : {}),
-          },
-          body: nonStreamPayload,
-        });
+      try {
+        await setDoc(doc(db, 'support_unanswered_questions', uqId), docData);
+      } catch (err) {
+        recordedUnansweredKeysRef.current.delete(sessionDedupKey);
+        console.warn('Could not log unanswered support question:', err);
       }
-
-      const contentType = response.headers.get('content-type') || '';
-      if (response.ok && contentType.includes('text/event-stream') && response.body) {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let accumulated = '';
-        let streamTransientError: { status?: number; message?: string } | null = null;
-        let doneResult: {
-          text: string;
-          reply: string;
-          requestHumanAgent: boolean;
-          topicCategory: string;
-        } | null = null;
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() || '';
-
-          for (const frame of frames) {
-            const lines = frame
-              .split('\n')
-              .map((line) => line.trim())
-              .filter((line) => line.startsWith('data:'));
-
-            for (const line of lines) {
-              const jsonStr = line.slice(5).trim();
-              if (!jsonStr) continue;
-              let evt: any;
-              try {
-                evt = JSON.parse(jsonStr);
-              } catch {
-                continue;
-              }
-              if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text) {
-                accumulated += evt.text;
-                onStreamDelta?.(accumulated);
-              } else if (evt.type === 'error') {
-                const evtStatus = Number(evt.status || 500);
-                if (
-                  !accumulated.trim() &&
-                  (evtStatus === 502 || evtStatus === 503 || evtStatus === 504)
-                ) {
-                  streamTransientError = { status: evtStatus, message: evt.message };
-                  break;
-                }
-                throw new Error(evt.message || 'CGA AI Support failed to generate a reply.');
-              } else if (evt.type === 'done') {
-                const finalText = validateSupportMessageText(
-                  evt.text ?? evt.reply ?? accumulated
-                );
-                doneResult = {
-                  text: finalText,
-                  reply: finalText,
-                  requestHumanAgent: Boolean(evt.requestHumanAgent),
-                  topicCategory:
-                    typeof evt.topicCategory === 'string' && evt.topicCategory.trim()
-                      ? evt.topicCategory.trim()
-                      : 'general',
-                };
-              }
-            }
-            if (streamTransientError) break;
-          }
-          if (streamTransientError) break;
-        }
-
-        if (doneResult) {
-          return doneResult;
-        }
-        if (accumulated.trim()) {
-          const finalText = validateSupportMessageText(accumulated);
-          return {
-            text: finalText,
-            reply: finalText,
-            requestHumanAgent: detectHumanAgentIntent(userText),
-            topicCategory: 'general',
-          };
-        }
-
-        // One-shot non-stream recovery if stream failed transiently before delivering text
-        if (streamTransientError) {
-          response = await fetchNonStreamFallback();
-        } else {
-          response = await fetchNonStreamFallback();
-        }
-      }
-
-      if (!response.ok) {
-        const rawErrText = await response.text().catch(() => '');
-        let errPayload: any = {};
-        try {
-          errPayload = rawErrText ? JSON.parse(rawErrText) : {};
-        } catch {
-          errPayload = {};
-        }
-        const errCat = String(errPayload?.errorCategory || '');
-        const isTransientHttp =
-          (response.status === 502 || response.status === 503 || response.status === 504) &&
-          errCat !== 'MISSING_API_KEY' &&
-          errCat !== 'INVALID_API_KEY' &&
-          errCat !== 'API_KEY_PERMISSION_DENIED';
-
-        if (isTransientHttp) {
-          const retryResp = await fetchNonStreamFallback();
-          if (retryResp.ok) {
-            response = retryResp;
-          } else {
-            const retryErrText = await retryResp.text().catch(() => '');
-            let retryPayload: any = {};
-            try {
-              retryPayload = retryErrText ? JSON.parse(retryErrText) : {};
-            } catch {
-              retryPayload = {};
-            }
-            throw new Error(
-              retryPayload?.message ||
-                retryPayload?.error ||
-                errPayload?.message ||
-                errPayload?.error ||
-                `AI service unavailable (HTTP ${retryResp.status}). Please try again.`
-            );
-          }
-        } else {
-          throw new Error(
-            errPayload?.message ||
-              errPayload?.error ||
-              `AI service unavailable (HTTP ${response.status}). Please try again.`
-          );
-        }
-      }
-
-      const data = await response.json().catch(() => ({}));
-      const resolvedText = validateSupportMessageText(data?.text ?? data?.reply);
-      if (onStreamDelta) {
-        await animateBufferedReply(resolvedText, onStreamDelta);
-      }
-
-      const topicCategory =
-        typeof data?.topicCategory === 'string' && data.topicCategory.trim()
-          ? data.topicCategory.trim()
-          : 'general';
-
-      return {
-        text: resolvedText,
-        reply: resolvedText,
-        requestHumanAgent: Boolean(data?.requestHumanAgent),
-        topicCategory,
-      };
     },
-    [user, profile, mode, animateBufferedReply]
+    [user, profile]
   );
 
   const createAuthenticatedTicket = useCallback(
@@ -977,12 +1087,13 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (params.systemNoticeText && params.systemNoticeText.trim()) {
-        const sysMsgId = makeClientId('msg');
+        const sysMsgId = `queue_notice_${ticketId}`;
         const sysMsgDoc = buildSupportMessageDoc({
           ticketId,
           senderType: 'system',
-          senderName: 'CGA Support Queue',
+          senderName: 'CGA Support',
           text: params.systemNoticeText,
+          metadata: { isQueueNotification: true },
           clientTimestamp: nowMs + 2,
           createdAtSentinel: serverTimestamp(),
         });
@@ -1016,6 +1127,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     async (
       ticketId: string,
       msg: {
+        idOverride?: string;
         senderType: SupportSenderType;
         senderName: string;
         text: string;
@@ -1026,7 +1138,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       }
     ) => {
       if (!user?.uid) return;
-      const msgId = makeClientId('msg');
+      const msgId = msg.idOverride || makeClientId('msg');
       const payload = buildSupportMessageDoc({
         ticketId,
         senderType: msg.senderType,
@@ -1072,12 +1184,12 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           });
         const idx = entries.findIndex((e) => e.ticketId === ticketId);
         return {
-          position: idx >= 0 ? idx + 1 : null,
+          position: idx >= 0 ? idx + 1 : entries.length > 0 ? entries.length : 1,
           totalQueued: entries.length,
         };
       } catch (err) {
         console.warn('Could not read support_queue for live position:', err);
-        return { position: null, totalQueued: 0 };
+        return { position: 1, totalQueued: 1 };
       }
     },
     []
@@ -1088,18 +1200,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       if (!user?.uid) return;
       setIsHandoverConnecting(true);
       try {
-        setIsAiTyping(true);
-        await sleep(650);
-        setIsAiTyping(false);
-
-        await appendAuthenticatedMessage(ticketId, {
-          senderType: 'ai',
-          senderName: 'CGA AI Support',
-          text: HANDOVER_CONNECTING_TEXT,
-          topicCategory: 'live_support',
-          markUnreadForAdmin: true,
-        });
-
         await updateDoc(doc(db, 'support_tickets', ticketId), {
           status: 'queued',
           handlingMode: 'queued',
@@ -1119,20 +1219,22 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
 
-        const { position, totalQueued } = await fetchRealQueuePosition(ticketId);
-        const queueText =
-          typeof position === 'number' && position >= 1
-            ? `You are currently in the support queue. Your position is #${position}${totalQueued > 1 ? ` of ${totalQueued}` : ''}. An agent will join this conversation as soon as one is available.`
-            : 'You are currently in the support queue. A support agent will connect with you as soon as one becomes available.';
+        const { position } = await fetchRealQueuePosition(ticketId);
+        const combinedQueueText = buildCombinedQueueNotificationText(position);
 
+        // Single deterministic queue notification per ticket — never duplicated
         await appendAuthenticatedMessage(ticketId, {
+          idOverride: `queue_notice_${ticketId}`,
           senderType: 'system',
           senderName: 'CGA Support',
-          text: queueText,
+          text: combinedQueueText,
+          metadata: {
+            isQueueNotification: true,
+            queuePosition: typeof position === 'number' && position >= 1 ? position : 1,
+          },
           markUnreadForAdmin: true,
         });
       } finally {
-        setIsAiTyping(false);
         setIsHandoverConnecting(false);
       }
     },
@@ -1151,27 +1253,11 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       setGuestAwaitingContactInfo(false);
 
       try {
-        setIsAiTyping(true);
-        await sleep(650);
-        setIsAiTyping(false);
-
-        setGuestMessages((prev) => [
-          ...prev,
-          {
-            id: makeClientId('gai'),
-            ticketId: sid,
-            senderType: 'ai',
-            senderName: 'CGA AI Support',
-            text: HANDOVER_CONNECTING_TEXT,
-            topicCategory: 'live_support',
-            clientTimestamp: Date.now(),
-          },
-        ]);
-
         const guestUid = `guest_${sid}`;
         const ticketId = makeClientId('gtkt');
         const confirmedCountry = readConfirmedSignupCountry();
         const nowMs = Date.now();
+        const queueText = buildCombinedQueueNotificationText(1);
 
         await setDoc(
           doc(db, 'support_tickets', ticketId),
@@ -1218,13 +1304,14 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         );
 
         await setDoc(
-          doc(db, 'support_tickets', ticketId, 'messages', makeClientId('gsys')),
+          doc(db, 'support_tickets', ticketId, 'messages', `queue_notice_${ticketId}`),
           buildSupportMessageDoc({
             ticketId,
             senderType: 'system',
-            senderName: 'CGA Support Queue',
+            senderName: 'CGA Support',
             guestSessionId: sid,
-            text: HANDOVER_CONNECTING_TEXT,
+            text: queueText,
+            metadata: { isQueueNotification: true, queuePosition: 1 },
             clientTimestamp: nowMs + 1,
             createdAtSentinel: serverTimestamp(),
           })
@@ -1244,14 +1331,16 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           sessionStorage.setItem(GUEST_TICKET_KEY, ticketId);
         } catch {}
 
+        // Show ONLY ONE faint combined queue notification
         setGuestMessages((prev) => [
-          ...prev,
+          ...prev.filter((m) => !m.metadata?.isQueueNotification),
           {
-            id: makeClientId('gsys'),
+            id: `queue_notice_${ticketId}`,
             ticketId: sid,
             senderType: 'system',
-            senderName: 'CGA Support Queue',
-            text: `You have successfully been added to our live customer support queue (Ref: ${ticketId.slice(0, 12)}). Our team will review your request and follow up at ${cleanEmail} — or sign in to continue chatting live with an agent.`,
+            senderName: 'CGA Support',
+            text: queueText,
+            metadata: { isQueueNotification: true, queuePosition: 1 },
             clientTimestamp: Date.now(),
           },
         ]);
@@ -1261,7 +1350,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         setGuestAwaitingContactInfo(true);
         setChatError('Could not add your request to the support queue. Please try again.');
       } finally {
-        setIsAiTyping(false);
         setIsHandoverConnecting(false);
       }
     },
@@ -1275,9 +1363,12 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const executeSendMessage = useCallback(
-    async (rawText: string, options?: { skipUserEcho?: boolean; targetTicketIdOverride?: string | null }) => {
+    async (
+      rawText: string,
+      options?: { skipUserEcho?: boolean; targetTicketIdOverride?: string | null }
+    ) => {
       const text = rawText.trim();
-      if (!text || inFlightSendRef.current || isSending || isAiTyping || isWaitingForAgent) {
+      if (!text || inFlightSendRef.current || isSending || isWaitingForAgent) {
         return;
       }
 
@@ -1315,9 +1406,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             inFlightSendRef.current = false;
             return;
           }
-          setIsAiTyping(true);
-          await sleep(400);
-          setIsAiTyping(false);
           setGuestMessages((prev) => [
             ...prev,
             {
@@ -1334,9 +1422,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (detectHumanAgentIntent(text)) {
-          setIsAiTyping(true);
-          await sleep(550);
-          setIsAiTyping(false);
           setGuestAwaitingContactInfo(true);
           setGuestMessages((prev) => [
             ...prev,
@@ -1345,7 +1430,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
               ticketId: sid,
               senderType: 'ai',
               senderName: 'CGA AI Support',
-              text: 'Certainly! I am now connecting you to our live customer support team. Please share your Full Name and Email Address here in the chat (for example: Jane Doe, jane@example.com) so our agents can open your live queue ticket.',
+              text: 'Certainly! Please share your Full Name and Email Address here in the chat (for example: Jane Doe, jane@example.com) so our team can connect you to our live support queue.',
               topicCategory: 'live_support',
               clientTimestamp: Date.now(),
             },
@@ -1354,25 +1439,9 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        setIsAiTyping(true);
         try {
-          const aiRes = await callAiEndpoint(text, updatedHistory, (partialText) => {
-            setStreamingMessage({ ticketId: sid, text: partialText });
-          });
-          const aiReplyText = validateSupportMessageText(aiRes.text || aiRes.reply);
-          const aiMsg: SupportChatMessage = {
-            id: makeClientId('gai'),
-            ticketId: sid,
-            senderType: 'ai',
-            senderName: 'CGA AI Support',
-            text: aiReplyText,
-            topicCategory: aiRes.topicCategory,
-            clientTimestamp: Date.now(),
-          };
-          setGuestMessages((prev) => [...prev, aiMsg]);
-          setStreamingMessage(null);
-
-          if (aiRes.requestHumanAgent) {
+          const match = await resolveAutomatedSupportReply(text);
+          if (match.requestHumanAgent) {
             setGuestAwaitingContactInfo(true);
             setGuestMessages((prev) => [
               ...prev,
@@ -1386,17 +1455,30 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
                 clientTimestamp: Date.now(),
               },
             ]);
+          } else {
+            const replyText = validateSupportMessageText(match.text || UNMATCHED_FALLBACK_MESSAGE);
+            setGuestMessages((prev) => [
+              ...prev,
+              {
+                id: makeClientId('gai'),
+                ticketId: sid,
+                senderType: 'ai',
+                senderName: 'CGA AI Support',
+                text: replyText,
+                topicCategory: match.topicCategory,
+                metadata: match.unmatched ? { isUnmatchedFallback: true } : { kbEntryId: match.entryId },
+                clientTimestamp: Date.now(),
+              },
+            ]);
+            if (match.unmatched) {
+              void recordUnansweredQuestion(text);
+            }
           }
         } catch (err: any) {
-          setStreamingMessage(null);
-          const friendlyMsg =
-            err?.message || 'Unable to reach CGA AI Support right now.';
-          setChatError(friendlyMsg);
+          setChatError(err?.message || 'Unable to process your support question right now.');
           setFailedRetryMessage(text);
           failedRetryMetaRef.current = { ticketId: null, skipUserEcho: true };
         } finally {
-          setStreamingMessage(null);
-          setIsAiTyping(false);
           inFlightSendRef.current = false;
         }
         return;
@@ -1431,36 +1513,28 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          setIsAiTyping(true);
-          try {
-            const aiRes = await callAiEndpoint(text, [], (partialText) => {
-              setStreamingMessage({ ticketId: newId, text: partialText });
-            });
-            const aiReplyText = validateSupportMessageText(aiRes.text || aiRes.reply);
-            await appendAuthenticatedMessage(newId, {
-              senderType: 'ai',
-              senderName: 'CGA AI Support',
-              text: aiReplyText,
-              topicCategory: aiRes.topicCategory,
-              markUnreadForAdmin: false,
-            });
-            setStreamingMessage(null);
-            if (aiRes.requestHumanAgent) {
-              await performAuthenticatedHandover(
-                newId,
-                aiRes.topicCategory || 'live_support'
-              );
-            }
-          } catch (err: any) {
-            setStreamingMessage(null);
-            const friendlyMsg =
-              err?.message || 'CGA AI Support could not reply right now.';
-            setChatError(friendlyMsg);
-            setFailedRetryMessage(text);
-            failedRetryMetaRef.current = { ticketId: newId, skipUserEcho: true };
-          } finally {
-            setStreamingMessage(null);
-            setIsAiTyping(false);
+          const match = await resolveAutomatedSupportReply(text);
+          if (match.requestHumanAgent) {
+            await performAuthenticatedHandover(newId, match.topicCategory || 'live_support');
+            return;
+          }
+
+          const replyText = validateSupportMessageText(match.text || UNMATCHED_FALLBACK_MESSAGE);
+          await appendAuthenticatedMessage(newId, {
+            senderType: 'ai',
+            senderName: 'CGA AI Support',
+            text: replyText,
+            topicCategory: match.topicCategory,
+            metadata: match.unmatched
+              ? { isUnmatchedFallback: true }
+              : match.entryId
+              ? { kbEntryId: match.entryId }
+              : undefined,
+            markUnreadForAdmin: false,
+          });
+
+          if (match.unmatched) {
+            void recordUnansweredQuestion(text, newId);
           }
           return;
         }
@@ -1482,7 +1556,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           !isAssignedLiveAgent &&
           (targetTicket?.handlingMode === 'queued' || targetTicket?.status === 'queued');
 
-        // Strict guard: never allow sending messages into a queued conversation before an agent accepts
         if (isTicketStillQueued) {
           setIsSending(false);
           return;
@@ -1513,47 +1586,34 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        setIsAiTyping(true);
-        try {
-          const aiRes = await callAiEndpoint(text, authMessages, (partialText) => {
-            setStreamingMessage({ ticketId: ticketIdToUse, text: partialText });
-          });
-          const aiReplyText = validateSupportMessageText(aiRes.text || aiRes.reply);
-          await appendAuthenticatedMessage(ticketIdToUse, {
-            senderType: 'ai',
-            senderName: 'CGA AI Support',
-            text: aiReplyText,
-            topicCategory: aiRes.topicCategory,
-            markUnreadForAdmin: false,
-          });
-          setStreamingMessage(null);
-          if (aiRes.requestHumanAgent) {
-            await performAuthenticatedHandover(
-              ticketIdToUse,
-              aiRes.topicCategory || 'live_support'
-            );
-          }
-        } catch (err: any) {
-          setStreamingMessage(null);
-          const friendlyMsg =
-            err?.message || 'CGA AI Support could not respond right now.';
-          setChatError(friendlyMsg);
-          setFailedRetryMessage(text);
-          failedRetryMetaRef.current = {
-            ticketId: ticketIdToUse,
-            skipUserEcho: true,
-          };
-        } finally {
-          setStreamingMessage(null);
-          setIsAiTyping(false);
+        const match = await resolveAutomatedSupportReply(text);
+        if (match.requestHumanAgent) {
+          await performAuthenticatedHandover(ticketIdToUse, match.topicCategory || 'live_support');
+          return;
+        }
+
+        const replyText = validateSupportMessageText(match.text || UNMATCHED_FALLBACK_MESSAGE);
+        await appendAuthenticatedMessage(ticketIdToUse, {
+          senderType: 'ai',
+          senderName: 'CGA AI Support',
+          text: replyText,
+          topicCategory: match.topicCategory,
+          metadata: match.unmatched
+            ? { isUnmatchedFallback: true }
+            : match.entryId
+            ? { kbEntryId: match.entryId }
+            : undefined,
+          markUnreadForAdmin: false,
+        });
+
+        if (match.unmatched) {
+          void recordUnansweredQuestion(text, ticketIdToUse);
         }
       } catch (err: any) {
         try {
           handleFirestoreError(err, OperationType.WRITE, 'support_tickets');
         } catch {}
-        const friendlyMsg =
-          'Could not save or send your message. Please tap Retry or request a live agent.';
-        setChatError(friendlyMsg);
+        setChatError('Could not save or send your message. Please tap Retry or request a live agent.');
         setFailedRetryMessage(text);
         failedRetryMetaRef.current = {
           ticketId: resolvedTicketId,
@@ -1561,8 +1621,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         };
       } finally {
         setIsSending(false);
-        setIsAiTyping(false);
-        setStreamingMessage(null);
         inFlightSendRef.current = false;
       }
     },
@@ -1570,15 +1628,14 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       user,
       profile,
       isSending,
-      isAiTyping,
       isWaitingForAgent,
       guestIsQueued,
       guestAwaitingContactInfo,
       guestMessages,
       activeTicket,
       ticketHistory,
-      authMessages,
-      callAiEndpoint,
+      resolveAutomatedSupportReply,
+      recordUnansweredQuestion,
       createAuthenticatedTicket,
       appendAuthenticatedMessage,
       performAuthenticatedHandover,
@@ -1605,13 +1662,10 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
   const requestLiveAgent = useCallback(
     async (reasonNote?: string) => {
-      if (isWaitingForAgent || isSending || isAiTyping) return;
+      if (isWaitingForAgent || isSending) return;
 
       if (!user?.uid) {
         const sid = guestSessionIdRef.current;
-        setIsAiTyping(true);
-        await sleep(550);
-        setIsAiTyping(false);
         setGuestAwaitingContactInfo(true);
         setGuestMessages((prev) => [
           ...prev,
@@ -1620,7 +1674,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             ticketId: sid,
             senderType: 'ai',
             senderName: 'CGA AI Support',
-            text: 'Certainly! I am now connecting you to our live customer support team. Please type your Full Name and Email Address in this chat (for example: Jane Doe, jane@example.com) so we can add you to our live support queue.',
+            text: 'Please type your Full Name and Email Address in this chat (for example: Jane Doe, jane@example.com) so we can add you to our live support queue.',
             topicCategory: 'live_support',
             clientTimestamp: Date.now(),
           },
@@ -1676,7 +1730,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     [
       isWaitingForAgent,
       isSending,
-      isAiTyping,
       user,
       profile,
       activeTicket,
@@ -1735,7 +1788,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             ticketId: sid,
             senderType: 'ai',
             senderName: 'CGA AI Support',
-            text: 'Certainly! I am connecting you to our live customer support team for bank transfer details. Please share your Full Name and Email Address here in the chat so we can queue your request.',
+            text: 'Certainly! Please share your Full Name and Email Address here in the chat so we can queue your bank transfer request.',
             clientTimestamp: Date.now() + 1,
           },
         ]);
@@ -1784,7 +1837,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
   const startNewConversation = useCallback(async () => {
     clearChatError();
-    setStreamingMessage(null);
     setIsHandoverConnecting(false);
     setGuestAwaitingContactInfo(false);
 
@@ -1814,7 +1866,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       isDraftNewChatRef.current = false;
       manualHistorySelectionRef.current = ticketId;
       clearChatError();
-      setStreamingMessage(null);
       setActiveTicketId(ticketId);
     },
     [clearChatError]
@@ -1840,7 +1891,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         await appendAuthenticatedMessage(ticketId, {
           senderType: 'system',
           senderName: 'CGA Support',
-          text: 'Conversation reopened. You can continue chatting with CGA AI Support or request a live agent.',
+          text: 'Conversation reopened. You can continue chatting or request a live agent.',
           markUnreadForAdmin: false,
         });
       } catch (err) {
@@ -1850,21 +1901,322 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     [user, ticketHistory, appendAuthenticatedMessage]
   );
 
+  const markSessionHandled = useCallback((uid?: string | null) => {
+    if (!uid) return;
+    sessionHandledUidsRef.current.add(uid);
+    try {
+      sessionStorage.setItem(getSessionHandledKey(uid), '1');
+    } catch {}
+  }, []);
+
+  const isSessionHandled = useCallback((uid?: string | null): boolean => {
+    if (!uid) return false;
+    if (sessionHandledUidsRef.current.has(uid)) return true;
+    try {
+      if (sessionStorage.getItem(getSessionHandledKey(uid)) === '1') {
+        sessionHandledUidsRef.current.add(uid);
+        return true;
+      }
+    } catch {}
+    return false;
+  }, []);
+
+  const getOrPickReturningDelay = useCallback((uid: string): number => {
+    const existing = sessionDelayByUidRef.current.get(uid);
+    if (typeof existing === 'number' && existing >= 10000 && existing <= 15000) {
+      return existing;
+    }
+    try {
+      const stored = sessionStorage.getItem(getSessionDelayKey(uid));
+      const parsed = stored ? Number(stored) : NaN;
+      if (!Number.isNaN(parsed) && parsed >= 10000 && parsed <= 15000) {
+        sessionDelayByUidRef.current.set(uid, parsed);
+        return parsed;
+      }
+    } catch {}
+    const picked = 10000 + Math.floor(Math.random() * 5001);
+    sessionDelayByUidRef.current.set(uid, picked);
+    try {
+      sessionStorage.setItem(getSessionDelayKey(uid), String(picked));
+    } catch {}
+    return picked;
+  }, []);
+
+  const markWelcomeOnboardingCompleted = useCallback(
+    async (targetUser: typeof user, currentProfile: typeof profile) => {
+      const uid = targetUser?.uid;
+      if (!uid) return;
+      try {
+        localStorage.setItem(getWelcomeDoneKey(uid), '1');
+      } catch {}
+      const nextWithdrawMethods = {
+        ...(currentProfile?.withdraw_methods || {}),
+        chatbot_onboarding_pending: false,
+        chatbot_welcome_seen: true,
+      };
+      try {
+        await updateDoc(doc(db, 'users', uid), {
+          withdraw_methods: nextWithdrawMethods,
+        });
+      } catch {
+        try {
+          const token = await targetUser?.getIdToken().catch(() => undefined);
+          await upsertUserDocRest(uid, { withdraw_methods: nextWithdrawMethods }, token, 4500);
+        } catch {}
+      }
+    },
+    []
+  );
+
+  const dismissOnboardingWelcomeBanner = useCallback(() => {
+    setShowOnboardingWelcomeBanner(false);
+  }, []);
+
+  const isGoogleUserAccount = Boolean(
+    profile?.is_google_user || user?.providerData?.some((p) => p.providerId === 'google.com')
+  );
+  const isVerifiedAccount = Boolean(
+    user?.emailVerified || profile?.email_verified || isGoogleUserAccount
+  );
+  const isActiveAuthenticatedAccount = Boolean(
+    user?.uid &&
+      !authLoading &&
+      profileLoaded &&
+      profile &&
+      !isCipher &&
+      profile.role !== 'cipher' &&
+      !profile.suspended &&
+      !profile.banned &&
+      isVerifiedAccount &&
+      !isGoogleProfileIncomplete(user, profile)
+  );
+  const isEligibleAutoOpenRoute = !isExcludedAutoOpenPath(location.pathname);
+  const isEligibleForAutoOpen = isActiveAuthenticatedAccount && isEligibleAutoOpenRoute && !isOpen;
+
+  const hasCompletedWelcomeOnboarding = Boolean(
+    profile?.withdraw_methods?.chatbot_welcome_seen === true ||
+      (user?.uid &&
+        (() => {
+          try {
+            return localStorage.getItem(getWelcomeDoneKey(user.uid)) === '1';
+          } catch {
+            return false;
+          }
+        })())
+  );
+
+  const creationMs = user?.metadata?.creationTime ? Date.parse(user.metadata.creationTime) : 0;
+  const lastSignInMs = user?.metadata?.lastSignInTime ? Date.parse(user.metadata.lastSignInTime) : 0;
+  const isFreshAccountByMetadata = Boolean(
+    creationMs > 0 &&
+      !Number.isNaN(creationMs) &&
+      Date.now() - creationMs < 10 * 60 * 1000 &&
+      (!lastSignInMs || Number.isNaN(lastSignInMs) || Math.abs(lastSignInMs - creationMs) < 120 * 1000)
+  );
+
+  const isFirstTimeNewOnboardingUser = Boolean(
+    isActiveAuthenticatedAccount &&
+      !hasCompletedWelcomeOnboarding &&
+      (profile?.withdraw_methods?.chatbot_onboarding_pending === true || isFreshAccountByMetadata)
+  );
+
+  const latestAutoOpenStateRef = useRef({
+    user,
+    profile,
+    isOpen,
+    isEligibleForAutoOpen,
+    isFirstTimeNewOnboardingUser,
+  });
+  latestAutoOpenStateRef.current = {
+    user,
+    profile,
+    isOpen,
+    isEligibleForAutoOpen,
+    isFirstTimeNewOnboardingUser,
+  };
+
+  // Clear session state cleanly on sign-out so subsequent login gets a fresh returning-user session
+  useEffect(() => {
+    const uid = user?.uid || null;
+    if (uid) {
+      lastAuthUidRef.current = uid;
+      return;
+    }
+    const prevUid = lastAuthUidRef.current;
+    if (prevUid) {
+      sessionHandledUidsRef.current.delete(prevUid);
+      sessionDelayByUidRef.current.delete(prevUid);
+      try {
+        sessionStorage.removeItem(getSessionHandledKey(prevUid));
+        sessionStorage.removeItem(getSessionDelayKey(prevUid));
+      } catch {}
+      lastAuthUidRef.current = null;
+    }
+    if (autoOpenTimerRef.current) {
+      clearTimeout(autoOpenTimerRef.current);
+      autoOpenTimerRef.current = null;
+      activeAutoOpenUidRef.current = null;
+    }
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setShowOnboardingWelcomeBanner(false);
+    setIsClosing(false);
+  }, [user?.uid]);
+
+  // If user opens chatbot manually or lands on /support-chat, cancel any pending auto-open timer
+  useEffect(() => {
+    if (isOpen && user?.uid) {
+      if (autoOpenTimerRef.current) {
+        clearTimeout(autoOpenTimerRef.current);
+        autoOpenTimerRef.current = null;
+        activeAutoOpenUidRef.current = null;
+      }
+      markSessionHandled(user.uid);
+    }
+  }, [isOpen, user?.uid, markSessionHandled]);
+
+  // Schedule automatic chatbot appearance once per authenticated session
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || !isEligibleForAutoOpen) {
+      if (autoOpenTimerRef.current) {
+        clearTimeout(autoOpenTimerRef.current);
+        autoOpenTimerRef.current = null;
+        activeAutoOpenUidRef.current = null;
+      }
+      return;
+    }
+
+    if (isSessionHandled(uid)) {
+      return;
+    }
+
+    if (autoOpenTimerRef.current && activeAutoOpenUidRef.current === uid) {
+      return;
+    }
+
+    const delayMs = isFirstTimeNewOnboardingUser ? 3000 : getOrPickReturningDelay(uid);
+    activeAutoOpenUidRef.current = uid;
+
+    autoOpenTimerRef.current = setTimeout(() => {
+      autoOpenTimerRef.current = null;
+      activeAutoOpenUidRef.current = null;
+
+      const snapshot = latestAutoOpenStateRef.current;
+      if (
+        !snapshot.user?.uid ||
+        snapshot.user.uid !== uid ||
+        !snapshot.isEligibleForAutoOpen ||
+        snapshot.isOpen ||
+        isSessionHandled(uid)
+      ) {
+        return;
+      }
+
+      markSessionHandled(uid);
+
+      if (snapshot.isFirstTimeNewOnboardingUser) {
+        void markWelcomeOnboardingCompleted(snapshot.user, snapshot.profile);
+        setShowOnboardingWelcomeBanner(true);
+      }
+
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsClosing(false);
+      navigate('/support-chat');
+    }, delayMs);
+
+    return () => {
+      if (autoOpenTimerRef.current) {
+        clearTimeout(autoOpenTimerRef.current);
+        autoOpenTimerRef.current = null;
+        activeAutoOpenUidRef.current = null;
+      }
+    };
+  }, [
+    user?.uid,
+    isEligibleForAutoOpen,
+    isFirstTimeNewOnboardingUser,
+    isSessionHandled,
+    markSessionHandled,
+    getOrPickReturningDelay,
+    markWelcomeOnboardingCompleted,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (autoOpenTimerRef.current) {
+        clearTimeout(autoOpenTimerRef.current);
+      }
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
   const openChat = useCallback(() => {
+    if (autoOpenTimerRef.current) {
+      clearTimeout(autoOpenTimerRef.current);
+      autoOpenTimerRef.current = null;
+      activeAutoOpenUidRef.current = null;
+    }
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (user?.uid) {
+      markSessionHandled(user.uid);
+    }
+    setIsClosing(false);
     if (location.pathname !== '/support-chat') {
       navigate('/support-chat');
     }
-  }, [location.pathname, navigate]);
+  }, [location.pathname, navigate, user?.uid, markSessionHandled]);
 
   const closeChat = useCallback(() => {
-    if (location.pathname !== '/support-chat') return;
+    if (location.pathname !== '/support-chat' || isClosing) return;
+    if (autoOpenTimerRef.current) {
+      clearTimeout(autoOpenTimerRef.current);
+      autoOpenTimerRef.current = null;
+      activeAutoOpenUidRef.current = null;
+    }
+    if (user?.uid) {
+      markSessionHandled(user.uid);
+    }
+    setShowOnboardingWelcomeBanner(false);
+
     const fallback = user?.uid ? '/home' : '/welcome';
     const target =
       returnPathRef.current && returnPathRef.current !== '/support-chat'
         ? returnPathRef.current
         : fallback;
-    navigate(target);
-  }, [location.pathname, navigate, user?.uid]);
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      setIsClosing(false);
+      navigate(target);
+      return;
+    }
+
+    setIsClosing(true);
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setIsClosing(false);
+      navigate(target);
+    }, 290);
+  }, [location.pathname, isClosing, navigate, user?.uid, markSessionHandled]);
 
   const toggleChat = useCallback(() => {
     if (location.pathname === '/support-chat') {
@@ -1874,21 +2226,44 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     }
   }, [location.pathname, openChat, closeChat]);
 
+  const welcomeQuestions = useMemo<string[]>(() => {
+    const activeFromFirestore = welcomeQuestionDocs
+      .filter((q) => q.isActive === true && typeof q.questionText === 'string' && q.questionText.trim().length > 0)
+      .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999))
+      .map((q) => q.questionText.trim());
+
+    if (welcomeMetaSeeded === true && welcomeSnapshotReady) {
+      return activeFromFirestore;
+    }
+    if (activeFromFirestore.length > 0) {
+      return activeFromFirestore;
+    }
+    return DEFAULT_WELCOME_QUESTIONS.filter((q) => q.isActive).map((q) => q.questionText);
+  }, [welcomeQuestionDocs, welcomeSnapshotReady, welcomeMetaSeeded]);
+
+  const welcomeQuestionsLoaded = welcomeSnapshotReady || welcomeMetaSeeded !== null;
+
   const messages = isAuthenticatedUser ? authMessages : guestMessages;
 
   const value: ChatbotContextValue = {
     isOpen,
+    isClosing,
+    showOnboardingWelcomeBanner,
+    dismissOnboardingWelcomeBanner,
     isLoading,
-    isAiTyping,
+    isAiTyping: false,
     isSending,
     isWaitingForAgent,
     isAuthenticatedUser,
     activeTicket,
     ticketHistory,
     messages,
-    streamingMessage,
+    streamingMessage: null,
+    assignedAgentTyping,
     queueStatus,
     unreadAgentCount,
+    welcomeQuestions,
+    welcomeQuestionsLoaded,
     welcomeSessionNonce,
     chatError,
     failedRetryMessage,

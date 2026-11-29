@@ -19,16 +19,10 @@ import {
   useChatbot,
   SupportChatMessage,
   isTicketClosedOrExpired,
+  buildCombinedQueueNotificationText,
 } from '../../contexts/ChatbotContext';
+import { UNMATCHED_FALLBACK_MESSAGE } from '../../data/supportKnowledgeDefaults';
 import { cn } from '../../lib/utils';
-
-const SUGGESTED_QUESTIONS = [
-  'How do I deposit?',
-  'How do I invest?',
-  'I want to talk with customer support.',
-  'How does CGA Trade work?',
-  'What are the benefits?',
-] as const;
 
 const WELCOME_TITLE = 'CGA AI Support';
 const WELCOME_FULL_TEXT =
@@ -130,6 +124,9 @@ function renderFormattedChatText(text: string): React.ReactNode {
 export default function CGAChatbot() {
   const {
     isOpen,
+    isClosing,
+    showOnboardingWelcomeBanner,
+    dismissOnboardingWelcomeBanner,
     closeChat,
     isLoading,
     isAiTyping,
@@ -140,12 +137,15 @@ export default function CGAChatbot() {
     ticketHistory,
     messages,
     streamingMessage,
+    assignedAgentTyping,
     queueStatus,
+    welcomeQuestions,
     welcomeSessionNonce,
     chatError,
     failedRetryMessage,
     sendMessage,
     retryLastMessage,
+    requestLiveAgent,
     startNewConversation,
     selectTicket,
     reopenTicket,
@@ -158,6 +158,7 @@ export default function CGAChatbot() {
   const [freshWelcomeSessionKey, setFreshWelcomeSessionKey] = useState<string | null>(null);
   const [freshWelcomeTicketId, setFreshWelcomeTicketId] = useState<string | null>(null);
   const [suggestionSubmittedForKey, setSuggestionSubmittedForKey] = useState<string | null>(null);
+  const [isBannerRetracting, setIsBannerRetracting] = useState(false);
 
   const completedSessionKeyRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -247,6 +248,7 @@ export default function CGAChatbot() {
   }, [
     messages,
     streamingMessage,
+    assignedAgentTyping,
     isAiTyping,
     isWaitingForAgent,
     isOpen,
@@ -255,6 +257,39 @@ export default function CGAChatbot() {
     typedCharCount,
     chatError,
   ]);
+
+  useEffect(() => {
+    if (!showOnboardingWelcomeBanner || !isOpen) {
+      setIsBannerRetracting(false);
+      return;
+    }
+
+    setIsBannerRetracting(false);
+    let retractDoneTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const visibleTimer = setTimeout(() => {
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReducedMotion) {
+        dismissOnboardingWelcomeBanner();
+        return;
+      }
+
+      setIsBannerRetracting(true);
+      retractDoneTimer = setTimeout(() => {
+        setIsBannerRetracting(false);
+        dismissOnboardingWelcomeBanner();
+      }, 380);
+    }, 5000);
+
+    return () => {
+      clearTimeout(visibleTimer);
+      if (retractDoneTimer) clearTimeout(retractDoneTimer);
+    };
+  }, [showOnboardingWelcomeBanner, isOpen, dismissOnboardingWelcomeBanner]);
 
   const isTicketClosed = useMemo(
     () => isTicketClosedOrExpired(activeTicket),
@@ -268,6 +303,9 @@ export default function CGAChatbot() {
     e.preventDefault();
     const text = input.trim();
     if (!text || isSending || isAiTyping || isInputLocked) return;
+    if (showOnboardingWelcomeBanner) {
+      dismissOnboardingWelcomeBanner();
+    }
     setInput('');
     await sendMessage(text);
   };
@@ -322,9 +360,52 @@ export default function CGAChatbot() {
   return (
     <main
       aria-label="CGA AI Customer Support"
-      className="min-h-[100dvh] h-[100dvh] w-full flex flex-col bg-slate-50 dark:bg-[#050608] text-slate-900 dark:text-white overflow-hidden"
+      className="relative min-h-[100dvh] h-[100dvh] w-full flex flex-col bg-slate-50 dark:bg-[#050608] text-slate-900 dark:text-white overflow-hidden"
     >
-      <div className="flex-1 min-h-0 w-full flex flex-col bg-white dark:bg-[#0b0e14] lg:max-w-5xl lg:mx-auto lg:my-4 lg:rounded-[28px] lg:border lg:border-slate-200 lg:dark:border-white/10 lg:shadow-2xl overflow-hidden">
+      {showOnboardingWelcomeBanner && !isClosing && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="chatbot-onboarding-welcome-banner"
+          className="pointer-events-none fixed top-[74px] sm:top-[76px] lg:top-2.5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md px-1"
+        >
+          <div
+            className={cn(
+              'pointer-events-auto flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-white/95 dark:bg-[#0c1410]/95 backdrop-blur-md border border-[#009e42]/35 dark:border-[#02d147]/35 shadow-[0_12px_32px_-8px_rgba(0,158,66,0.3)] text-slate-900 dark:text-white',
+              isBannerRetracting ? 'cga-welcome-banner-retract' : 'cga-welcome-banner-in'
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className="cga-chatbot-banner-badge w-7 h-7 rounded-xl bg-[#009e42] flex items-center justify-center shrink-0 shadow-sm shadow-[#009e42]/30"
+            >
+              <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4">
+                <path
+                  d="M6.5 5.5H17.5C18.88 5.5 20 6.62 20 8V14C20 15.38 18.88 16.5 17.5 16.5H10L6.6 19.3C6.14 19.68 5.45 19.34 5.5 18.75L5.65 16.45C4.7 16.05 4 15.1 4 14V8C4 6.62 5.12 5.5 6.5 5.5Z"
+                  stroke="#ffffff"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle cx="9.2" cy="11" r="1" fill="#ffffff" />
+                <circle cx="12" cy="11" r="1" fill="#ffffff" />
+                <circle cx="14.8" cy="11" r="1" fill="#ffffff" />
+              </svg>
+            </span>
+            <p className="text-xs sm:text-[13px] font-medium leading-snug text-slate-800 dark:text-slate-100">
+              Hi! You&apos;re welcome to CGA Trades. Ask me anything. I&apos;m here to assist you.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div
+        data-testid="chatbot-window-container"
+        className={cn(
+          'flex-1 min-h-0 w-full flex flex-col bg-white dark:bg-[#0b0e14] lg:max-w-5xl lg:mx-auto lg:my-4 lg:rounded-[28px] lg:border lg:border-slate-200 lg:dark:border-white/10 lg:shadow-2xl overflow-hidden',
+          isClosing ? 'cga-chatbot-window-exit' : 'cga-chatbot-window-enter'
+        )}
+      >
         {/* Top Navigation & Branding Header */}
         <header className="bg-gradient-to-r from-[#07160d] via-[#0c2617] to-[#07160d] text-white px-4 sm:px-6 py-3.5 border-b border-emerald-500/20 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -551,6 +632,7 @@ export default function CGAChatbot() {
                     {messages.length === 0 &&
                       !activeTicket &&
                       welcomeStage === 'ready' &&
+                      welcomeQuestions.length > 0 &&
                       suggestionSubmittedForKey !== currentSessionKey && (
                         <motion.div
                           data-testid="ai-suggested-questions"
@@ -559,9 +641,9 @@ export default function CGAChatbot() {
                           transition={{ duration: 0.25 }}
                           className="flex flex-wrap justify-start gap-2 w-full pl-0.5"
                         >
-                          {SUGGESTED_QUESTIONS.map((q) => (
+                          {welcomeQuestions.map((q, idx) => (
                             <button
-                              key={q}
+                              key={`${idx}_${q}`}
                               type="button"
                               disabled={isSending || isAiTyping || isInputLocked}
                               onClick={() => handleSuggestedClick(q)}
@@ -586,24 +668,40 @@ export default function CGAChatbot() {
                   );
 
                   if (isSystem) {
+                    const isQueueNotice =
+                      Boolean(msg.metadata?.isQueueNotification) ||
+                      msg.id.startsWith('queue_notice_') ||
+                      msg.text.startsWith(
+                        'You are now being connected to a live support agent. You are currently in a support queue.'
+                      );
+                    const displaySystemText =
+                      isQueueNotice &&
+                      queueStatus.isQueued &&
+                      typeof queueStatus.position === 'number'
+                        ? buildCombinedQueueNotificationText(queueStatus.position)
+                        : msg.text;
+
                     return (
                       <div
                         key={msg.id}
-                        className="flex flex-col items-start max-w-[90%] sm:max-w-[80%] mr-auto space-y-1"
+                        data-testid={
+                          isQueueNotice
+                            ? 'live-support-queue-notification'
+                            : 'system-notification'
+                        }
+                        className="flex justify-center py-1 px-3"
                       >
-                        <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                          <Headset size={12} className="text-[#009e42]" />
-                          <span className="text-[#009e42]">{publicSenderName}</span>
-                          {timeLabel && (
-                            <span className="font-normal opacity-75">• {timeLabel}</span>
-                          )}
-                        </div>
-                        <div className="px-4 py-3 rounded-2xl rounded-tl-sm bg-[#009e42]/10 border border-[#009e42]/25 text-xs sm:text-sm text-slate-800 dark:text-emerald-100 leading-relaxed whitespace-pre-wrap break-words shadow-sm">
-                          {msg.text}
-                        </div>
+                        <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500 text-center max-w-md leading-relaxed font-normal opacity-80">
+                          {displaySystemText}
+                        </p>
                       </div>
                     );
                   }
+
+                  const isUnmatchedFallbackReply =
+                    msg.senderType === 'ai' &&
+                    (Boolean(msg.metadata?.isUnmatchedFallback) ||
+                      msg.text.trim() === UNMATCHED_FALLBACK_MESSAGE);
 
                   return (
                     <div
@@ -647,9 +745,45 @@ export default function CGAChatbot() {
                       >
                         {isCustomer ? msg.text : renderFormattedChatText(msg.text)}
                       </div>
+
+                      {isUnmatchedFallbackReply &&
+                        !isWaitingForAgent &&
+                        !queueStatus.isAssigned &&
+                        !isTicketClosed && (
+                          <button
+                            type="button"
+                            onClick={() => requestLiveAgent()}
+                            disabled={isSending || isInputLocked}
+                            data-testid="unmatched-request-live-agent-btn"
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Headset size={13} className="text-[#009e42]" />
+                            <span>Request Live Support Agent</span>
+                          </button>
+                        )}
                     </div>
                   );
                 })}
+
+                {/* Assigned live agent ~2s typing indicator before persistent greeting arrives */}
+                {assignedAgentTyping && (
+                  <div
+                    data-testid="agent-typing-indicator"
+                    className="flex flex-col items-start space-y-1 mr-auto"
+                  >
+                    <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      <Headset size={12} className="text-blue-500" />
+                      <span className="text-blue-600 dark:text-blue-400">
+                        {assignedAgentTyping.agentName}
+                      </span>
+                    </div>
+                    <div className="px-4 py-3 rounded-2xl rounded-tl-sm bg-blue-600/10 dark:bg-blue-500/15 border border-blue-500/30 flex items-center gap-1.5 shadow-sm">
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.2s]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce [animation-delay:-0.1s]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" />
+                    </div>
+                  </div>
+                )}
 
                 {/* Live streaming / progressively typed AI response */}
                 {activeStreamingText ? (

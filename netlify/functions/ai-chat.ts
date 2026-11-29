@@ -1,6 +1,6 @@
 import {
-  getGeminiHealthStatus,
-  processAiChatRequest,
+  getSupportEngineHealthStatus,
+  processRuleBasedSupportRequest,
 } from '../../src/services/aiChatCore';
 
 interface NetlifyFunctionEvent {
@@ -42,11 +42,8 @@ export const handler = async (
     };
   }
 
-  const runtimeGeminiApiKey =
-    typeof process !== 'undefined' && process.env ? process.env.GEMINI_API_KEY : undefined;
-
   if (method === 'GET') {
-    const health = getGeminiHealthStatus('netlify-function', runtimeGeminiApiKey);
+    const health = getSupportEngineHealthStatus('netlify-function');
     return {
       statusCode: 200,
       headers,
@@ -60,7 +57,7 @@ export const handler = async (
       headers,
       body: JSON.stringify({
         error: 'Method not allowed',
-        message: 'Only GET health checks and POST chat requests are supported.',
+        message: 'Only GET health checks and POST support requests are supported.',
       }),
     };
   }
@@ -86,20 +83,20 @@ export const handler = async (
   }
 
   try {
-    const result = await processAiChatRequest(parsedBody, undefined, runtimeGeminiApiKey);
+    const result = await processRuleBasedSupportRequest(parsedBody);
     return {
       statusCode: result.status,
       headers,
       body: JSON.stringify(result.body),
     };
   } catch (err: any) {
-    console.error('[CGA AI Netlify Function] Unexpected failure:', err?.message || err);
+    console.error('[CGA Support Netlify Function] Unexpected failure:', err?.message || err);
     return {
       statusCode: 500,
       headers,
       body: JSON.stringify({
-        error: 'AI processing failed',
-        message: 'Unexpected server error while processing your message.',
+        error: 'Support lookup failed',
+        message: 'Unexpected server error while processing your support question.',
         errorCategory: 'BACKEND_ERROR',
       }),
     };

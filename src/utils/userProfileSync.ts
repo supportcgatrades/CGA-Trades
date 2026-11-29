@@ -508,6 +508,14 @@ export async function ensureUserProfileInFirestore(
         created_at: nowIso,
         roi_cycle_start: nowIso,
         last_rebook: nowIso,
+        ...(!hasHistoricalRecords
+          ? {
+              withdraw_methods: {
+                chatbot_onboarding_pending: true,
+                chatbot_welcome_seen: false,
+              },
+            }
+          : {}),
       };
 
       // Step 7: Persist to Firestore reliably (SDK + REST fallback + retry)

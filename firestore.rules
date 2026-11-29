@@ -73,6 +73,88 @@ service cloud.firestore {
              data.created_at is string;
     }
 
+    function isValidKnowledgeEntry(data) {
+      return data.keys().hasAll(['id', 'title', 'answer', 'category', 'isActive', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'title', 'alternativeQuestions', 'answer', 'category', 'keywords',
+               'isActive', 'publicationStatus', 'triggersLiveSupport', 'dynamicContextType', 'sortOrder',
+               'createdByName', 'updatedByName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+             data.title is string && data.title.trim().size() >= 1 && data.title.size() <= 300 &&
+             data.answer is string && data.answer.trim().size() >= 1 && data.answer.size() <= 8000 &&
+             data.category is string && data.category.trim().size() >= 1 && data.category.size() <= 120 &&
+             data.isActive is bool &&
+             (!data.keys().hasAny(['publicationStatus']) || (
+               data.publicationStatus is string &&
+               data.publicationStatus in ['draft', 'published', 'unpublished', 'archived'] &&
+               (data.publicationStatus == 'published' || data.isActive == false)
+             )) &&
+             (!data.keys().hasAny(['alternativeQuestions']) || (data.alternativeQuestions is list && data.alternativeQuestions.size() <= 40 && (data.alternativeQuestions.size() == 0 || data.alternativeQuestions[0] is string))) &&
+             (!data.keys().hasAny(['keywords']) || (data.keywords is list && data.keywords.size() <= 50 && (data.keywords.size() == 0 || data.keywords[0] is string))) &&
+             (!data.keys().hasAny(['triggersLiveSupport']) || data.triggersLiveSupport is bool) &&
+             (!data.keys().hasAny(['dynamicContextType']) || (
+               data.dynamicContextType is string &&
+               data.dynamicContextType in ['none', 'regional_limits', 'regional_deposits', 'regional_withdrawal_schedule', 'account_verification']
+             )) &&
+             (!data.keys().hasAny(['sortOrder']) || data.sortOrder is number) &&
+             (!data.keys().hasAny(['createdByName']) || (data.createdByName is string && data.createdByName.size() <= 120)) &&
+             (!data.keys().hasAny(['updatedByName']) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidUnansweredQuestion(data) {
+      return data.keys().hasAll(['id', 'questionText', 'normalizedQuestion', 'userId', 'isGuest', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'questionText', 'normalizedQuestion', 'canonicalKey', 'suggestedCategory',
+               'occurrenceCount', 'alternativePhrasings', 'userId', 'userName',
+               'ticketId', 'isGuest', 'guestSessionId', 'status',
+               'draftTitle', 'draftAnswer', 'draftCategory', 'draftAlternativeQuestions', 'draftKeywords',
+               'linkedEntryId', 'resolvedByName', 'lastAskedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+             data.questionText is string && data.questionText.trim().size() >= 1 && data.questionText.size() <= 1000 &&
+             data.normalizedQuestion is string && data.normalizedQuestion.size() >= 1 && data.normalizedQuestion.size() <= 1000 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.isGuest is bool &&
+             data.status in ['new', 'under_review', 'answer_drafted', 'published', 'archived', 'unanswered', 'resolved', 'dismissed'] &&
+             (!data.keys().hasAny(['canonicalKey']) || (data.canonicalKey is string && data.canonicalKey.size() <= 500)) &&
+             (!data.keys().hasAny(['suggestedCategory']) || (data.suggestedCategory is string && data.suggestedCategory.size() <= 120)) &&
+             (!data.keys().hasAny(['occurrenceCount']) || (data.occurrenceCount is number && data.occurrenceCount >= 1 && data.occurrenceCount <= 100000)) &&
+             (!data.keys().hasAny(['alternativePhrasings']) || (data.alternativePhrasings is list && data.alternativePhrasings.size() <= 50 && (data.alternativePhrasings.size() == 0 || data.alternativePhrasings[0] is string))) &&
+             (!data.keys().hasAny(['userName']) || (data.userName is string && data.userName.size() <= 120)) &&
+             (!data.keys().hasAny(['ticketId']) || (data.ticketId is string && data.ticketId.size() <= 128)) &&
+             (!data.keys().hasAny(['guestSessionId']) || (data.guestSessionId is string && data.guestSessionId.size() <= 128)) &&
+             (!data.keys().hasAny(['draftTitle']) || (data.draftTitle is string && data.draftTitle.size() <= 300)) &&
+             (!data.keys().hasAny(['draftAnswer']) || (data.draftAnswer is string && data.draftAnswer.size() <= 8000)) &&
+             (!data.keys().hasAny(['draftCategory']) || (data.draftCategory is string && data.draftCategory.size() <= 120)) &&
+             (!data.keys().hasAny(['draftAlternativeQuestions']) || (data.draftAlternativeQuestions is list && data.draftAlternativeQuestions.size() <= 40 && (data.draftAlternativeQuestions.size() == 0 || data.draftAlternativeQuestions[0] is string))) &&
+             (!data.keys().hasAny(['draftKeywords']) || (data.draftKeywords is list && data.draftKeywords.size() <= 50 && (data.draftKeywords.size() == 0 || data.draftKeywords[0] is string))) &&
+             (!data.keys().hasAny(['linkedEntryId']) || (data.linkedEntryId is string && data.linkedEntryId.size() <= 128)) &&
+             (!data.keys().hasAny(['resolvedByName']) || (data.resolvedByName is string && data.resolvedByName.size() <= 120)) &&
+             (!data.keys().hasAny(['lastAskedAt']) || data.lastAskedAt is timestamp) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidWelcomeQuestion(data) {
+      return data.keys().hasAll(['id', 'questionText', 'isActive', 'displayOrder', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'questionText', 'isActive', 'displayOrder', 'category',
+               'linkedEntryId', 'updatedByName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+             data.questionText is string && data.questionText.trim().size() >= 1 && data.questionText.size() <= 300 &&
+             data.isActive is bool &&
+             data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 10000 &&
+             (!data.keys().hasAny(['category']) || (data.category is string && data.category.size() <= 120)) &&
+             (!data.keys().hasAny(['linkedEntryId']) || (data.linkedEntryId is string && data.linkedEntryId.size() <= 128)) &&
+             (!data.keys().hasAny(['updatedByName']) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
     function isAdditiveUpdate(field, incoming_data, existing_data) {
       return incoming_data.get(field, 0) >= existing_data.get(field, 0);
     }
@@ -348,6 +430,80 @@ service cloud.firestore {
           incoming().keys().hasOnly(['ticketId', 'ownerUid', 'status', 'category', 'isGuest', 'queueEntryTime', 'updatedAt'])
         )
       );
+      allow delete: if isCipher();
+    }
+
+    match /support_knowledge_base/{entryId} {
+      allow get: if isCipher() || (
+        resource != null &&
+        resource.data.isActive == true &&
+        (!resource.data.keys().hasAny(['publicationStatus']) || resource.data.publicationStatus == 'published')
+      );
+      allow list: if isCipher() || resource.data.isActive == true;
+      allow create: if isCipher() &&
+                    isValidId(entryId) &&
+                    isValidKnowledgeEntry(incoming()) &&
+                    incoming().id == entryId &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      allow update: if isCipher() &&
+                    isValidId(entryId) &&
+                    isValidKnowledgeEntry(incoming()) &&
+                    incoming().id == existing().id &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().updatedAt == request.time;
+      allow delete: if isCipher();
+    }
+
+    match /support_unanswered_questions/{questionId} {
+      allow get, list: if isCipher();
+      allow create: if isValidId(questionId) &&
+                    isValidUnansweredQuestion(incoming()) &&
+                    incoming().id == questionId &&
+                    incoming().status in ['new', 'unanswered'] &&
+                    !incoming().keys().hasAny([
+                      'draftTitle', 'draftAnswer', 'draftCategory',
+                      'draftAlternativeQuestions', 'draftKeywords',
+                      'linkedEntryId', 'resolvedByName'
+                    ]) &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time &&
+                    (
+                      (
+                        isSignedIn() &&
+                        incoming().isGuest == false &&
+                        incoming().userId == request.auth.uid
+                      ) ||
+                      (
+                        incoming().isGuest == true &&
+                        incoming().userId.matches('^guest_[a-zA-Z0-9_\\-]+$') &&
+                        incoming().get('guestSessionId', '').size() >= 6
+                      )
+                    );
+      allow update: if isCipher() &&
+                    isValidId(questionId) &&
+                    isValidUnansweredQuestion(incoming()) &&
+                    incoming().id == existing().id &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().updatedAt == request.time;
+      allow delete: if isCipher();
+    }
+
+    match /support_welcome_questions/{questionId} {
+      allow get: if isCipher() || (resource != null && resource.data.isActive == true);
+      allow list: if isCipher() || resource.data.isActive == true;
+      allow create: if isCipher() &&
+                    isValidId(questionId) &&
+                    isValidWelcomeQuestion(incoming()) &&
+                    incoming().id == questionId &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      allow update: if isCipher() &&
+                    isValidId(questionId) &&
+                    isValidWelcomeQuestion(incoming()) &&
+                    incoming().id == existing().id &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().updatedAt == request.time;
       allow delete: if isCipher();
     }
 

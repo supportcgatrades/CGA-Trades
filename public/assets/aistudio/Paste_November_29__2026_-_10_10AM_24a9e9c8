@@ -1,0 +1,736 @@
+# CRITICAL SYSTEM TRANSFORMATION: REMOVE GEMINI AI COMPLETELY AND IMPLEMENT AN ADMIN-CONTROLLED, FIRESTORE-POWERED CGA CUSTOMER SUPPORT SYSTEM
+
+## 1. PROJECT OBJECTIVE
+
+I want you to fundamentally change the response architecture of the existing CGA chatbot.
+
+The current CGA chatbot relies on Google's Gemini API to generate AI responses. This integration has repeatedly failed in the deployed Netlify production environment.
+
+I no longer want the chatbot to depend on Gemini, any external AI provider, or any external AI-generation API.
+
+**I want the entire chatbot response and customer-support system to operate using the existing CGA application backend, Firebase/Firestore database, and administrator control panel.**
+
+The administrator control panel must become the central management point for all customer-support information, predefined answers, knowledge-base content, agent assignments, and human conversations.
+
+Users must be able to obtain answers to their questions without depending on an external AI service.
+
+The existing chatbot interface must remain intact. This is an architectural modification, not a complete chatbot redesign.
+
+## 2. IMPORTANT: INVESTIGATE THE EXISTING APPLICATION BEFORE MAKING CHANGES
+
+Before implementation, thoroughly inspect the existing codebase.
+
+Identify:
+
+1. The existing customer chatbot interface.
+2. The chatbot context and messaging services.
+3. The current Gemini integration.
+4. The existing Firebase configuration.
+5. The existing Firestore collections and document structures.
+6. The administrator control panel.
+7. The existing Cipher customer-support management interface.
+8. The existing live-agent approval and assignment mechanism.
+9. The existing support queue.
+10. The existing real-time conversation listeners.
+11. Existing user authentication and authorization.
+12. Existing Netlify Functions and backend routing.
+
+Inspect the actual implementation before deciding which files need modification.
+
+Do not create duplicate support systems.
+
+Do not introduce competing Firestore collections unnecessarily.
+
+Do not replace existing components that already perform the required functionality.
+
+Reuse the existing support architecture wherever possible.
+
+## 3. COMPLETELY DISCONNECT GOOGLE GEMINI API
+
+This requirement is mandatory.
+
+Remove Gemini as a dependency of the CGA chatbot.
+
+Specifically:
+
+- Disconnect the Gemini chatbot request pathway.
+- Stop importing and initializing the Gemini SDK for chatbot responses.
+- Remove Gemini API calls from the customer chatbot.
+- Remove Gemini-dependent response generation.
+- Remove Gemini-dependent streaming functionality.
+- Remove Gemini API error handling that is no longer needed.
+- Remove the Gemini API configuration requirement from the chatbot.
+- Remove any frontend request that depends on Gemini.
+- Remove obsolete Gemini-specific environment-variable checks.
+- Remove obsolete Gemini-related fallback requests.
+- Ensure no chatbot interaction attempts to contact Google's AI endpoints.
+
+Inspect all references to:
+- GEMINI_API_KEY
+- GOOGLE_API_KEY
+- GOOGLE_GENERATIVE_AI_API_KEY
+- GOOGLE_GEMINI_API_KEY
+- GoogleGenAI
+- Gemini model initialization
+- Gemini request handlers
+
+Remove obsolete integration code where it is exclusively used by this chatbot.
+
+If any Gemini dependency or configuration is shared by another unrelated application feature, preserve that feature and do not remove its dependency without confirming it is safe.
+
+Do not leave a hidden Gemini fallback.
+
+Do not retain Gemini as a backup response mechanism.
+
+Do not replace Gemini with OpenAI, Claude, DeepSeek, Groq, or another AI provider.
+
+**The CGA chatbot must operate without an external AI-generation service.**
+
+## 4. IMPLEMENT AN ADMIN-CONTROLLED KNOWLEDGE BASE
+
+The administrator control panel must become the central source of information used by the automated customer-support system.
+
+All answers that the chatbot is expected to provide must be managed through the admin backend and stored in Firestore.
+
+Create or extend an appropriate knowledge-base management section in the existing administrator panel.
+
+Do not create a separate administrator dashboard.
+
+### 4.1 Knowledge-base management
+
+The administrator must be able to:
+
+- Create new questions and answers.
+- Edit existing questions and answers.
+- Delete obsolete entries.
+- Activate or deactivate individual answers.
+- Organize answers into categories.
+- Add multiple alternative questions that lead to the same answer.
+- Search existing knowledge-base entries.
+- Update answers without modifying frontend code.
+- Publish updated answers immediately.
+- Manage frequently asked questions.
+- Control which answers are available to customers.
+
+Each knowledge-base entry should support appropriate fields such as:
+
+- Question/title.
+- Alternative questions.
+- Answer content.
+- Category.
+- Keywords.
+- Active/inactive status.
+- Creation date.
+- Last updated date.
+- Administrator who created or modified the entry.
+
+Use the existing Firestore architecture and naming conventions wherever possible.
+
+### 4.2 Required CGA knowledge-base categories
+
+Ensure the system can accommodate the following categories:
+
+1. About CGA Trades.
+2. What is CGA Trades?
+3. Benefits of CGA Trades.
+4. Investment plans.
+5. Investment limits.
+6. How to invest.
+7. How to make deposits.
+8. Deposit payment methods.
+9. How to make withdrawals.
+10. Withdrawal requirements.
+11. Account verification.
+12. Referral programme.
+13. Referral benefits.
+14. Account registration.
+15. Account management.
+16. Payment instructions.
+17. Transaction history.
+18. Investment enquiries.
+19. Frequently asked questions.
+20. Contacting customer support.
+21. Requesting a live support agent.
+
+These categories are starting requirements, not a restriction on additional information already present in the existing CGA application.
+
+Inspect the existing CGA knowledge base and preserve all its verified information.
+
+Do not invent investment rates, returns, limits, payment details, or company policies.
+
+Where existing information is available, migrate or connect it to the administrator-managed knowledge base.
+
+Where information is missing, allow administrators to populate it.
+
+## 5. IMPLEMENT RULE-BASED AUTOMATED RESPONSES USING FIRESTORE
+
+The chatbot must retrieve its answers from the administrator-managed knowledge base.
+
+There must be no AI-generated response.
+
+Implement an appropriate deterministic matching mechanism using:
+
+- Exact question matching.
+- Alternative question matching.
+- Keyword matching.
+- Normalized text matching.
+- Category matching.
+- Appropriate predefined intent detection.
+
+For example:
+
+USER:
+"What are the benefits of CGA Trades?"
+
+SYSTEM:
+Searches the active Firestore knowledge base and retrieves the administrator-approved answer associated with that question.
+
+USER:
+"How do I put money into my CGA account?"
+
+SYSTEM:
+Matches the question to the approved deposit instructions and returns the corresponding answer.
+
+USER:
+"How can I withdraw my money?"
+
+SYSTEM:
+Retrieves the administrator-approved withdrawal guidance.
+
+USER:
+"I want to speak with a live customer support agent."
+
+SYSTEM:
+Initiates the existing human live-support request workflow.
+
+### Important response rules
+
+1. Return the actual approved answer stored in Firestore.
+2. Do not generate facts that are not stored in the knowledge base.
+3. Do not invent financial information.
+4. Do not fabricate payment instructions.
+5. Do not create imaginary company policies.
+6. Do not return an unrelated answer simply because some keywords match.
+7. Do not expose internal administrator information.
+8. Do not return inactive knowledge-base entries.
+
+If the system cannot confidently match a question, do not invent an answer.
+
+Instead, provide a predefined fallback message such as:
+
+"Thank you for contacting CGA Trades. I couldn't find a verified answer to your question. You can request a live customer support agent for further assistance."
+
+The unanswered question should also be made available in the administrator support panel so administrators can identify missing knowledge-base entries and improve the system.
+
+### Important architectural requirement
+
+Do not download the entire private administrator database into the browser.
+
+Use appropriate Firestore queries, secure backend operations, and existing application permissions to retrieve only the information the authenticated user is authorized to access.
+
+## 6. MAKE THE ADMINISTRATOR PANEL THE CENTRAL CUSTOMER-SUPPORT CONTROL POINT
+
+I want the customer chatbot and administrator support panel to communicate through the existing Firestore support conversation infrastructure.
+
+The communication must work in both directions.
+
+### User-to-admin communication
+
+When a customer submits a message:
+
+1. The message is submitted from the existing chatbot.
+2. The message is saved in the appropriate existing Firestore support conversation.
+3. The administrator panel receives the message through the existing real-time listener.
+4. The administrator can view the customer's message.
+5. The administrator can respond directly.
+6. The customer's chatbot receives the response in real time.
+
+### Admin-to-user communication
+
+When an administrator sends a response:
+
+1. The response is saved in the existing conversation.
+2. Firestore updates the conversation.
+3. The customer's chatbot receives the update.
+4. The message appears in the existing chat interface.
+5. The conversation history remains available after refresh.
+
+There must be no Gemini processing between the user and administrator.
+
+The communication should be direct through the existing application and Firestore infrastructure.
+
+### Administrator capabilities
+
+Preserve and support:
+
+- Viewing customer conversations.
+- Identifying customers.
+- Viewing message history.
+- Sending replies.
+- Receiving new messages in real time.
+- Managing support requests.
+- Assigning agents.
+- Approving live-support requests.
+- Managing support queue positions.
+- Closing conversations according to existing rules.
+
+Do not remove existing administrator permissions or controls.
+
+## 7. PRESERVE THE EXISTING LIVE-AGENT SUPPORT SYSTEM
+
+The existing live-agent functionality is already operational.
+
+I have confirmed that users can communicate with human support agents.
+
+Do not break this functionality.
+
+Preserve:
+
+- Existing live-agent requests.
+- Administrator approval.
+- Agent assignment.
+- Assigned agent identities.
+- Cipher control-panel functionality.
+- Real-time human-agent replies.
+- Existing support queues.
+- Existing conversation ownership.
+- Existing Firestore message history.
+- Existing session management.
+
+The live-agent functionality must remain distinct from the automated knowledge-base response mechanism.
+
+## 8. CORRECT THE LIVE-SUPPORT REQUEST NOTIFICATION
+
+There is currently an issue with the wording and presentation displayed when a user requests a live customer-support agent.
+
+The chatbot currently displays two separate notifications.
+
+The first says:
+
+"Your request has been received. You are now being connected to a live support agent. Kindly hold while we arrange assistance for you."
+
+The second says:
+
+"You are currently in the support queue. Your position is [position number]. An agent will join this conversation as soon as one is available."
+
+I do not want these two separate messages.
+
+Replace them with ONE combined system notification.
+
+### Exact required notification
+
+"You are now being connected to a live support agent. You are currently in a support queue. Your position is [POSITION NUMBER]. An agent will join this conversation as soon as possible."
+
+The queue position must be dynamically retrieved from the existing support queue.
+
+Do not hardcode the position.
+
+### Visual presentation
+
+This combined notification must:
+
+- Appear only once.
+- Be displayed in a faint, muted appearance.
+- Use a subtle system-notification style.
+- Be visually different from ordinary chat messages.
+- Not resemble a normal user message or agent message.
+- Remain visible in the conversation history where appropriate.
+- Update its queue position if the existing queue mechanism changes the user's position.
+
+Do not create two different notification bubbles.
+
+Do not display the old notification alongside the new one.
+
+Do not create a second notification when the administrator approves the request.
+
+## 9. IMPLEMENT THE ADMINISTRATOR APPROVAL AND AGENT GREETING FLOW
+
+This is a particularly important requirement.
+
+When the customer requests live support, the request must enter the existing administrator approval workflow.
+
+The administrator must be able to select the agent who will handle the conversation.
+
+Once the administrator approves the request and assigns an agent, the system must identify the actual assigned agent dynamically.
+
+For example, the administrator might assign:
+
+- Cynthia.
+- David.
+- Michael.
+- Sarah.
+- Another available support representative.
+
+The greeting must use the actual assigned agent's name.
+
+### Required greeting message
+
+"Hello, my name is [ASSIGNED AGENT NAME]. How may I be of help to you today?"
+
+The system must not hardcode Cynthia or any other agent's name.
+
+It must retrieve the assigned agent's actual name from the existing administrator assignment records.
+
+### Greeting behaviour
+
+After administrator approval:
+
+1. The assigned agent becomes associated with the existing conversation.
+2. The user's chat interface recognizes the assigned agent.
+3. The agent's typing indicator appears.
+4. The typing indicator remains visible for approximately two seconds.
+5. The typing indicator disappears.
+6. The actual greeting message is displayed.
+7. The agent can continue the conversation normally.
+
+The greeting must be stored as an actual agent message in the existing Firestore conversation.
+
+It must not be a fake frontend-only message.
+
+### Important: Do not display another queue notification
+
+Once an administrator approves the live-support request, do not send another announcement such as:
+
+"Your request has been approved."
+
+"An agent has been assigned."
+
+"Your support agent is now available."
+
+Do not generate an additional connection message.
+
+The existing faint queue notification should remain the only system notification.
+
+The newly assigned agent's actual greeting should be the next normal chat message.
+
+This is the transition I want:
+
+**Before approval:**
+
+One faint queue notification containing the queue position.
+
+**After approval:**
+
+The same conversation continues, the assigned agent's typing indicator appears for approximately two seconds, and the assigned agent's greeting appears as a normal chat message.
+
+No duplicate notification.
+
+No unnecessary announcement.
+
+No second queue message.
+
+## 10. IMPLEMENT THE AGENT TYPING INDICATOR CORRECTLY
+
+Use the existing typing-indicator implementation wherever possible.
+
+When an administrator assigns an agent:
+
+- Trigger the agent typing state.
+- Show the existing typing animation.
+- Display it for approximately two seconds.
+- Then display the actual greeting.
+- Clear the typing state afterward.
+
+The typing state must be associated with the assigned agent and the correct conversation.
+
+Prevent typing indicators from remaining active indefinitely.
+
+Prevent duplicate greetings if the user refreshes the browser or reconnects.
+
+Use a reliable Firestore state or message-processing mechanism to ensure the greeting is created only once.
+
+Do not create a greeting every time a component mounts.
+
+Do not introduce artificial typing indicators for ordinary automated knowledge-base answers unless the existing interface already uses them.
+
+## 11. PRESERVE THE EXISTING CHATBOT INTERFACE
+
+I do not want a new chatbot design.
+
+Preserve:
+
+- Existing chatbot layout.
+- Existing colours.
+- Existing typography.
+- Existing icons.
+- Existing chat launcher.
+- Existing message bubbles.
+- Existing mobile responsiveness.
+- Existing desktop responsiveness.
+- Existing conversation history.
+- Existing input field.
+- Existing send button.
+- Existing timestamps.
+- Existing loading indicators.
+- Existing user authentication.
+- Existing navigation.
+
+Only change the components and behaviour required for the new response architecture and live-support notification flow.
+
+Do not redesign the chatbot.
+
+Do not introduce a different visual identity.
+
+Do not modify unrelated application pages.
+
+## 12. FIRESTORE DATABASE AND SECURITY REQUIREMENTS
+
+Reuse the existing Firebase/Firestore infrastructure.
+
+Before introducing new collections, inspect the existing database structure.
+
+Preserve existing support collections, document identifiers, ownership relationships, and security rules wherever possible.
+
+If new fields or collections are genuinely required, implement them in a backward-compatible manner.
+
+Ensure:
+
+1. Customers can only access their own authorized conversations.
+2. Administrators retain their existing support-management permissions.
+3. Assigned agents can access conversations assigned to them according to existing authorization rules.
+4. Customers cannot assign themselves agents.
+5. Customers cannot approve their own live-support requests.
+6. Customers cannot modify administrator-managed knowledge-base entries.
+7. Only authorized administrators can create, edit, publish, or deactivate knowledge-base answers.
+8. Support messages are stored with the correct sender identity.
+9. Queue positions are calculated consistently.
+10. Conversation updates are delivered in real time.
+11. Duplicate messages are prevented.
+12. Duplicate agent greetings are prevented.
+
+Do not weaken Firestore security rules to make the implementation work.
+
+Do not expose administrator credentials or private support records.
+
+## 13. MIGRATE THE EXISTING CGA KNOWLEDGE BASE
+
+Do not discard the existing CGA knowledge base simply because Gemini is being removed.
+
+Inspect the existing information and make it available through the new administrator-managed knowledge base.
+
+Preserve all verified existing information concerning:
+
+- CGA Trades.
+- Investment plans.
+- Deposit procedures.
+- Withdrawal procedures.
+- Investment benefits.
+- Referral information.
+- Payment instructions.
+- Account verification.
+- Customer support.
+- Existing FAQs.
+
+Where possible, migrate the existing information into the appropriate Firestore knowledge-base structure.
+
+If some information is already stored in Firestore, reuse it rather than creating unnecessary duplicates.
+
+Ensure the administrator can update the information without another application deployment.
+
+## 14. IMPLEMENTATION RULES — STRICTLY FOLLOW THESE
+
+These requirements are mandatory:
+
+- Do not rebuild the entire chatbot.
+- Do not replace the existing support infrastructure.
+- Do not remove the existing human live-agent system.
+- Do not remove administrator approval.
+- Do not remove agent assignment.
+- Do not replace the existing Firestore architecture unnecessarily.
+- Do not introduce another AI provider.
+- Do not use Gemini.
+- Do not make external AI-generation API requests.
+- Do not use mock answers.
+- Do not hardcode agent identities.
+- Do not hardcode queue positions.
+- Do not invent CGA policies or financial information.
+- Do not duplicate support messages.
+- Do not create duplicate greeting messages.
+- Do not weaken security rules.
+- Do not modify unrelated features.
+- Do not change existing application branding.
+- Do not introduce unnecessary new dependencies.
+- Do not delete code that is shared by other application features without verifying its usage.
+
+**Important clarification:** Firebase/Firestore and the existing secure application infrastructure are permitted and required for database storage, authentication, real-time messaging, and authorization. The prohibition is against external AI providers and AI-generation APIs. Do not mistake this requirement as permission to remove the database or the application's necessary backend communication.
+
+## 15. MANDATORY TESTING
+
+Do not declare the implementation complete merely because the application builds.
+
+Test the complete functionality.
+
+### Test A: Gemini disconnection
+
+Verify that the CGA chatbot no longer:
+
+- Initializes Gemini.
+- Requires GEMINI_API_KEY.
+- Sends Gemini requests.
+- Depends on an external AI provider.
+
+Verify that the chatbot works without the Gemini environment variable.
+
+### Test B: Knowledge-base responses
+
+Test the following:
+
+1. What is CGA Trades?
+2. What are the benefits of CGA Trades?
+3. How do I register?
+4. How do I make a deposit?
+5. How do I invest?
+6. How do I withdraw?
+7. What are the referral benefits?
+8. How do I verify my account?
+9. I want to speak to customer support.
+
+Confirm that the system returns the appropriate administrator-approved answers.
+
+### Test C: Administrator knowledge management
+
+Verify that:
+
+- An administrator can create an answer.
+- An administrator can edit an answer.
+- An administrator can deactivate an answer.
+- An administrator can publish an answer.
+- The customer chatbot retrieves the latest active answer without requiring a new application deployment.
+
+### Test D: Unmatched questions
+
+Submit a question that does not exist in the knowledge base.
+
+Confirm that the system does not invent an answer and offers the user an appropriate live-support option.
+
+Confirm that the unanswered question becomes visible to administrators.
+
+### Test E: User-to-admin communication
+
+Send a message from the customer chatbot.
+
+Confirm that it appears in the administrator control panel in real time.
+
+### Test F: Admin-to-user communication
+
+Send a response from the administrator panel.
+
+Confirm that the customer receives it in the existing chatbot without refreshing the page.
+
+### Test G: Live-support queue
+
+Request a human agent.
+
+Confirm that only ONE faint system notification appears:
+
+"You are now being connected to a live support agent. You are currently in a support queue. Your position is [POSITION]. An agent will join this conversation as soon as possible."
+
+Verify that the queue position is correct.
+
+### Test H: Agent assignment
+
+Approve the request from the administrator panel.
+
+Assign an actual support agent.
+
+Confirm that:
+
+1. The assigned agent's identity is correct.
+2. The typing indicator appears.
+3. It remains visible for approximately two seconds.
+4. The typing indicator disappears.
+5. The actual agent greeting appears.
+6. The greeting contains the correct assigned agent's name.
+7. The greeting is saved in Firestore.
+8. No second queue notification appears.
+9. No additional approval announcement appears.
+
+### Test I: Conversation continuity
+
+Continue chatting with the assigned agent.
+
+Confirm that both parties can send and receive messages in real time.
+
+Refresh the customer interface and administrator interface.
+
+Confirm that the conversation history, assigned agent, and support status are preserved.
+
+### Test J: Security
+
+Verify that customers cannot access other customers' conversations or modify administrator-managed answers.
+
+Verify that existing administrator and agent permissions remain intact.
+
+### Test K: Production deployment
+
+Test the actual deployed application.
+
+Do not rely exclusively on local development or preview mode.
+
+Inspect:
+
+- Build logs.
+- Browser console.
+- Network requests.
+- Firestore operations.
+- Administrator panel.
+- Customer chatbot.
+- Real-time message delivery.
+- Live-agent assignment.
+- Production security behaviour.
+
+## 16. FINAL TECHNICAL REPORT
+
+After completing the implementation, provide a detailed report containing:
+
+1. The exact Gemini integration components disconnected.
+2. The files modified.
+3. The files created, if any.
+4. The new chatbot response architecture.
+5. How the Firestore knowledge base is managed.
+6. How customer questions are matched to approved answers.
+7. How unanswered questions reach administrators.
+8. How user-to-admin messaging works.
+9. How admin-to-user messaging works.
+10. How the existing live-support queue is preserved.
+11. How agent assignment and greeting messages work.
+12. How duplicate notifications and greetings are prevented.
+13. How Firestore security is preserved.
+14. Which tests passed.
+15. Which tests failed.
+16. Whether production deployment has been verified.
+
+Clearly distinguish local tests from actual production tests.
+
+Do not claim that a feature works if it has not been tested.
+
+## 17. FINAL ACCEPTANCE CRITERIA
+
+The implementation is only considered complete when all the following conditions are satisfied:
+
+- The CGA chatbot no longer depends on Gemini.
+- No external AI-generation API is required.
+- The chatbot retrieves approved answers from the administrator-managed Firestore knowledge base.
+- Administrators can manage answers through the existing control panel.
+- Unmatched questions can be escalated to human support.
+- Customers and administrators can communicate in real time.
+- The existing live-support queue continues working.
+- Only one faint queue notification appears.
+- The administrator can approve and assign an actual support agent.
+- The assigned agent's typing indicator appears for approximately two seconds.
+- The actual assigned agent's greeting appears as a normal chat message.
+- No duplicate approval or queue announcements appear.
+- Existing Firestore conversations remain intact.
+- Existing user authentication and security permissions remain intact.
+- The existing chatbot interface and unrelated application functionality are preserved.
+- The complete implementation works in the actual deployed CGA application.
+
+**FINAL INSTRUCTION:**
+
+Do not simply disable Gemini and leave the chatbot without responses.
+
+Replace the Gemini-dependent response mechanism with a complete, functional, administrator-controlled, Firestore-powered customer-support system.
+
+The objective is to make the CGA chatbot fully operational without any external AI dependency, while preserving the existing customer interface, administrator control panel, database, human support workflow, and all unrelated application functionality.
+
+Investigate first. Implement carefully. Test every pathway. Verify production. Do not declare completion until the complete system works end to end.

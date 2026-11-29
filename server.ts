@@ -13,10 +13,8 @@ import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import fs from "fs";
 import {
-  getGeminiHealthStatus,
-  prepareAiChatInputs,
-  processAiChatRequest,
-  streamAiChatRequest,
+  getSupportEngineHealthStatus,
+  processRuleBasedSupportRequest,
 } from "./src/services/aiChatCore.js";
 import {
   reconcileResolvedSupportTicketsViaAdminDb,
@@ -683,14 +681,13 @@ async function startServer() {
     res.json({ status: "Aura Wealth API Core is live", timestamp: new Date().toISOString() });
   });
 
-  // --- AI SUPPORT PROXY (Gemini Grounded CGA Knowledge Base) ---
+  // --- RULE-BASED FIRESTORE SUPPORT ENDPOINT (NO EXTERNAL AI) ---
   app.get("/api/ai/chat", (_req, res) => {
-    res.json(getGeminiHealthStatus("express-server"));
+    res.json(getSupportEngineHealthStatus("express-server"));
   });
 
   app.post("/api/ai/chat", async (req, res) => {
     try {
-      // Verify Firebase ID token if provided to trust identity status
       let verifiedUid: string | undefined;
       const authHeader = req.headers.authorization;
       if (authHeader && authHeader.startsWith("Bearer ")) {
@@ -699,76 +696,18 @@ async function startServer() {
           const decoded = await admin.auth().verifyIdToken(token);
           verifiedUid = decoded?.uid;
         } catch {
-          // Allow guest or client-provided safe context if token check unavailable
+          // Allow guest or client-provided safe context if token verification unavailable
         }
       }
 
-      const wantsStream =
-        req.body?.stream === true ||
-        String(req.headers.accept || "").includes("text/event-stream");
-
-      if (!wantsStream) {
-        const result = await processAiChatRequest(req.body, verifiedUid);
-        return res.status(result.status).json(result.body);
-      }
-
-      // Pre-validate empty message / missing GEMINI_API_KEY before switching to SSE headers
-      const preflight = prepareAiChatInputs(req.body, verifiedUid);
-      if (preflight.error) {
-        return res.status(preflight.error.status).json(preflight.error.body);
-      }
-
-      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-      res.setHeader("Cache-Control", "no-cache, no-transform");
-      res.setHeader("Connection", "keep-alive");
-      res.setHeader("X-Accel-Buffering", "no");
-      res.flushHeaders?.();
-
-      const abortController = new AbortController();
-      req.on("close", () => {
-        if (!res.writableEnded) {
-          abortController.abort();
-        }
-      });
-
-      const writeEvent = (payload: Record<string, unknown>) => {
-        if (!res.writableEnded && !abortController.signal.aborted) {
-          res.write(`data: ${JSON.stringify(payload)}\n\n`);
-        }
-      };
-
-      await streamAiChatRequest(req.body, verifiedUid, {
-        signal: abortController.signal,
-        onDelta: (chunkText) => {
-          writeEvent({ type: "delta", text: chunkText });
-        },
-        onDone: (result) => {
-          writeEvent({ type: "done", ...result });
-          if (!res.writableEnded) res.end();
-        },
-        onError: (status, message) => {
-          writeEvent({ type: "error", status, message });
-          if (!res.writableEnded) res.end();
-        },
-      });
+      const result = await processRuleBasedSupportRequest(req.body, verifiedUid);
+      return res.status(result.status).json(result.body);
     } catch (error: any) {
-      console.error("AI Proxy Error:", error);
-      if (!res.headersSent) {
-        return res.status(500).json({
-          error: "AI processing failed",
-          message: error?.message || "Unable to process AI support request",
-        });
-      }
-      if (!res.writableEnded) {
-        res.write(
-          `data: ${JSON.stringify({
-            type: "error",
-            status: 500,
-            message: error?.message || "Unable to process AI support request",
-          })}\n\n`
-        );
-        res.end();
-      }
+      console.error("Support Matching Error:", error);
+      return res.status(500).json({
+        error: "Support lookup failed",
+        message: error?.message || "Unable to process customer support request",
+      });
     }
   });
 

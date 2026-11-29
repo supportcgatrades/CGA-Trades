@@ -150,6 +150,9 @@
         "assignedAgentUid": { "type": "string" },
         "assignedAgentName": { "type": "string" },
         "assignmentApprovalSeq": { "type": "number" },
+        "agentTypingName": { "type": "string" },
+        "agentTypingUntilMs": { "type": "number" },
+        "greetingSentForSeq": { "type": "number" },
         "lastMessage": { "type": "string" },
         "lastSenderType": { "type": "string", "enum": ["user", "ai", "admin", "system"] },
         "unreadForAdmin": { "type": "boolean" },
@@ -195,6 +198,86 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ticketId", "ownerUid", "status", "queueEntryTime"]
+    },
+    "SupportKnowledgeEntry": {
+      "title": "Support Knowledge Base Entry",
+      "description": "Administrator-controlled Q&A knowledge base used by the automated support chatbot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "alternativeQuestions": { "type": "array", "items": { "type": "string" } },
+        "answer": { "type": "string" },
+        "category": { "type": "string" },
+        "keywords": { "type": "array", "items": { "type": "string" } },
+        "isActive": { "type": "boolean" },
+        "publicationStatus": {
+          "type": "string",
+          "enum": ["draft", "published", "unpublished", "archived"]
+        },
+        "triggersLiveSupport": { "type": "boolean" },
+        "dynamicContextType": {
+          "type": "string",
+          "enum": ["none", "regional_limits", "regional_deposits", "regional_withdrawal_schedule", "account_verification"]
+        },
+        "sortOrder": { "type": "number" },
+        "createdByName": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "answer", "category", "isActive", "createdAt", "updatedAt"]
+    },
+    "SupportUnansweredQuestion": {
+      "title": "Support Unanswered Question",
+      "description": "Customer question not matched by the active knowledge base, surfaced and grouped for Cipher administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "questionText": { "type": "string" },
+        "normalizedQuestion": { "type": "string" },
+        "canonicalKey": { "type": "string" },
+        "suggestedCategory": { "type": "string" },
+        "occurrenceCount": { "type": "number" },
+        "alternativePhrasings": { "type": "array", "items": { "type": "string" } },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "ticketId": { "type": "string" },
+        "isGuest": { "type": "boolean" },
+        "guestSessionId": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["new", "under_review", "answer_drafted", "published", "archived", "unanswered", "resolved", "dismissed"]
+        },
+        "draftTitle": { "type": "string" },
+        "draftAnswer": { "type": "string" },
+        "draftCategory": { "type": "string" },
+        "draftAlternativeQuestions": { "type": "array", "items": { "type": "string" } },
+        "draftKeywords": { "type": "array", "items": { "type": "string" } },
+        "linkedEntryId": { "type": "string" },
+        "resolvedByName": { "type": "string" },
+        "lastAskedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "questionText", "normalizedQuestion", "userId", "isGuest", "status", "createdAt", "updatedAt"]
+    },
+    "SupportWelcomeQuestion": {
+      "title": "Chatbot Welcome Question",
+      "description": "Administrator-managed suggested prompt displayed on the initial chatbot welcome screen.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "questionText": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "category": { "type": "string" },
+        "linkedEntryId": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "questionText", "isActive", "displayOrder", "createdAt", "updatedAt"]
     },
     "InvestmentPlan": {
       "title": "Investment Plan",
@@ -580,6 +663,18 @@
     "/support_queue/{ticketId}": {
       "schema": "SupportQueueEntry",
       "description": "PII-free queue entries for live human support position calculation."
+    },
+    "/support_knowledge_base/{entryId}": {
+      "schema": "SupportKnowledgeEntry",
+      "description": "Administrator-controlled Q&A knowledge base used by the automated support chatbot."
+    },
+    "/support_unanswered_questions/{questionId}": {
+      "schema": "SupportUnansweredQuestion",
+      "description": "Unmatched customer questions logged for Cipher administrators."
+    },
+    "/support_welcome_questions/{questionId}": {
+      "schema": "SupportWelcomeQuestion",
+      "description": "Administrator-managed welcome prompt buttons shown when customers open the chatbot."
     },
     "/settings/system": {
       "schema": "SystemSettings",

@@ -1737,7 +1737,11 @@ export default function LandingPage() {
             is_google_user: true,
             created_at: nowIso,
             roi_cycle_start: nowIso,
-            last_rebook: nowIso
+            last_rebook: nowIso,
+            withdraw_methods: {
+              chatbot_onboarding_pending: true,
+              chatbot_welcome_seen: false,
+            },
           };
 
           try {
@@ -3774,10 +3778,10 @@ export default function LandingPage() {
       </section>
 
       <Footer />
-      <div className="hidden lg:block fixed right-8 bottom-8 z-[110] pointer-events-auto">
+      <div className="hidden lg:block fixed right-8 bottom-8 z-[260] pointer-events-auto">
         <ChatbotLauncher />
       </div>
-      <div className="lg:hidden fixed right-4 bottom-4 z-[110] pointer-events-auto">
+      <div className="lg:hidden fixed right-4 bottom-4 z-[260] pointer-events-auto">
         <ChatbotLauncher />
       </div>
     </div>
