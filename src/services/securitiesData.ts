@@ -173,57 +173,38 @@ export interface SecuritiesWatchlistItem {
   created_at: string;
 }
 
-// Market Status check: NYSE/NASDAQ is open Monday - Friday, 9:30 AM to 4:00 PM US Eastern Time
-export function getMarketStatus(): { isOpen: boolean; nextSession: string; timezone: string } {
-  try {
-    const now = new Date();
-    // Convert to US Eastern Time
-    const estString = now.toLocaleString('en-US', { timeZone: 'America/New_York' });
-    const estDate = new Date(estString);
-    const day = estDate.getDay(); // 0 is Sunday, 6 is Saturday
-    const hours = estDate.getHours();
-    const minutes = estDate.getMinutes();
-    const currentMinutes = hours * 60 + minutes;
+import {
+  evaluateMarketAvailability,
+  getCachedManualMarketOverrides,
+  type MarketSessionStatus,
+} from './marketHolidayService';
 
-    const openMinutes = 9 * 60 + 30; // 9:30 AM
-    const closeMinutes = 16 * 60; // 4:00 PM
-
-    const isWeekday = day >= 1 && day <= 5;
-    const isTradingHours = currentMinutes >= openMinutes && currentMinutes < closeMinutes;
-
-    const isOpen = isWeekday && isTradingHours;
-
-    let nextSession = 'Opens Mon 9:30 AM EST';
-    if (day >= 1 && day <= 4) {
-      if (currentMinutes >= closeMinutes) {
-        nextSession = 'Opens Tomorrow 9:30 AM EST';
-      } else if (currentMinutes < openMinutes) {
-        nextSession = 'Opens Today 9:30 AM EST';
-      } else {
-        nextSession = 'Closes Today 4:00 PM EST';
-      }
-    } else if (day === 5) {
-      if (currentMinutes < openMinutes) {
-        nextSession = 'Opens Today 9:30 AM EST';
-      } else if (isOpen) {
-        nextSession = 'Closes Today 4:00 PM EST';
-      } else {
-        nextSession = 'Opens Mon 9:30 AM EST';
-      }
-    }
-
-    return {
-      isOpen,
-      nextSession,
-      timezone: 'US Eastern (UTC-5)'
-    };
-  } catch {
-    return {
-      isOpen: true,
-      nextSession: 'Open - Institutional Feed',
-      timezone: 'EST'
-    };
-  }
+// Market Status check: NYSE/NASDAQ with exchange holiday calendar, DST, and half-day support
+export function getMarketStatus(): {
+  isOpen: boolean;
+  nextSession: string;
+  timezone: string;
+  isHoliday?: boolean;
+  isHalfDay?: boolean;
+  holidayName?: string | null;
+  sessionStatus?: MarketSessionStatus;
+  reason?: string;
+} {
+  const status = evaluateMarketAvailability(
+    'US_EQUITIES',
+    new Date(),
+    getCachedManualMarketOverrides()
+  );
+  return {
+    isOpen: status.isOpen,
+    nextSession: status.nextSession,
+    timezone: status.timezone,
+    isHoliday: status.isHoliday,
+    isHalfDay: status.isHalfDay,
+    holidayName: status.holidayName,
+    sessionStatus: status.sessionStatus,
+    reason: status.reason,
+  };
 }
 
 // Helper to generate realistic curve points

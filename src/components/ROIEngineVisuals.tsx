@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
+import {
+  checkTradableAsset,
+  getCachedManualMarketOverrides,
+  subscribeToMarketHolidayOverrides,
+  type ManualMarketOverride,
+} from '../services/marketHolidayService';
 
 // --- CANDLESTICK CHART COMPONENT ---
 interface Candle {
@@ -130,28 +136,38 @@ const ASSETS = [
   { pair: 'USD/JPY', category: 'forex' },
   { pair: 'USD/CAD', category: 'forex' },
   { pair: 'GBP/JPY', category: 'forex' },
-  { pair: 'XAU/USD', category: 'forex' },
+  { pair: 'XAU/USD', category: 'commodity' },
+  { pair: 'XAG/USD', category: 'commodity' },
+  { pair: 'WTI', category: 'commodity' },
+  { pair: 'BRENT', category: 'commodity' },
   { pair: 'NASDAQ', category: 'index' },
   { pair: 'US30', category: 'index' },
   { pair: 'S&P 500', category: 'index' },
   { pair: 'GER40', category: 'index' },
 ];
 
-export const TradingActivity = React.memo(({ className }: { className?: string }) => {
+export const TradingActivity = React.memo(({ className, variant = 'compact' }: { className?: string; variant?: 'compact' | 'home' }) => {
   const [activeItems, setActiveItems] = useState<any[]>([]);
+  const overridesRef = useRef<ManualMarketOverride[]>(getCachedManualMarketOverrides());
 
   const getAvailableAssets = () => {
     const now = new Date();
-    const day = now.getDay();
-    // Simplified weekend logic: Fri evening to Sun evening
-    const isWeekend = day === 5 || day === 6 || day === 0;
-    return ASSETS.filter(p => p.category === 'crypto' || !isWeekend);
+    const openAssets = ASSETS.filter((p) => {
+      const check = checkTradableAsset(
+        p.pair,
+        now,
+        overridesRef.current,
+        p.category as 'crypto' | 'stock' | 'forex' | 'index' | 'commodity'
+      );
+      return check.canExecute;
+    });
+    return openAssets.length > 0 ? openAssets : ASSETS.filter((p) => p.category === 'crypto');
   };
 
   const generateRandomActivity = () => {
     const available = getAvailableAssets();
     const asset = available[Math.floor(Math.random() * available.length)];
-    const isBull = Math.random() > 0.5; // True random direction
+    const isBull = Math.random() > 0.5;
     const action = isBull ? 'BUY' : 'SELL';
     const type = isBull ? 'bull' : 'bear';
     const priceChange = (Math.random() * 4 + 0.1).toFixed(2);
@@ -168,7 +184,11 @@ export const TradingActivity = React.memo(({ className }: { className?: string }
   };
 
   useEffect(() => {
-    // Start with 3 random items
+    const unsub = subscribeToMarketHolidayOverrides((nextOverrides) => {
+      overridesRef.current = nextOverrides;
+    });
+
+    // Start with 3 random items from open markets
     const initial = [
       generateRandomActivity(),
       generateRandomActivity(),
@@ -180,10 +200,60 @@ export const TradingActivity = React.memo(({ className }: { className?: string }
       setActiveItems(prev => {
         return [...prev.slice(1), generateRandomActivity()];
       });
-    }, 3000 + Math.random() * 2000); // Increased interval for stability
+    }, 3000 + Math.random() * 2000);
 
-    return () => clearInterval(interval);
+    return () => {
+      unsub();
+      clearInterval(interval);
+    };
   }, []);
+
+  if (variant === 'home') {
+    return (
+      <div className={cn("flex flex-col gap-1.5 w-full", className)}>
+        <AnimatePresence mode="popLayout">
+          {activeItems.map((item) => (
+            <motion.div
+              key={item.id}
+              layout
+              initial={{ x: 18, opacity: 0, scale: 0.96 }}
+              animate={{ x: 0, opacity: 1, scale: 1 }}
+              exit={{ x: -12, opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.35, ease: "easeOut" }}
+              style={{ willChange: 'transform, opacity', translateZ: 0 }}
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50/95 dark:bg-[#0d1017]/90 border border-slate-200/80 dark:border-white/10 shadow-xs text-[11px] leading-tight cursor-default"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className={cn(
+                    "px-1.5 py-0.5 rounded-[5px] text-[9px] font-black uppercase tracking-wider shrink-0",
+                    item.type === 'bull'
+                      ? "bg-emerald-500/15 text-[#009e42] dark:text-emerald-400"
+                      : "bg-red-500/15 text-red-600 dark:text-red-400"
+                  )}
+                >
+                  {item.action}
+                </span>
+                <span className="font-mono font-bold text-slate-800 dark:text-white/90 truncate tracking-tight">
+                  {item.pair}
+                </span>
+              </div>
+              <span
+                className={cn(
+                  "font-mono font-bold tabular-nums shrink-0 text-[11px]",
+                  item.type === 'bull'
+                    ? "text-[#009e42] dark:text-emerald-400"
+                    : "text-red-600 dark:text-red-400"
+                )}
+              >
+                {item.price}
+              </span>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+    );
+  }
 
   return (
     <div className={cn("flex flex-col gap-1.5 items-end py-1", className)}>
@@ -206,7 +276,7 @@ export const TradingActivity = React.memo(({ className }: { className?: string }
             <div className="flex items-center gap-0.5 lg:gap-1">
               <span className={cn(
                 "text-[4.5px] lg:text-[7px] font-black tracking-widest px-0.5 lg:px-1 py-0.5 rounded-[2px] leading-none",
-                item.id % 2 === 0 ? "animate-pulse" : "", // Subtle pulse
+                item.id % 2 === 0 ? "animate-pulse" : "",
                 item.type === 'bull' ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400" : "bg-red-500/20 text-red-600 dark:text-red-400"
               )}>
                 {item.action}

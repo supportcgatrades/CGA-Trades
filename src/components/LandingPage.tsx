@@ -2452,9 +2452,6 @@ export default function LandingPage() {
                 </div>
               </div>
         </div>
-        <div className="fixed right-4 bottom-4 z-[200] pointer-events-auto">
-          <ChatbotLauncher />
-        </div>
       </div>
     );
   }
@@ -2641,7 +2638,7 @@ export default function LandingPage() {
 
         {/* Center Nav Items */}
         <div className="hidden lg:flex items-center gap-8">
-           {['About Us', 'How It Works', 'Reviews', 'Blog', 'Help'].map(item => (
+           {['About Us', 'How It Works', 'Reviews', 'Blog', 'FAQ', 'Help'].map(item => (
              <button 
                key={item} 
                onClick={() => {
@@ -2649,9 +2646,10 @@ export default function LandingPage() {
                  if (item === 'About Us') navigate('/about');
                  if (item === 'How It Works') navigate('/how-it-works');
                  if (item === 'Blog') navigate('/blog');
+                 if (item === 'FAQ') navigate('/faq');
                  if (item === 'Help') navigate('/help');
                }}
-               className="text-[10px] font-bold uppercase tracking-widest text-white/60 hover:text-primary transition-colors"
+               className="text-[10px] font-bold uppercase tracking-widest text-white/60 hover:text-primary transition-colors cursor-pointer"
              >
                {t(item)}
              </button>
@@ -2736,7 +2734,7 @@ export default function LandingPage() {
             className="fixed top-[66px] lg:hidden inset-x-3.5 z-[110] bg-[#050608]/95 backdrop-blur-xl border border-white/10 rounded-2xl shadow-xl overflow-hidden"
           >
             <div className="flex flex-col p-4 gap-2">
-              {['About Us', 'How It Works', 'Reviews', 'Blog', 'Help'].map((item) => (
+              {['About Us', 'How It Works', 'Reviews', 'Blog', 'FAQ', 'Help'].map((item) => (
                 <button
                   key={item}
                   onClick={() => {
@@ -2745,6 +2743,7 @@ export default function LandingPage() {
                     if (item === 'How It Works') navigate('/how-it-works');
                     if (item === 'Reviews') navigate('/reviews');
                     if (item === 'Blog') navigate('/blog');
+                    if (item === 'FAQ') navigate('/faq');
                     if (item === 'Help') navigate('/help');
                   }}
                   className="w-full text-left py-2.5 px-3.5 rounded-xl hover:bg-white/5 text-[10px] font-bold uppercase tracking-widest text-white/75 hover:text-primary transition-all flex items-center justify-between"
@@ -3778,12 +3777,16 @@ export default function LandingPage() {
       </section>
 
       <Footer />
-      <div className="hidden lg:block fixed right-8 bottom-8 z-[260] pointer-events-auto">
-        <ChatbotLauncher />
-      </div>
-      <div className="lg:hidden fixed right-4 bottom-4 z-[260] pointer-events-auto">
-        <ChatbotLauncher />
-      </div>
+      {!isModalOpen && (
+        <>
+          <div className="hidden lg:block fixed right-8 bottom-8 z-[260] pointer-events-auto">
+            <ChatbotLauncher />
+          </div>
+          <div className="lg:hidden fixed right-4 bottom-4 z-[260] pointer-events-auto">
+            <ChatbotLauncher />
+          </div>
+        </>
+      )}
     </div>
   );
 }

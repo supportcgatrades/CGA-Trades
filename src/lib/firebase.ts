@@ -27,20 +27,30 @@ export const databaseId =
 // Initialize Firebase
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-// Initialize Firestore with robust settings
+// Initialize Firestore with persistent offline cache & robust long-polling settings
 let firestoreDb;
 try {
   firestoreDb = initializeFirestore(app, {
     experimentalAutoDetectLongPolling: true,
-    localCache: memoryLocalCache()
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
   }, databaseId);
 } catch (err) {
   try {
     firestoreDb = initializeFirestore(app, {
-      experimentalForceLongPolling: true
+      experimentalAutoDetectLongPolling: true,
+      localCache: persistentLocalCache(),
     }, databaseId);
-  } catch (finalErr) {
-    firestoreDb = initializeFirestore(app, {}, databaseId);
+  } catch (fallbackErr) {
+    try {
+      firestoreDb = initializeFirestore(app, {
+        experimentalAutoDetectLongPolling: true,
+        localCache: memoryLocalCache(),
+      }, databaseId);
+    } catch (finalErr) {
+      firestoreDb = initializeFirestore(app, {}, databaseId);
+    }
   }
 }
 

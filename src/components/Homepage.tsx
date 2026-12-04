@@ -30,7 +30,9 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  Calendar,
+  ChevronRight
 } from 'lucide-react';
 import { cn, formatCurrency } from '../lib/utils';
 import { useNavigate } from 'react-router-dom';
@@ -45,6 +47,7 @@ import { db, auth } from '../lib/firebase';
 import { toast } from 'sonner';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { broadcastActivity } from '../lib/activity_logger';
+import { useTradingOverviewData } from '../services/tradingOverviewService';
 
 import TopInvestorsSection from './TopInvestorsSection';
 import WhyChooseSection from './WhyChooseSection';
@@ -146,11 +149,12 @@ export default function Homepage() {
     return () => unsubInvestments();
   }, [user, profile]);
 
+  const tradingData = useTradingOverviewData();
+
   const [showCheckInPopup, setShowCheckInPopup] = useState(false);
   const [claimStatus, setClaimStatus] = useState<'idle' | 'claiming' | 'claimed'>('idle');
   const [activeSlide, setActiveSlide] = useState(0);
 
-  const [showGreeting, setShowGreeting] = useState(false);
   const [showExploreModal, setShowExploreModal] = useState(false);
 
   // CGA Beta Mobile Home Screen Edit Mode Long-Press Controller
@@ -216,13 +220,6 @@ export default function Homepage() {
         clearTimeout(homeLongPressTimerRef.current);
       }
     };
-  }, []);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowGreeting(true);
-    }, 3000);
-    return () => clearTimeout(timer);
   }, []);
 
   const toTitleCase = (str: string) => {
@@ -1011,168 +1008,482 @@ export default function Homepage() {
     }
   ];
 
+  const firstName = useMemo(() => {
+    const raw = profile?.name || user?.displayName || profile?.username || '';
+    const trimmed = String(raw).trim();
+    if (!trimmed) return 'Trader';
+    return toTitleCase(trimmed.split(/\s+/)[0]);
+  }, [profile?.name, profile?.username, user?.displayName]);
+
+  const formattedCurrentDate = useMemo(() => {
+    return new Date().toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    });
+  }, []);
+
+  const renderWelcomeHero = () => (
+    <div
+      className={cn(
+        "relative w-full overflow-hidden rounded-[22px] sm:rounded-[26px] px-3.5 py-3 sm:px-6 sm:py-5 border transition-colors duration-300",
+        isLight
+          ? "bg-gradient-to-br from-white via-[#f2fbf6] to-[#ddf5e6] border-emerald-200/60 shadow-[0_8px_28px_rgba(0,158,66,0.06)]"
+          : "bg-gradient-to-br from-[#070a0f] via-[#091510] to-[#0a2316] border-white/10 shadow-[0_14px_36px_rgba(0,0,0,0.65)]"
+      )}
+    >
+      {/* Decorative Candlestick & Wave Trading Backdrop (Right-aligned like Reference Image 2) */}
+      <svg
+        viewBox="0 0 360 170"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute right-0 top-0 bottom-0 h-full w-[54%] sm:w-[46%] md:w-[38%] object-cover opacity-90"
+        preserveAspectRatio="xMaxYMid slice"
+      >
+        <defs>
+          <linearGradient id="heroWaveGrad" x1="40" y1="160" x2="350" y2="20" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#009e42" stopOpacity="0.06" />
+            <stop offset="55%" stopColor="#009e42" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#009e42" stopOpacity="0.72" />
+          </linearGradient>
+          <linearGradient id="heroWaveAccent" x1="80" y1="150" x2="360" y2="30" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#10b981" stopOpacity="0.0" />
+            <stop offset="65%" stopColor="#059669" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#047857" stopOpacity="0.92" />
+          </linearGradient>
+        </defs>
+        {/* Ascending background wave */}
+        <path
+          d="M 10 170 C 90 155, 190 130, 270 72 C 305 46, 335 20, 360 5 L 360 170 Z"
+          fill="url(#heroWaveGrad)"
+        />
+        <path
+          d="M 75 170 C 170 155, 250 112, 320 52 C 338 37, 350 26, 360 18 L 360 170 Z"
+          fill="url(#heroWaveAccent)"
+        />
+        {/* Crisp stylized candlesticks */}
+        <g opacity={isLight ? 0.55 : 0.45}>
+          {[
+            { x: 118, wickTop: 94, wickBot: 148, bodyY: 106, bodyH: 26 },
+            { x: 140, wickTop: 82, wickBot: 136, bodyY: 94, bodyH: 28 },
+            { x: 162, wickTop: 64, wickBot: 124, bodyY: 74, bodyH: 34 },
+            { x: 184, wickTop: 54, wickBot: 112, bodyY: 66, bodyH: 28 },
+            { x: 206, wickTop: 42, wickBot: 98, bodyY: 50, bodyH: 32 },
+            { x: 228, wickTop: 32, wickBot: 86, bodyY: 42, bodyH: 24 },
+            { x: 250, wickTop: 22, wickBot: 74, bodyY: 30, bodyH: 26 },
+            { x: 288, wickTop: 86, wickBot: 144, bodyY: 96, bodyH: 34 },
+            { x: 308, wickTop: 72, wickBot: 134, bodyY: 84, bodyH: 32 },
+            { x: 328, wickTop: 62, wickBot: 120, bodyY: 72, bodyH: 30 },
+          ].map((c, idx) => (
+            <g key={idx}>
+              <line x1={c.x} y1={c.wickTop} x2={c.x} y2={c.wickBot} stroke="#009e42" strokeWidth="1.8" />
+              <rect x={c.x - 4.5} y={c.bodyY} width="9" height={c.bodyH} rx="2" fill="#009e42" />
+            </g>
+          ))}
+        </g>
+      </svg>
+
+      {/* Foreground Hero Content */}
+      <div className="relative z-10 flex flex-col items-start max-w-[78%] sm:max-w-[70%]">
+        <button
+          type="button"
+          onClick={() => navigate('/activity-calendar')}
+          data-testid="home-calendar-btn"
+          aria-label="Open Activity Calendar"
+          className={cn(
+            "inline-flex items-center gap-1.5 text-[11px] sm:text-[13px] font-semibold mb-1.5 px-2.5 py-1 -ml-2 rounded-full border transition-all cursor-pointer active:scale-95",
+            isLight
+              ? "bg-white/75 hover:bg-white border-emerald-200/70 hover:border-[#009e42]/45 text-slate-700 hover:text-[#009e42] shadow-2xs"
+              : "bg-white/5 hover:bg-white/10 border-white/10 hover:border-emerald-400/40 text-zinc-200 hover:text-emerald-300"
+          )}
+        >
+          <Calendar size={13} className="text-[#009e42] shrink-0" />
+          <span>{formattedCurrentDate}</span>
+          <ChevronRight size={12} className="opacity-65 shrink-0" />
+        </button>
+
+        <h2
+          className={cn(
+            "text-[21px] sm:text-2xl lg:text-[30px] font-extrabold leading-[1.14] tracking-tight",
+            isLight ? "text-slate-900" : "text-white"
+          )}
+        >
+          {getGreeting()},{' '}
+          <span className="inline-block sm:block sm:mt-0.5 text-[#009e42] font-black" style={{ color: '#009e42' }}>
+            {firstName} <span aria-hidden="true">👋</span>
+          </span>
+        </h2>
+
+        <p
+          className={cn(
+            "mt-1 sm:mt-1.5 text-[11.5px] sm:text-sm font-medium",
+            isLight ? "text-slate-600" : "text-zinc-400"
+          )}
+        >
+          Here&apos;s your trading overview for today.
+        </p>
+      </div>
+    </div>
+  );
+
   const renderBalanceBoard = () => {
+    const currentSlide = balanceSlides[activeSlide];
+    const returnPct = tradingData.last7DaysReturnPct;
+    const hasPositiveReturn = returnPct !== null && returnPct >= 0;
+
     return (
-      <div className={cn(
-        "relative w-full h-[138px] border rounded-[24px] overflow-hidden group select-none transition-all duration-300",
-        isLight 
-          ? "bg-white border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.03),0_0_25px_rgba(255,255,255,0.95)]" 
-          : "bg-[#0B0D13]/90 border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.9)] hover:border-[#009e42]/40 hover:shadow-[0_0_35px_rgba(0,158,66,0.06)] backdrop-blur-md"
-      )}>
-        {/* Background Tech Accent */}
-        <div className={cn(
-          "absolute inset-0 bg-[linear-gradient(to_right,#ffffff02_1px,transparent_1px),linear-gradient(to_bottom,#ffffff02_1px,transparent_1px)] bg-[size:16px_16px] pointer-events-none",
-          isLight && "bg-[linear-gradient(to_right,#00000003_1px,transparent_1px),linear-gradient(to_bottom,#00000003_1px,transparent_1px)]"
-        )} />
-        <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#009e42]/25 to-transparent pointer-events-none" />
-        
-        {/* Swipeable Area */}
-        <div className="w-full h-full relative px-5 py-3.5 sm:px-6 sm:py-4 flex flex-col justify-between">
-          <motion.div
-            key={activeSlide}
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -20 }}
-            transition={{ duration: 0.25, ease: "easeInOut" }}
-            className="flex-1 flex flex-col justify-between cursor-grab active:cursor-grabbing"
-            drag="x"
-            dragConstraints={{ left: 0, right: 0 }}
-            onDragEnd={(e, info) => {
-              const swipeThreshold = 55;
-              if (info.offset.x < -swipeThreshold) {
-                // Swipe Left: Next card
-                setActiveSlide((prev) => Math.min(prev + 1, balanceSlides.length - 1));
-              } else if (info.offset.x > swipeThreshold) {
-                // Swipe Right: Previous card
-                setActiveSlide((prev) => Math.max(prev - 1, 0));
-              }
-            }}
-          >
-            {/* Name of the card: very slightly smaller at the top left */}
-            <div className="flex justify-between items-start gap-2">
-              <div className="text-left flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <span className={cn(
-                  "text-[10px] sm:text-xs font-black tracking-[0.2em] transition-colors uppercase",
-                  isLight ? "text-slate-500" : "text-zinc-400"
-                )}>
-                  {balanceSlides[activeSlide].name}
-                </span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const nextVal = !showBalance;
-                    setShowBalance(nextVal);
-                    localStorage.setItem('show_homepage_balance', String(nextVal));
-                  }}
-                  className="p-1 text-zinc-500 hover:text-white transition-colors cursor-pointer"
-                  title={showBalance ? "Hide balance" : "Show balance"}
-                >
-                  {showBalance ? <Eye size={12} /> : <EyeOff size={12} />}
-                </button>
-                {(balanceSlides[activeSlide].id === 'assets' || balanceSlides[activeSlide].id === 'available') && (
-                  <div className="inline-flex items-center gap-1.5 ml-0.5 sm:ml-1">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isAutoCompound}
-                      title={isAutoCompound ? "Auto-Compound enabled" : "Auto-Compound disabled"}
-                      onClick={handleToggleAutoCompound}
-                      className={cn(
-                        "relative inline-flex h-3.5 w-6 sm:h-4 sm:w-7 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-200 ease-in-out focus:outline-none select-none",
-                        isAutoCompound 
-                          ? "bg-[#009e42] shadow-[0_0_8px_rgba(0,158,66,0.4)]" 
-                          : (isLight ? "bg-slate-300 hover:bg-slate-400" : "bg-white/20 hover:bg-white/30")
-                      )}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "pointer-events-none inline-block h-2.5 w-2.5 sm:h-3 sm:w-3 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out",
-                          isAutoCompound ? "translate-x-2.5 sm:translate-x-3" : "translate-x-0.5"
-                        )}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleOpenManualCompound}
-                      className={cn(
-                        "px-2 py-0.5 rounded-full text-[8px] sm:text-[9px] font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 border select-none shrink-0",
-                        isLight 
-                          ? "bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-[#009e42] border-slate-200 hover:border-[#009e42]/40 shadow-sm" 
-                          : "bg-white/5 hover:bg-white/10 text-white/80 hover:text-white border-white/10 hover:border-[#009e42]/40"
-                      )}
-                    >
-                      Compound
-                    </button>
-                  </div>
+      <div
+        className={cn(
+          "relative w-full min-h-[134px] sm:min-h-[158px] border rounded-[24px] overflow-hidden group select-none transition-all duration-300",
+          isLight
+            ? "bg-white border-slate-200/85 shadow-[0_14px_38px_rgba(15,23,42,0.06)]"
+            : "bg-[#0B0D13]/95 border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.85)] hover:border-[#009e42]/40 backdrop-blur-md"
+        )}
+      >
+        <div className="bg-grid opacity-30" />
+        <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#009e42]/30 to-transparent pointer-events-none" />
+
+        {/* Decorative Rising Emerald Bars + Upward Arrow Graphic (Bottom-Right) */}
+        <svg
+          viewBox="0 0 150 96"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute bottom-1.5 right-2.5 sm:right-5 w-[92px] sm:w-[126px] h-[58px] sm:h-[80px] z-0 opacity-90"
+        >
+          <defs>
+            <linearGradient id="emeraldBarGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#34d399" />
+              <stop offset="45%" stopColor="#009e42" />
+              <stop offset="100%" stopColor="#047857" />
+            </linearGradient>
+            <linearGradient id="emeraldArrowGrad" x1="36" y1="44" x2="112" y2="8" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#34d399" />
+              <stop offset="100%" stopColor="#009e42" />
+            </linearGradient>
+          </defs>
+          {/* 5 ascending glossy bars */}
+          <rect x="8" y="68" width="17" height="22" rx="4" fill="url(#emeraldBarGrad)" opacity="0.82" />
+          <rect x="33" y="57" width="17" height="33" rx="4" fill="url(#emeraldBarGrad)" opacity="0.88" />
+          <rect x="58" y="46" width="17" height="44" rx="4" fill="url(#emeraldBarGrad)" opacity="0.93" />
+          <rect x="83" y="34" width="17" height="56" rx="4" fill="url(#emeraldBarGrad)" opacity="0.97" />
+          <rect x="108" y="21" width="17" height="69" rx="4" fill="url(#emeraldBarGrad)" />
+          {/* Curved ascending arrow */}
+          <path
+            d="M 46 40 C 66 36, 86 24, 102 9"
+            stroke="url(#emeraldArrowGrad)"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 92 8 L 104 7 L 103 19"
+            stroke="#009e42"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+
+        {/* Swipeable Card Body */}
+        <motion.div
+          key={activeSlide}
+          initial={{ opacity: 0, x: 18 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -18 }}
+          transition={{ duration: 0.22, ease: "easeOut" }}
+          className="relative z-10 w-full h-full px-4 py-3.5 sm:px-6 sm:py-5 flex flex-col justify-between cursor-grab active:cursor-grabbing"
+          drag="x"
+          dragConstraints={{ left: 0, right: 0 }}
+          onDragEnd={(_, info) => {
+            const swipeThreshold = 55;
+            if (info.offset.x < -swipeThreshold) {
+              setActiveSlide((prev) => Math.min(prev + 1, balanceSlides.length - 1));
+            } else if (info.offset.x > swipeThreshold) {
+              setActiveSlide((prev) => Math.max(prev - 1, 0));
+            }
+          }}
+        >
+          {/* Top Row: Slide Title + Compound/History controls + Green Eye Pill */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+              <span
+                className={cn(
+                  "text-[11px] font-bold uppercase tracking-[0.12em]",
+                  isLight ? "text-slate-600" : "text-zinc-300"
                 )}
-              </div>
+              >
+                {currentSlide.name}
+              </span>
+
+              {(currentSlide.id === 'assets' || currentSlide.id === 'available') && (
+                <div className="inline-flex items-center gap-1.5 ml-1">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isAutoCompound}
+                    title={isAutoCompound ? "Auto-Compound enabled" : "Auto-Compound disabled"}
+                    onClick={handleToggleAutoCompound}
+                    className={cn(
+                      "relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-200 focus:outline-none select-none",
+                      isAutoCompound
+                        ? "bg-[#009e42]"
+                        : isLight
+                          ? "bg-slate-300 hover:bg-slate-400"
+                          : "bg-white/20 hover:bg-white/30"
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-sm transition duration-200",
+                        isAutoCompound ? "translate-x-3" : "translate-x-0.5"
+                      )}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenManualCompound}
+                    className={cn(
+                      "px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer border select-none",
+                      isLight
+                        ? "bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-[#009e42] border-slate-200"
+                        : "bg-white/5 hover:bg-white/10 text-slate-200 border-white/10 hover:border-[#009e42]/40"
+                    )}
+                  >
+                    Compound
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   navigate('/fund/transactions');
                 }}
                 className={cn(
-                  "flex items-center gap-1.5 px-3 py-1 border rounded-full text-[8px] sm:text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer z-30 flex-shrink-0",
-                  isLight 
-                    ? "bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600 hover:text-[#009e42] shadow-sm" 
-                    : "bg-white/5 hover:bg-white/10 border-white/5 hover:border-[#009e42]/25 text-zinc-400 hover:text-[#009e42]"
+                  "hidden sm:inline-flex items-center gap-1 px-2.5 py-1 border rounded-full text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer",
+                  isLight
+                    ? "bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600 hover:text-[#009e42]"
+                    : "bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300 hover:text-[#009e42]"
                 )}
               >
                 <History size={11} />
                 <span>History</span>
               </button>
-            </div>
 
-            {/* Figure: large and clear */}
-            <div className="text-left mt-1.5">
-              {showBalance ? (
-                <DynamicBalance 
-                  value={formatCurrency(balanceSlides[activeSlide].value)} 
-                  baseSizeMobile="text-3xl"
-                  baseSizeDesktop="lg:text-4xl"
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const nextVal = !showBalance;
+                  setShowBalance(nextVal);
+                  localStorage.setItem('show_homepage_balance', String(nextVal));
+                }}
+                className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-full bg-[#009e42] hover:bg-[#02b84d] active:scale-95 text-[#ffffff] shadow-sm shadow-[#009e42]/25 transition-all cursor-pointer"
+                title={showBalance ? "Hide balance" : "Show balance"}
+                aria-label={showBalance ? "Hide balance" : "Show balance"}
+              >
+                {showBalance ? (
+                  <Eye size={15} className="text-[#ffffff]" />
+                ) : (
+                  <EyeOff size={15} className="text-[#ffffff]" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Primary Bold Green Balance Display */}
+          <div className="my-1.5 sm:my-2 pr-[100px] sm:pr-36 min-w-0">
+            {showBalance ? (
+              <DynamicBalance
+                value={formatCurrency(currentSlide.value)}
+                baseSizeMobile="text-[32px]"
+                baseSizeDesktop="lg:text-[38px]"
+                className="font-sans font-black tracking-tight text-[#009e42] tabular-nums leading-none"
+                containerClassName="justify-start"
+              />
+            ) : (
+              <div className="flex items-center min-h-[38px] select-none">
+                <span
                   className={cn(
-                    "font-sans font-black transition-colors tracking-tight",
-                    isLight ? "text-[#009e42]" : "text-white"
-                  )}
-                  containerClassName="justify-start"
-                />
-              ) : (
-                <div className="w-full flex items-center justify-start min-h-[1.5em] py-1 select-none">
-                  <span className={cn(
-                    "text-lg lg:text-xl font-bold tracking-tight leading-none",
+                    "text-2xl font-black tracking-[0.25em] leading-none",
                     isLight ? "text-slate-400" : "text-zinc-500"
-                  )}>
-                    *****
-                  </span>
-                </div>
+                  )}
+                >
+                  *****
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Row: Real Performance Delta / History + Slide Dots */}
+          <div className="flex items-center justify-between gap-2 pt-0.5 pr-20 sm:pr-28">
+            <div className="flex items-center gap-2 min-w-0">
+              {currentSlide.id === 'assets' ? (
+                returnPct !== null ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate('/trading-overview');
+                    }}
+                    className="inline-flex items-center gap-1.5 text-left cursor-pointer group/perf"
+                    title="Open Trading Overview"
+                  >
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold tabular-nums",
+                        hasPositiveReturn
+                          ? isLight
+                            ? "bg-emerald-50 text-[#009e42]"
+                            : "bg-emerald-500/15 text-emerald-400"
+                          : isLight
+                            ? "bg-red-50 text-red-600"
+                            : "bg-red-500/15 text-red-400"
+                      )}
+                    >
+                      <span>{hasPositiveReturn ? '▲' : '▼'}</span>
+                      <span>{`${hasPositiveReturn ? '+' : ''}${returnPct.toFixed(2)}%`}</span>
+                    </span>
+                    <span
+                      className={cn(
+                        "text-xs font-medium truncate group-hover/perf:underline",
+                        isLight ? "text-slate-600" : "text-zinc-400"
+                      )}
+                    >
+                      vs last week
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate('/trading-overview');
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer",
+                      isLight ? "text-[#009e42]" : "text-emerald-400"
+                    )}
+                  >
+                    <Activity size={13} />
+                    <span>View Trading Overview</span>
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate('/fund/transactions');
+                  }}
+                  className={cn(
+                    "inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer",
+                    isLight ? "text-slate-600 hover:text-[#009e42]" : "text-zinc-400 hover:text-emerald-400"
+                  )}
+                >
+                  <History size={12} />
+                  <span>View Transactions</span>
+                </button>
               )}
             </div>
-          </motion.div>
 
-          {/* Clean Page Indicators */}
-          <div className="absolute bottom-3.5 right-5 sm:bottom-4 sm:right-6 flex items-center gap-1.5 z-20">
-            {balanceSlides.map((_, idx) => (
-              <button
-                key={idx}
-                onClick={() => setActiveSlide(idx)}
-                className={cn(
-                  "w-1.5 h-1.5 rounded-full transition-all duration-300 cursor-pointer",
-                  activeSlide === idx 
-                    ? "bg-[#009e42] w-4.5" 
-                    : (isLight ? "bg-slate-200 hover:bg-slate-300" : "bg-white/10 hover:bg-white/25")
-                )}
-                aria-label={`Go to card ${idx + 1}`}
-              />
-            ))}
+            {/* Slide Switcher Dots */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {balanceSlides.map((slide, idx) => (
+                <button
+                  key={slide.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveSlide(idx);
+                  }}
+                  className={cn(
+                    "h-1.5 rounded-full transition-all duration-300 cursor-pointer",
+                    activeSlide === idx
+                      ? "bg-[#009e42] w-4"
+                      : isLight
+                        ? "bg-slate-200 hover:bg-slate-300 w-1.5"
+                        : "bg-white/20 hover:bg-white/35 w-1.5"
+                  )}
+                  aria-label={`Show ${slide.name}`}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+        </motion.div>
       </div>
     );
   };
 
+  const renderPrimaryActionsRow = (isDesktopGrid = false) => (
+    <div
+      className={cn(
+        "grid grid-cols-4 gap-1.5 sm:gap-3 w-full",
+        !isDesktopGrid && "max-w-xl mx-auto"
+      )}
+    >
+      <button
+        type="button"
+        onClick={handleInvestAction}
+        className={cn(
+          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          isLight
+            ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
+            : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-blue-500/40 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
+        )}
+      >
+        <TrendingUp size={17} className={isLight ? "text-blue-600" : "text-blue-400"} />
+        <span className="truncate max-w-full">Invest</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={handleFundAction}
+        className="flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider text-[#ffffff] bg-[#009e42] hover:bg-[#02b84d] border border-[#009e42]/20 shadow-[0_8px_22px_rgba(0,158,66,0.28)] hover:shadow-[0_10px_26px_rgba(0,158,66,0.38)] active:scale-95 transition-all duration-200 cursor-pointer"
+      >
+        <Wallet size={17} className="text-[#ffffff]" />
+        <span className="text-[#ffffff] truncate max-w-full">Fund</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('/fund/withdraw')}
+        className={cn(
+          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          isLight
+            ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
+            : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-red-500/40 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
+        )}
+      >
+        <ArrowUpRight size={17} className={isLight ? "text-red-500" : "text-red-400"} />
+        <span className="truncate max-w-full">Withdraw</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => openTransferModal()}
+        className={cn(
+          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          isLight
+            ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
+            : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-purple-500/40 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
+        )}
+      >
+        <ArrowRightLeft size={17} className={isLight ? "text-violet-600" : "text-violet-400"} />
+        <span className="truncate max-w-full">Transfer</span>
+      </button>
+    </div>
+  );
+
   const exploreItems = [
     { label: 'Dashboard', path: '/dashboard', icon: Layout, betaOnly: false },
+    { label: 'Trading Overview', path: '/trading-overview', icon: Activity, betaOnly: false },
+    { label: 'Activity Calendar', path: '/activity-calendar', icon: Calendar, betaOnly: false },
     { label: 'Invest', path: '/invest', icon: TrendingUp, betaOnly: false },
     { label: 'Fund', path: '/fund/deposit', icon: Wallet, betaOnly: false },
     { label: 'Withdraw', path: '/fund/withdraw', icon: ArrowUpRight, betaOnly: false },
@@ -1187,45 +1498,18 @@ export default function Homepage() {
   ].filter(item => !item.betaOnly || isBeta);
 
   return (
-    <div className="w-full flex flex-col items-center pt-0 -mt-1 md:-mt-3 lg:-mt-4 px-3 lg:px-0">
+    <div className="w-full flex flex-col items-center pt-0 px-0.5 sm:px-3 lg:px-0">
       {/* Mobile Two-Stage Pull-Down Gesture (Refresh & Mode Switch) */}
       <MobilePullDownGesture />
 
-      {/* Live Social Proof Activity Feed - Hidden per user request */}
-      {/*
-      <div className="py-1 md:py-5 lg:py-7 w-full flex justify-center">
-        <LiveActivityNotification />
-      </div>
-      */}
+      {/* Main Content Sections */}
+      <div className="w-full flex flex-col items-center space-y-2.5 md:space-y-6 lg:space-y-7">
 
-      {/* Main Content Sections wrapped to maintain spacing */}
-      <div className="w-full flex flex-col items-center space-y-1 md:space-y-6 lg:space-y-10">
-        
-        {/* --- DYNAMIC GREETING: Desktop only --- */}
-        {isBeta && (
-          <div className="hidden md:block w-full max-w-5xl mx-auto px-1 select-none">
-            <AnimatePresence>
-              {showGreeting && (
-                <motion.div
-                  initial={{ opacity: 0, y: -5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.5, ease: 'easeOut' }}
-                  className="text-left pt-0 pb-1"
-                >
-                  <h2 className="text-xl md:text-2xl font-bold tracking-tight">
-                    <span className="text-[#009e42]">{getGreeting()}</span>, <span className={cn(isLight ? "text-[#111827]" : "text-white")}>{toTitleCase((profile?.name ? profile.name.trim().split(/\s+/)[0] : '') || 'User')}</span>
-                  </h2>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        )}
-
-        {/* --- MOBILE LAYOUT (Stacked) --- */}
+        {/* --- MOBILE LAYOUT (Compact, stacked, aligned to Reference Image 2) --- */}
         {isBeta ? (
-          <div 
+          <div
             id="beta-mobile-home-container"
-            className="w-full flex flex-col items-center md:hidden select-none"
+            className="w-full flex flex-col items-center md:hidden space-y-2.5 select-none"
             onTouchStartCapture={(e) => {
               if (e.touches.length === 1) {
                 handleHomeTouchStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
@@ -1259,22 +1543,8 @@ export default function Homepage() {
               }
             }}
           >
-            {/* Dynamic Greeting on Mobile */}
-            <div className="w-full max-w-xl mx-auto px-1 select-none -mt-1">
-              <AnimatePresence>
-                {showGreeting && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.5, ease: 'easeOut' }}
-                    className="text-center md:text-left pt-0 pb-1"
-                  >
-                    <h2 className="text-xl md:text-2xl font-bold tracking-tight">
-                      <span className="text-[#009e42]">{getGreeting()}</span>, <span className={cn(isLight ? "text-[#111827]" : "text-white")}>{toTitleCase((profile?.name ? profile.name.trim().split(/\s+/)[0] : '') || 'User')}</span>
-                    </h2>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+            <div className="w-full max-w-xl mx-auto">
+              {renderWelcomeHero()}
             </div>
 
             <BetaHomeCustomizer
@@ -1291,50 +1561,23 @@ export default function Homepage() {
             />
           </div>
         ) : (
-          <div className="w-full flex flex-col items-center space-y-6 md:hidden">
-            {/* Swipeable Balance Board */}
-            <div className="w-full max-w-xl mx-auto px-1">
+          <div className="w-full flex flex-col items-center space-y-2.5 md:hidden">
+            {/* Welcome Hero */}
+            <div className="w-full max-w-xl mx-auto">
+              {renderWelcomeHero()}
+            </div>
+
+            {/* Total Assets Hero Card */}
+            <div className="w-full max-w-xl mx-auto">
               {renderBalanceBoard()}
             </div>
 
-            {/* Horizontal Button Group */}
-            <div className="grid grid-cols-3 gap-3 w-full max-w-xl mx-auto px-1">
-              <button
-                onClick={handleInvestAction}
-                className={cn(
-                  "flex flex-col items-center justify-center gap-1.5 py-4 rounded-[20px] text-[10px] font-black uppercase tracking-widest transition-all duration-200 active:scale-95 cursor-pointer shadow-sm",
-                  (isLite || isLight)
-                    ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 shadow-[0_4px_12px_rgba(0,0,0,0.04)]"
-                    : "text-zinc-300 bg-zinc-900/80 border border-white/10 hover:border-blue-500/30 hover:text-white shadow-[0_4px_12px_rgba(0,0,0,0.3)]"
-                )}
-              >
-                <TrendingUp size={16} className="text-blue-500" />
-                <span>Invest</span>
-              </button>
-              <button
-                onClick={handleFundAction}
-                className="flex flex-col items-center justify-center gap-1.5 py-4 rounded-[20px] text-[10px] font-black uppercase tracking-widest text-white bg-[#009e42] hover:bg-[#02d147] border border-[#009e42]/20 shadow-[0_4px_15px_rgba(0,158,66,0.25)] hover:shadow-[0_4px_22px_rgba(0,158,66,0.35)] active:scale-95 transition-all duration-200 cursor-pointer"
-              >
-                <Wallet size={16} className="text-white" />
-                <span>Fund</span>
-              </button>
-              <button
-                onClick={() => navigate('/fund/withdraw')}
-                className={cn(
-                  "flex flex-col items-center justify-center gap-1.5 py-4 rounded-[20px] text-[10px] font-black uppercase tracking-widest transition-all duration-200 active:scale-95 cursor-pointer shadow-sm",
-                  (isLite || isLight)
-                    ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 shadow-[0_4px_12px_rgba(0,0,0,0.04)]"
-                    : "text-zinc-300 bg-zinc-900/80 border border-white/10 hover:border-red-500/30 hover:text-white shadow-[0_4px_12px_rgba(0,0,0,0.3)]"
-                )}
-              >
-                <ArrowUpRight size={16} className="text-red-500" />
-                <span>Withdraw</span>
-              </button>
-            </div>
+            {/* 4 Quick Action Cards (INVEST, FUND, WITHDRAW, TRANSFER) */}
+            {renderPrimaryActionsRow(false)}
 
-            {/* ROI Engine Stats */}
-            <div className="w-full max-w-xl mx-auto px-1">
-              <ROIEngineStats 
+            {/* Live Trading Dashboard Card */}
+            <div className="w-full max-w-xl mx-auto">
+              <ROIEngineStats
                 investments={effectiveInvestments}
                 profile={profile}
                 user={user}
@@ -1345,18 +1588,98 @@ export default function Homepage() {
           </div>
         )}
 
-        {/* --- DESKTOP LAYOUT (Side-by-Side Grid & Expanded Buttons) --- */}
-        <div className="hidden md:flex flex-col w-full max-w-5xl mx-auto space-y-6 lg:space-y-10">
-          {/* Side-by-Side Cards */}
-          <div className="grid grid-cols-2 gap-6 w-full items-stretch">
-            {/* Portfolio Card */}
-            <div className="w-full">
+        {/* --- DESKTOP & TABLET BENTO LAYOUT --- */}
+        <div className="hidden md:flex flex-col w-full max-w-6xl mx-auto space-y-6 lg:space-y-8">
+          {/* Welcome Hero Header */}
+          {renderWelcomeHero()}
+
+          {/* Primary 2-Column Bento Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full items-stretch">
+            {/* Left Column: Balance Card + Primary & Secondary Quick Actions */}
+            <div className="lg:col-span-6 flex flex-col justify-between gap-4">
               {renderBalanceBoard()}
+
+              {renderPrimaryActionsRow(true)}
+
+              {/* Secondary Utility Shortcuts */}
+              <div className={cn("grid gap-2.5 w-full", isBeta ? "grid-cols-5" : "grid-cols-4")}>
+                <button
+                  type="button"
+                  onClick={() => navigate('/trading-overview')}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
+                    isLight
+                      ? "text-[#009e42] bg-emerald-50/70 border border-emerald-200/80 hover:bg-emerald-50"
+                      : "text-emerald-400 bg-[#009e42]/10 border border-[#009e42]/25 hover:bg-[#009e42]/15"
+                  )}
+                >
+                  <Activity size={14} />
+                  <span className="truncate">Overview</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/fund/transactions')}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
+                    isLight
+                      ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50"
+                      : "text-zinc-300 bg-zinc-900/80 border border-white/10 hover:border-white/20 hover:text-white"
+                  )}
+                >
+                  <History size={14} className={isLight ? "text-amber-600" : "text-amber-400"} />
+                  <span className="truncate">History</span>
+                </button>
+
+                {isBeta && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/ai-marketplace')}
+                    className={cn(
+                      "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
+                      isLight
+                        ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50"
+                        : "text-zinc-300 bg-zinc-900/80 border border-white/10 hover:border-white/20 hover:text-white"
+                    )}
+                  >
+                    <Bot size={14} className={isLight ? "text-purple-600" : "text-purple-400"} />
+                    <span className="truncate">AI Market</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/rewards')}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
+                    isLight
+                      ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50"
+                      : "text-zinc-300 bg-zinc-900/80 border border-white/10 hover:border-white/20 hover:text-white"
+                  )}
+                >
+                  <Gift size={14} className={isLight ? "text-pink-600" : "text-pink-400"} />
+                  <span className="truncate">Reward</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowExploreModal(true)}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
+                    isLight
+                      ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50"
+                      : "text-zinc-300 bg-zinc-900/80 border border-white/10 hover:border-white/20 hover:text-white"
+                  )}
+                >
+                  <Compass size={14} className="text-[#009e42]" />
+                  <span className="truncate">Explore</span>
+                </button>
+              </div>
             </div>
-            
-            {/* ROI Engine Card */}
-            <div className="w-full">
-              <ROIEngineStats 
+
+            {/* Right Column: Live Trading Dashboard */}
+            <div className="lg:col-span-6 flex">
+              <ROIEngineStats
                 investments={effectiveInvestments}
                 profile={profile}
                 user={user}
@@ -1365,107 +1688,12 @@ export default function Homepage() {
               />
             </div>
           </div>
-
-          {/* Row of Action Buttons (Desktop Only) */}
-          <div className={cn("grid gap-3 w-full", isBeta ? "grid-cols-7" : "grid-cols-6")}>
-            {/* INVEST */}
-            <button
-              onClick={handleInvestAction}
-              className="flex flex-col items-center justify-center gap-2 py-4 rounded-[20px] text-[9px] font-bold uppercase tracking-widest text-zinc-300 bg-zinc-900/80 border border-white/5 hover:border-blue-500/40 hover:text-white hover:bg-zinc-800/80 active:scale-95 transition-all duration-200 cursor-pointer text-center shadow-[0_4px_12px_rgba(0,0,0,0.2)]"
-            >
-              <TrendingUp size={14} className="text-blue-400" />
-              <span>Invest</span>
-            </button>
-
-            {/* FUND */}
-            <button
-              onClick={handleFundAction}
-              className="flex flex-col items-center justify-center gap-2 py-4 rounded-[20px] text-[9px] font-black uppercase tracking-widest text-white bg-[#009e42] hover:bg-[#02d147] border border-[#009e42]/20 hover:brightness-110 hover:shadow-[0_0_25px_rgba(0,158,66,0.3)] active:scale-95 transition-all duration-200 cursor-pointer text-center"
-            >
-              <Wallet size={14} className="text-white" />
-              <span>Fund</span>
-            </button>
-
-            {/* WITHDRAW */}
-            <button
-              onClick={() => navigate('/fund/withdraw')}
-              className={cn(
-                "flex flex-col items-center justify-center gap-2 py-4 rounded-[20px] text-[9px] font-bold uppercase tracking-widest active:scale-95 transition-all duration-200 cursor-pointer text-center shadow-sm",
-                isLight
-                  ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
-                  : "text-zinc-300 bg-zinc-900/80 border border-white/5 hover:border-red-500/40 hover:text-white hover:bg-zinc-800/80 shadow-[0_4px_12px_rgba(0,0,0,0.2)]"
-              )}
-            >
-              <ArrowUpRight size={14} className={isLight ? "text-slate-600" : "text-red-400"} />
-              <span>Withdraw</span>
-            </button>
-
-            {/* HISTORY */}
-            <button
-              onClick={() => navigate('/fund/transactions')}
-              className={cn(
-                "flex flex-col items-center justify-center gap-2 py-4 rounded-[20px] text-[9px] font-bold uppercase tracking-widest active:scale-95 transition-all duration-200 cursor-pointer text-center shadow-sm",
-                isLight
-                  ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
-                  : "text-zinc-400 bg-zinc-900/40 border border-white/5 hover:bg-zinc-900/80 hover:text-white"
-              )}
-            >
-              <History size={14} className={isLight ? "text-slate-600" : "text-zinc-500"} />
-              <span>History</span>
-            </button>
-
-            {/* AI MARKETPLACE (Beta Only) */}
-            {isBeta && (
-              <button
-                onClick={() => navigate('/ai-marketplace')}
-                className={cn(
-                  "flex flex-col items-center justify-center gap-2 py-4 rounded-[20px] text-[9px] font-bold uppercase tracking-widest active:scale-95 transition-all duration-200 cursor-pointer text-center shadow-sm",
-                  isLight
-                    ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
-                    : "text-zinc-400 bg-zinc-900/40 border border-white/5 hover:bg-zinc-900/80 hover:text-white"
-                )}
-              >
-                <Bot size={14} className={isLight ? "text-slate-600" : "text-purple-400"} />
-                <span>AI Market</span>
-              </button>
-            )}
-
-            {/* REWARD */}
-            <button
-              onClick={() => navigate('/rewards')}
-              className={cn(
-                "flex flex-col items-center justify-center gap-2 py-4 rounded-[20px] text-[9px] font-bold uppercase tracking-widest active:scale-95 transition-all duration-200 cursor-pointer text-center shadow-sm",
-                isLight
-                  ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
-                  : "text-zinc-400 bg-zinc-900/40 border border-white/5 hover:bg-zinc-900/80 hover:text-white"
-                )}
-            >
-              <Gift size={14} className={isLight ? "text-slate-600" : "text-pink-400"} />
-              <span>Reward</span>
-            </button>
-
-            {/* EXPLORE */}
-            <button
-              onClick={() => setShowExploreModal(true)}
-              className={cn(
-                "flex flex-col items-center justify-center gap-2 py-4 rounded-[20px] text-[9px] font-black uppercase tracking-widest active:scale-95 transition-all duration-200 cursor-pointer text-center",
-                isLight
-                  ? "text-[#009e42] bg-[#009e42]/5 border border-[#009e42]/20 hover:bg-[#009e42]/10 shadow-sm"
-                  : "text-[#009e42] bg-[#009e42]/5 border border-[#009e42]/20 hover:bg-[#009e42]/10 shadow-[0_0_15px_rgba(0,158,66,0.1)]"
-              )}
-            >
-              <Compass size={14} className={cn("animate-spin-slow", isLight ? "text-[#009e42]" : "text-[#009e42]")} />
-              <span>Explore</span>
-            </button>
-          </div>
         </div>
-      
-      {/* Footer Status hidden per user request */}
 
-      <div style={{ marginTop: '7cm' }} className="w-full">
-        <MemoizedTopInvestorsSection />
-      </div>
-      <MemoizedWhyChooseSection />
+        <div className="mt-10 lg:mt-14 w-full">
+          <MemoizedTopInvestorsSection />
+        </div>
+        <MemoizedWhyChooseSection />
       </div>
 
       {/* Daily Check-In/Claim Popup */}

@@ -40,7 +40,8 @@ import {
   Bot,
   Cpu,
   Monitor,
-  Landmark
+  Landmark,
+  Activity
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -159,69 +160,75 @@ interface NavItemProps {
   isProfile?: boolean;
   profilePhoto?: string;
   isInvest?: boolean;
+  isDark?: boolean;
 }
 
-function BottomNavItem({ icon, label, active, onClick, gradientId, glowColor, isProfile, profilePhoto, isInvest }: NavItemProps) {
-  // Brand green color constant
-  const activeGreen = "#009e42";
-
+function BottomNavItem({ icon, label, active, onClick, isProfile, profilePhoto, isDark = true }: NavItemProps) {
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     onClick?.();
   };
 
   return (
-    <button 
+    <button
       type="button"
       onClick={handleClick}
       className="relative flex flex-col items-center justify-center flex-1 h-full min-h-[48px] py-1 z-10 transition-colors duration-200 cursor-pointer touch-manipulation select-none pointer-events-auto"
       aria-label={label}
     >
       {/* Icon Wrapper */}
-      <div 
+      <div
         className={cn(
           "relative flex items-center justify-center transition-all duration-200 pointer-events-none select-none",
           active ? "scale-105" : "scale-100"
         )}
       >
-        {isProfile ? (
-          <div className={cn(
-            "w-5 h-5 rounded-full overflow-hidden border transition-all duration-200 relative flex-shrink-0 pointer-events-none",
-            active ? "border-[#009e42] scale-105" : "border-white/40"
-          )}>
-            <img 
-              src={profilePhoto || `https://api.dicebear.com/7.x/avataaars/svg?seed=nexus`} 
-              alt={label} 
-              className="w-full h-full object-cover animate-none pointer-events-none select-none" 
+        {isProfile && profilePhoto ? (
+          <div
+            className={cn(
+              "w-5 h-5 rounded-full overflow-hidden border transition-all duration-200 relative flex-shrink-0 pointer-events-none",
+              active
+                ? "border-[#009e42] scale-110 shadow-[0_0_8px_rgba(0,158,66,0.35)]"
+                : isDark
+                  ? "border-white/40"
+                  : "border-slate-300"
+            )}
+          >
+            <img
+              src={profilePhoto}
+              alt={label}
+              className="w-full h-full object-cover animate-none pointer-events-none select-none"
               draggable={false}
             />
           </div>
-        ) : React.isValidElement(icon)
-          ? React.cloneElement(icon as React.ReactElement, { 
-              size: 18,
-              className: cn(
-                "transition-all duration-200 pointer-events-none", 
-                active ? "text-[#009e42] drop-shadow-[0_0_4px_rgba(0,158,66,0.4)]" : "text-white/60 hover:text-white"
-              )
-            })
-          : icon}
-        
-        {/* Subtle dot beneath active icon */}
-        {active && (
-          <div
-            className="absolute -bottom-1.5 w-1 h-1 rounded-full pointer-events-none shadow-[0_0_6px_rgba(0,158,66,0.8)]"
-            style={{ backgroundColor: activeGreen }}
-          />
+        ) : React.isValidElement(icon) ? (
+          React.cloneElement(icon as React.ReactElement<any>, {
+            size: 20,
+            className: cn(
+              "transition-all duration-200 pointer-events-none",
+              active
+                ? "text-[#009e42]"
+                : isDark
+                  ? "text-white/60 hover:text-white"
+                  : "text-slate-600 hover:text-slate-900"
+            ),
+          })
+        ) : (
+          icon
         )}
       </div>
 
       {/* Label */}
-      <span className={cn(
-        "text-[8px] font-black capitalize tracking-[0.12em] transition-all duration-200 mt-1 select-none pointer-events-none", 
-        active 
-          ? "text-[#009e42] font-black opacity-100 drop-shadow-[0_0_4px_rgba(0,158,66,0.15)]" 
-          : "text-white/45 opacity-100 hover:text-white"
-      )}>
+      <span
+        className={cn(
+          "text-[10px] font-semibold tracking-normal transition-all duration-200 mt-1 select-none pointer-events-none",
+          active
+            ? "text-[#009e42] font-bold"
+            : isDark
+              ? "text-white/55"
+              : "text-slate-600"
+        )}
+      >
         {label}
       </span>
     </button>
@@ -1010,7 +1017,7 @@ export default function Layout() {
         isDark 
           ? "border-white/10 bg-black/90 text-white shadow-[0_8px_32px_rgba(0,0,0,0.4)]" 
           : "border-slate-200 bg-white/95 text-slate-900 shadow-[0_8px_32px_rgba(0,0,0,0.05)]",
-        isScrolled ? "h-14 py-2" : "h-16 lg:h-20",
+        isScrolled ? "h-14 py-2" : "h-14 lg:h-20",
         // Mobile visibility logic
         ((location.pathname === '/home' || (location.pathname === '/token' && !isMobile)) && !isDistractionFree) ? "flex" : "hidden lg:flex",
         isDistractionFree && "hidden lg:hidden"
@@ -1044,30 +1051,42 @@ export default function Layout() {
               <ArrowLeft size={20} />
             </motion.button>
           ) : (
-            <button 
+            <button
               onClick={() => setIsSidebarOpen(true)}
               className={cn(
-                "p-2 rounded-xl transition-colors lg:hidden flex flex-col justify-center gap-1.5 w-10 h-10 items-start pl-2.5 cursor-pointer",
-                isDark 
-                  ? "hover:bg-white/10 text-white" 
+                "p-2 rounded-xl transition-colors lg:hidden flex flex-col justify-center gap-[5px] w-10 h-10 items-center cursor-pointer",
+                isDark
+                  ? "hover:bg-white/10 text-white"
                   : "hover:bg-slate-100 text-slate-900"
               )}
               aria-label="Open menu"
             >
-              <div className={cn("w-4.5 h-[2.5px] rounded-full transition-colors", isDark ? "bg-white" : "bg-gray-600")} />
-              <div className={cn("w-3 h-[2.5px] rounded-full transition-colors", isDark ? "bg-white" : "bg-gray-600")} />
+              <div className={cn("w-5 h-[2.2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
+              <div className={cn("w-5 h-[2.2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
+              <div className={cn("w-5 h-[2.2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
             </button>
           )}
 
           <div className="flex items-center gap-2">
-            <Link to="/home" className={cn(
-              "flex items-center gap-2.5 transition-all duration-500",
-              isScrolled ? "scale-90" : "scale-100"
-            )}>
-              <div className="relative group">
-                <img src="https://i.imgur.com/nRbbYnS.png" alt="CGA Logo" className="h-6 md:h-7 lg:h-8 w-auto object-contain brightness-110" />
-                <div className="absolute inset-0 bg-aura-lime/20 blur-xl rounded-full opacity-0 group-hover:opacity-100 transition-opacity" />
+            <Link
+              to="/home"
+              className={cn(
+                "flex items-center gap-2 transition-all duration-500",
+                isScrolled ? "scale-95" : "scale-100"
+              )}
+            >
+              <div className="relative group flex items-center">
+                <img src="https://i.imgur.com/nRbbYnS.png" alt="CGA Logo" className="h-7 md:h-7 lg:h-8 w-auto object-contain brightness-110" />
+                <div className="absolute inset-0 bg-aura-lime/20 blur-xl rounded-full opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
               </div>
+              <span
+                className={cn(
+                  "text-lg sm:text-xl font-bold tracking-tight leading-none",
+                  isDark ? "text-white" : "text-slate-900"
+                )}
+              >
+                Trades
+              </span>
             </Link>
           </div>
         </div>
@@ -1118,10 +1137,10 @@ export default function Layout() {
             <button
               onClick={() => setIsExploreOpen(!isExploreOpen)}
               className={cn(
-                "px-4 py-2.5 rounded-xl text-sm font-medium transition-all flex items-center gap-1.5 group border border-transparent",
+                "px-4 py-2.5 rounded-xl text-sm font-medium transition-all flex items-center gap-1.5 group border border-transparent cursor-pointer",
                 isExploreOpen 
-                  ? "text-white bg-white/5 border-white/10" 
-                  : "text-aura-muted hover:text-white hover:bg-white/[0.02]"
+                  ? isDark ? "text-white bg-white/5 border-white/10" : "text-slate-950 bg-slate-100 border-slate-200"
+                  : isDark ? "text-aura-muted hover:text-white hover:bg-white/[0.02]" : "text-slate-600 hover:text-slate-950 hover:bg-slate-100"
               )}
             >
               <span className="transition-all group-hover:text-aura-lime">Explore</span>
@@ -1141,6 +1160,7 @@ export default function Layout() {
                 >
                   <div className="flex flex-row items-center justify-center gap-2 lg:gap-4 w-full h-full">
                     {[
+                      { label: 'Trading Overview', path: '/trading-overview', icon: <Activity size={14} className="text-[#009e42]" />, betaOnly: false },
                       { label: 'Markets', path: '/markets', icon: <TrendingUp size={14} className="text-cyan-400" />, betaOnly: false },
                       { label: '401(k)', path: '/retirement', icon: <ShieldCheck size={14} className="text-emerald-400" />, betaOnly: true },
                       { label: 'Loans', path: '/loans', icon: <Landmark size={14} className="text-amber-400" />, betaOnly: true },
@@ -1186,10 +1206,10 @@ export default function Layout() {
             <button
               onClick={() => setIsHelpDropdownOpen(!isHelpDropdownOpen)}
               className={cn(
-                "px-4 py-2.5 rounded-xl text-sm font-medium transition-all flex items-center gap-1.5 group border border-transparent",
+                "px-4 py-2.5 rounded-xl text-sm font-medium transition-all flex items-center gap-1.5 group border border-transparent cursor-pointer",
                 isHelpDropdownOpen 
-                  ? "text-white bg-white/5 border-white/10" 
-                  : "text-aura-muted hover:text-white hover:bg-white/[0.02]"
+                  ? isDark ? "text-white bg-white/5 border-white/10" : "text-slate-950 bg-slate-100 border-slate-200"
+                  : isDark ? "text-aura-muted hover:text-white hover:bg-white/[0.02]" : "text-slate-600 hover:text-slate-950 hover:bg-slate-100"
               )}
             >
               <span className="transition-all group-hover:text-aura-lime">Help</span>
@@ -1326,9 +1346,13 @@ export default function Layout() {
           )}
 
           <div className="relative">
-            <button 
+            <button
               onClick={() => handleNavigation('/notifications')}
-              className="p-2 text-aura-muted hover:text-aura-lime relative transition-colors"
+              className={cn(
+                "p-2 relative transition-colors cursor-pointer",
+                isDark ? "text-aura-muted hover:text-aura-lime" : "text-slate-700 hover:text-[#009e42]"
+              )}
+              aria-label="Notifications"
             >
               <motion.div
                 animate={unreadCount > 0 ? {
@@ -1340,20 +1364,38 @@ export default function Layout() {
                   }
                 } : {}}
               >
-                <Bell size={20} />
+                <Bell size={21} />
               </motion.div>
               {unreadCount > 0 && (
-                <span className="absolute top-2 right-2 w-2 h-2 bg-red-500 rounded-full border-2 border-aura-black animate-pulse" />
+                <span className={cn(
+                  "absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full border animate-pulse",
+                  isDark ? "border-aura-black" : "border-white"
+                )} />
               )}
             </button>
           </div>
 
+          {/* Mobile Circular Green Profile Button (Matches Reference Image 2) */}
+          <button
+            type="button"
+            onClick={() => handleNavigation('/profile')}
+            className="lg:hidden w-9 h-9 rounded-full bg-[#009e42] hover:bg-[#02b84d] active:scale-95 flex items-center justify-center shadow-sm shadow-[#009e42]/25 transition-all cursor-pointer shrink-0"
+            aria-label="Profile"
+            title="Profile"
+          >
+            <User size={18} className="text-[#ffffff]" />
+          </button>
+
           <div className="relative hidden lg:block" ref={profileRef}>
             <button 
               onClick={() => setIsProfileOpen(!isProfileOpen)}
-              className="w-10 h-10 rounded-full overflow-hidden border-2 border-aura-lime cursor-pointer hover:scale-110 transition-all duration-300 ring-2 ring-transparent hover:ring-aura-lime/20"
+              className="w-10 h-10 rounded-full overflow-hidden border-2 border-aura-lime cursor-pointer hover:scale-105 transition-all duration-300 ring-2 ring-transparent hover:ring-aura-lime/20"
             >
-              <img src={profile?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile?.username || 'nexus'}`} alt="Profile" className="w-full h-full object-cover" />
+              <img 
+                src={profile?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile?.username || 'nexus'}`} 
+                alt="Profile" 
+                className="w-full h-full object-cover" 
+              />
             </button>
 
             <AnimatePresence>
@@ -1436,7 +1478,7 @@ export default function Layout() {
         "flex-1 w-full transition-all duration-500",
         isFullBleedPage 
           ? "py-0 pb-24 lg:pb-8" 
-          : (isDistractionFree ? "lg:max-w-7xl lg:mx-auto px-4 lg:px-8 py-4 pb-4" : "lg:max-w-7xl lg:mx-auto px-4 lg:px-8 pt-2 md:pt-8 pb-24 lg:pb-8")
+          : (isDistractionFree ? "lg:max-w-7xl lg:mx-auto px-4 lg:px-8 py-4 pb-4" : "lg:max-w-7xl lg:mx-auto px-3 sm:px-4 lg:px-8 pt-1 md:pt-8 pb-24 lg:pb-8")
       )}>
         <Outlet />
       </main>
@@ -1508,61 +1550,54 @@ export default function Layout() {
 
               return (
                 <div className="relative flex w-full h-full items-center justify-between">
-                  <BottomNavItem 
-                    icon={<Home />} 
-                    label={t('home')} 
-                    active={activeTabKey === 'home'} 
-                    onClick={() => handleNavigation('/home')} 
-                    gradientId="homeIconGrad"
-                    glowColor="#ff9f0a"
+                  <BottomNavItem
+                    icon={<Home />}
+                    label={t('home')}
+                    active={activeTabKey === 'home'}
+                    onClick={() => handleNavigation('/home')}
+                    isDark={isDark}
                   />
-                  <BottomNavItem 
-                    icon={<PlusCircle />} 
-                    label={t('fund')} 
-                    active={activeTabKey === 'fund'} 
-                    onClick={() => handleNavigation('/fund/deposit')} 
-                    gradientId="fundIconGrad"
-                    glowColor="#10b981"
+                  <BottomNavItem
+                    icon={<PlusCircle />}
+                    label={t('fund')}
+                    active={activeTabKey === 'fund'}
+                    onClick={() => handleNavigation('/fund/deposit')}
+                    isDark={isDark}
                   />
-                  <BottomNavItem 
-                    icon={<TrendingUp />} 
-                    label={t('invest')} 
-                    active={activeTabKey === 'invest'} 
-                    onClick={() => handleNavigation('/invest')} 
-                    gradientId="investIconGrad"
-                    glowColor="#06b6d4"
-                    isInvest={true}
+                  <BottomNavItem
+                    icon={<TrendingUp />}
+                    label={t('invest')}
+                    active={activeTabKey === 'invest'}
+                    onClick={() => handleNavigation('/invest')}
+                    isDark={isDark}
                   />
-                  <BottomNavItem 
-                    icon={<ArrowUpRight />} 
-                    label={t('withdraw')} 
-                    active={activeTabKey === 'withdraw'} 
-                    onClick={() => handleNavigation('/fund/withdraw')} 
-                    gradientId="withdrawIconGrad"
-                    glowColor="#f43f5e"
+                  <BottomNavItem
+                    icon={<ArrowUpRight />}
+                    label={t('withdraw')}
+                    active={activeTabKey === 'withdraw'}
+                    onClick={() => handleNavigation('/fund/withdraw')}
+                    isDark={isDark}
                   />
-                  <BottomNavItem 
-                    icon={null} 
+                  <BottomNavItem
+                    icon={<User />}
                     isProfile={true}
-                    profilePhoto={profile?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile?.username || 'nexus'}`}
-                    label={t('me')} 
-                    active={activeTabKey === 'profile'} 
-                    onClick={() => handleNavigation('/profile')} 
-                    gradientId="meIconGrad"
-                    glowColor="#009e42"
+                    profilePhoto={profile?.photoURL || undefined}
+                    label={t('me')}
+                    active={activeTabKey === 'profile'}
+                    onClick={() => handleNavigation('/profile')}
+                    isDark={isDark}
                   />
-                  
-                  {/* Animated Indicator Trail */}
-                  <motion.div 
+
+                  {/* Animated Indicator Bar */}
+                  <motion.div
                     layoutId="mobile-nav-indicator"
-                    className="absolute bottom-1 h-0.5 rounded-full blur-[0.5px] pointer-events-none"
+                    className="absolute bottom-0 h-[3px] rounded-t-full pointer-events-none"
                     initial={false}
-                    transition={{ type: "spring", bounce: 0.1, duration: 0.4 }}
-                    style={{ 
-                      width: `calc(${100 / 5}% - 12px)`,
-                      left: `calc(${((['home', 'fund', 'invest', 'withdraw', 'profile'].indexOf(activeTabKey) >= 0 ? ['home', 'fund', 'invest', 'withdraw', 'profile'].indexOf(activeTabKey) : 0) * (100 / 5))}% + 6px)`,
+                    transition={{ type: "spring", bounce: 0.12, duration: 0.35 }}
+                    style={{
+                      width: `calc(${100 / 5}% - 16px)`,
+                      left: `calc(${((['home', 'fund', 'invest', 'withdraw', 'profile'].indexOf(activeTabKey) >= 0 ? ['home', 'fund', 'invest', 'withdraw', 'profile'].indexOf(activeTabKey) : 0) * (100 / 5))}% + 8px)`,
                       backgroundColor: '#009e42',
-                      boxShadow: '0 0 10px #009e42'
                     }}
                   />
                 </div>
@@ -1804,8 +1839,11 @@ export default function Layout() {
             >
               <div className="p-8 pb-4 flex-shrink-0">
                 <div className="flex justify-between items-center mb-8">
-                  <div className="flex items-center">
-                    <img src="https://i.imgur.com/nRbbYnS.png" alt="CGA Logo" className="h-10 w-auto object-contain" />
+                  <div className="flex items-center gap-2">
+                    <img src="https://i.imgur.com/nRbbYnS.png" alt="CGA Logo" className="h-9 w-auto object-contain" />
+                    <span className={cn("text-xl font-bold tracking-tight", isDark ? "text-white" : "text-slate-900")}>
+                      Trades
+                    </span>
                   </div>
                   <button 
                     onClick={() => setIsSidebarOpen(false)}
@@ -1842,6 +1880,12 @@ export default function Layout() {
                   label={t('dashboard')} 
                   active={activeTab === 'dashboard'}
                   onClick={() => handleNavigation('/dashboard')}
+                />
+                <SidebarItem 
+                  icon={<Activity size={20} className="text-[#009e42]" />} 
+                  label="Trading Overview" 
+                  active={location.pathname === '/trading-overview'}
+                  onClick={() => handleNavigation('/trading-overview')}
                 />
                 <SidebarItem 
                   icon={<BarChart3 size={20} />} 
@@ -2670,7 +2714,7 @@ export default function Layout() {
 
       {/* 5. FLOATING CONTROLS ROW */}
       <AnimatePresence>
-        {(location.pathname === '/home' || location.pathname === '/' || location.pathname === '/dashboard') && (
+        {(location.pathname === '/home' || location.pathname === '/') && (
           <React.Fragment key="floating-controls-wrapper">
             {/* Desktop and Tablet: Floating CGA AI Support Launcher at the bottom right side */}
             <motion.div 

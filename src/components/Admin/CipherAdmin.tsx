@@ -78,6 +78,7 @@ import CipherRetirementAdmin from './CipherRetirementAdmin';
 import CipherLoansAdmin from './CipherLoansAdmin';
 import CipherSecuritiesReports from './CipherSecuritiesReports';
 import CipherCustomerSupport from './CipherCustomerSupport';
+import MarketHolidayPanel from './MarketHolidayPanel';
 
 // --- HELPERS & COMPONENTS ---
 
@@ -807,7 +808,7 @@ function SidebarItem({ icon, label, active, onClick, badge }: { icon: React.Reac
       className={cn(
         "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
         active 
-          ? "bg-aura-lime text-aura-black brutalist-shadow font-black" 
+          ? "bg-[#009e42] text-[#ffffff] brutalist-shadow font-black" 
           : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
       )}
     >
@@ -818,7 +819,7 @@ function SidebarItem({ icon, label, active, onClick, badge }: { icon: React.Reac
       {badge && badge > 0 ? (
         <span className={cn(
           "w-5 h-5 flex items-center justify-center text-[9px] font-black rounded-full shadow-inner",
-          active ? "bg-black text-aura-lime font-black" : "bg-red-500 text-white animate-pulse"
+          active ? "bg-black/25 text-[#ffffff] font-black" : "bg-red-500 text-[#ffffff] animate-pulse"
         )}>
           {badge}
         </span>
@@ -971,11 +972,14 @@ export default function CipherAdmin() {
   });
 
   const pendingSupportTicketsCount = useMemo(() => {
-    return supportTickets.filter((st: any) => 
-      Boolean(st.unreadForAdmin) ||
-      ((st.status === 'open' || st.status === 'queued' || st.status === 'reopened' || st.status === 'pending') &&
-       !seenSupportTicketIds.includes(st.id))
-    ).length;
+    return supportTickets.filter((st: any) => {
+      if (st.status === 'archived' || st.isArchived === true) return false;
+      return (
+        Boolean(st.unreadForAdmin) ||
+        ((st.status === 'open' || st.status === 'queued' || st.status === 'reopened' || st.status === 'pending') &&
+         !seenSupportTicketIds.includes(st.id))
+      );
+    }).length;
   }, [supportTickets, seenSupportTicketIds]);
 
   // Broadcaster and monitor session states
@@ -2511,14 +2515,14 @@ export default function CipherAdmin() {
   return (
     <div className="min-h-screen bg-[#050608] text-white flex flex-col lg:flex-row relative">
       {/* Mobile Top Header */}
-      <header className="fixed top-0 inset-x-0 h-16 bg-[#050608]/90 backdrop-blur-md border-b border-white/5 z-[100] flex items-center justify-between px-6 lg:hidden">
+      <header className="fixed top-0 inset-x-0 h-16 bg-white/95 dark:bg-[#050608]/95 backdrop-blur-md border-b border-slate-200 dark:border-white/10 z-[100] flex items-center justify-between px-6 lg:hidden">
         <div className="flex items-center gap-3">
           <img src="https://i.imgur.com/nRbbYnS.png" alt="Cipher Terminal Logo" className="w-8 h-8 object-contain" />
-          <span className="text-[10px] font-black uppercase tracking-widest text-[#ffffff80]">CIPHER MOBILE</span>
+          <span className="text-[10px] font-black uppercase tracking-widest text-slate-600 dark:text-[#ffffff80]">CIPHER MOBILE</span>
         </div>
         <button
           onClick={() => setIsMobileAdminMenuOpen(!isMobileAdminMenuOpen)}
-          className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-white hover:bg-white/10 transition-colors"
+          className="p-2.5 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white hover:bg-slate-200 dark:hover:bg-white/10 transition-colors"
         >
           {isMobileAdminMenuOpen ? <X size={18} /> : <Menu size={18} />}
         </button>
@@ -2532,7 +2536,7 @@ export default function CipherAdmin() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-x-0 top-16 bottom-0 bg-[#050608]/95 backdrop-blur-xl z-[90] lg:hidden overflow-y-auto border-t border-white/5"
+            className="fixed inset-x-0 top-16 bottom-0 bg-white/98 dark:bg-[#050608]/98 backdrop-blur-xl z-[90] lg:hidden overflow-y-auto border-t border-slate-200 dark:border-white/10"
           >
             <div className="p-6 space-y-3 pb-24">
               <p className="text-[8px] font-black uppercase tracking-[0.3em] text-aura-muted mb-4 pl-2">CIPHER SECTION MAPPING</p>
@@ -4366,6 +4370,8 @@ export default function CipherAdmin() {
                     </div>
 
                     <GlobalRoiControls roiConfig={roiConfig} onSave={handleSaveGlobalRoi} />
+
+                    <MarketHolidayPanel />
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       {users.filter(u => investments.some(inv => inv.user_id === u.id && inv.status === 'active')).length === 0 ? (

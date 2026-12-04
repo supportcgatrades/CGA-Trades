@@ -4,6 +4,7 @@ import firebaseConfigJson from '../../firebase-applet-config.json';
 import { buildSafeUserContext } from '../data/cgaKnowledgeBase';
 import {
   DEFAULT_SUPPORT_KB_ENTRIES,
+  reconcileKnowledgeBaseEntries,
   SupportKnowledgeEntry,
 } from '../data/supportKnowledgeDefaults';
 import {
@@ -169,7 +170,7 @@ export async function fetchActiveKnowledgeBaseRest(
 
     if (!queryRes.ok) {
       return {
-        entries: seeded ? [] : DEFAULT_SUPPORT_KB_ENTRIES.map((e) => ({ ...e })),
+        entries: reconcileKnowledgeBaseEntries([], false),
         seeded,
         loadedFromFirestore: false,
       };
@@ -199,22 +200,16 @@ export async function fetchActiveKnowledgeBaseRest(
         publicationStatus: fields.publicationStatus || undefined,
         triggersLiveSupport: Boolean(fields.triggersLiveSupport),
         dynamicContextType: fields.dynamicContextType || 'none',
+        adminManualEdit: fields.adminManualEdit === true,
+        authoritativeVersion: fields.authoritativeVersion ? String(fields.authoritativeVersion) : undefined,
         sortOrder: typeof fields.sortOrder === 'number' ? fields.sortOrder : 999,
       };
       if (!isKnowledgeEntryPubliclyActive(candidateEntry)) continue;
       entries.push(candidateEntry);
     }
 
-    if (entries.length === 0 && !seeded) {
-      return {
-        entries: DEFAULT_SUPPORT_KB_ENTRIES.map((e) => ({ ...e })),
-        seeded: false,
-        loadedFromFirestore: true,
-      };
-    }
-
-    entries.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
-    return { entries, seeded, loadedFromFirestore: true };
+    const reconciled = reconcileKnowledgeBaseEntries(entries, seeded);
+    return { entries: reconciled, seeded, loadedFromFirestore: true };
   } catch {
     return {
       entries: DEFAULT_SUPPORT_KB_ENTRIES.map((e) => ({ ...e })),

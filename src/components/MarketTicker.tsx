@@ -1,7 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, useAnimationControls } from 'motion/react';
 import { TrendingUp, TrendingDown, Minus, Activity } from 'lucide-react';
 import { cn } from '../lib/utils';
+import {
+  checkTradableAsset,
+  getCachedManualMarketOverrides,
+  subscribeToMarketHolidayOverrides,
+  type ManualMarketOverride,
+} from '../services/marketHolidayService';
 
 interface TickerItem {
   symbol: string;
@@ -48,7 +54,7 @@ const INITIAL_DATA: TickerItem[] = [
   { symbol: "SILVER", name: "Silver", price: 24.85, change: -0.15, type: 'commodity' },
 ];
 
-const TickerCard = React.memo(({ item, isDark, renderSparkline }: { item: TickerItem, isDark: boolean, renderSparkline: (item: TickerItem) => React.ReactNode }) => {
+const TickerCard = React.memo(({ item, isDark, isHolidayClosed, renderSparkline }: { item: TickerItem, isDark: boolean, isHolidayClosed?: boolean, renderSparkline: (item: TickerItem) => React.ReactNode }) => {
   const getIcon = (item: TickerItem) => {
     switch (item.type) {
       case 'crypto':
@@ -95,6 +101,11 @@ const TickerCard = React.memo(({ item, isDark, renderSparkline }: { item: Ticker
           <div className="flex items-center gap-2">
             <span className={cn("text-[10px] font-black uppercase tracking-tight", isDark ? "text-white" : "text-slate-900")}>{item.symbol}</span>
             <span className="text-[7px] font-black text-aura-muted uppercase opacity-60 hidden sm:inline">{item.name}</span>
+            {isHolidayClosed && (
+              <span className="text-[7px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500">
+                HOLIDAY
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <span className={cn("text-[13px] font-mono font-bold tracking-tighter", isDark ? "text-white" : "text-slate-800")}>
@@ -119,14 +130,39 @@ const TickerCard = React.memo(({ item, isDark, renderSparkline }: { item: Ticker
 
 export default function MarketTicker({ isDark }: { isDark: boolean }) {
   const [data, setData] = useState<TickerItem[]>(INITIAL_DATA);
+  const [overrides, setOverrides] = useState<ManualMarketOverride[]>(() =>
+    getCachedManualMarketOverrides()
+  );
+  const overridesRef = useRef<ManualMarketOverride[]>(overrides);
+  overridesRef.current = overrides;
+  const [nowTick, setNowTick] = useState<Date>(() => new Date());
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const holidayClosedSymbols = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const item of data) {
+      const check = checkTradableAsset(item.symbol, nowTick, overrides, item.type);
+      const closedHoliday =
+        !check.canExecute &&
+        (check.isHoliday || check.isManualOverride || check.sessionStatus === 'half_day_closed');
+      map.set(item.symbol, closedHoliday);
+    }
+    return map;
+  }, [data, nowTick, overrides]);
   
-  // Real-time Simulation / Polling
-  // In a real app, this would be a fetch to an API like TwelveData or Binance
+  // Real-time Simulation / Polling respecting market-local holiday calendars
   useEffect(() => {
+    const unsub = subscribeToMarketHolidayOverrides(setOverrides);
+
     const updatePrices = () => {
+      const current = new Date();
+      setNowTick(current);
       setData(prev => prev.map(item => {
-        // Subtle random fluctuations to simulate live market
+        const availability = checkTradableAsset(item.symbol, current, overridesRef.current, item.type);
+        if (!availability.canExecute) {
+          return item;
+        }
+        // Subtle random fluctuations to simulate live market for open venues & 24/7 crypto
         const changeFactor = (Math.random() - 0.5) * 0.001; 
         const newPrice = item.price * (1 + changeFactor);
         const newChange = item.change + (Math.random() - 0.5) * 0.1;
@@ -140,7 +176,10 @@ export default function MarketTicker({ isDark }: { isDark: boolean }) {
     };
 
     const interval = setInterval(updatePrices, 10000); // Update every 10s
-    return () => clearInterval(interval);
+    return () => {
+      unsub();
+      clearInterval(interval);
+    };
   }, []);
 
   // For truly seamless infinite loop, we duplicate the content
@@ -196,12 +235,12 @@ export default function MarketTicker({ isDark }: { isDark: boolean }) {
       <div className="flex h-full items-center relative pl-[110px]"> {/* Offset for the absolute label */}
         <div className="flex items-center h-full animate-ticker shrink-0 gpu-accelerate">
           {data.map((item, i) => (
-            <TickerCard key={`set1-${item.symbol}-${i}`} item={item} isDark={isDark} renderSparkline={renderSparkline} />
+            <TickerCard key={`set1-${item.symbol}-${i}`} item={item} isDark={isDark} isHolidayClosed={holidayClosedSymbols.get(item.symbol)} renderSparkline={renderSparkline} />
           ))}
         </div>
         <div className="flex items-center h-full animate-ticker shrink-0 gpu-accelerate" aria-hidden="true">
           {data.map((item, i) => (
-            <TickerCard key={`set2-${item.symbol}-${i}`} item={item} isDark={isDark} renderSparkline={renderSparkline} />
+            <TickerCard key={`set2-${item.symbol}-${i}`} item={item} isDark={isDark} isHolidayClosed={holidayClosedSymbols.get(item.symbol)} renderSparkline={renderSparkline} />
           ))}
         </div>
       </div>

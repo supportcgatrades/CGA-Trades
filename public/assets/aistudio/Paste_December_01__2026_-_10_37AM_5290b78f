@@ -1,0 +1,1283 @@
+# CGA TRADES — INTELLIGENT KNOWLEDGE-BASE CHATBOT, CONTEXTUAL CONVERSATIONS AND DYNAMIC SUPPORT AGENT PROFILES
+
+## 1. CRITICAL IMPLEMENTATION INSTRUCTIONS
+
+I want you to implement another major upgrade to the existing CGA Trades chatbot and its administrator control panel.
+
+This is an extension of the existing application and previously implemented chatbot architecture.
+
+The chatbot must remain entirely inbuilt and admin-controlled.
+
+**DO NOT REINTRODUCE GEMINI, OPENAI, OR ANY EXTERNAL AI API.**
+
+All questions, answers, investment information, contextual suggestions, agent information, and automated responses must be managed internally through the existing application and Firestore.
+
+The system must understand different ways of expressing questions through an intelligent, locally implemented intent-matching and conversation-context mechanism.
+
+Do not rebuild the application.
+
+Do not replace the existing chatbot infrastructure.
+
+Do not break the existing Firestore messaging system.
+
+Do not remove previously implemented features.
+
+Do not touch unrelated application components.
+
+Before making changes, inspect the existing source code, application pages, Firestore collections, investment configuration, wallet architecture, transaction logic, withdrawal rules, and administrator control panel.
+
+The objective is to make the chatbot behave like an intelligent customer-support assistant without depending on external AI services.
+
+---
+
+# 2. IMPLEMENT CONTEXTUAL SUGGESTED QUESTIONS AFTER EVERY ANSWER
+
+This is one of the most important additions.
+
+Whenever a user asks a question and the chatbot provides an answer, the chatbot should automatically display other relevant questions immediately below the answer.
+
+The purpose is to help users understand CGA Trades comprehensively without having to manually formulate every question.
+
+### Example 1: User asks how CGA Trades works
+
+When a user asks:
+
+"How does CGA Trades work?"
+
+The system should retrieve the approved answer from the Firestore knowledge base.
+
+Immediately underneath that answer, display relevant suggested questions such as:
+
+- How do I invest?
+- How do I deposit?
+- What are the benefits?
+- What are the investment plans?
+- How do withdrawals work?
+- How does compounding work?
+- How do I transfer funds to another user?
+- How do I earn rewards?
+
+These questions must appear as clean, clickable suggestion chips or compact question buttons.
+
+When a user clicks one, the chatbot should retrieve the corresponding approved answer.
+
+### Example 2: User asks how to invest
+
+After providing the investment explanation, display relevant follow-up questions such as:
+
+- What are the available investment plans?
+- What is the minimum investment?
+- What is the maximum investment?
+- How much can I earn daily?
+- How does ROI work?
+- How does compounding work?
+- When can I withdraw my earnings?
+
+### Example 3: User asks how to deposit
+
+Display relevant follow-up questions such as:
+
+- How do I fund my account?
+- What happens after I deposit?
+- Where can I see my funding balance?
+- How do I transfer funds?
+- How do I purchase CGA tokens?
+
+### Example 4: User asks about withdrawals
+
+Display relevant questions such as:
+
+- When can I withdraw?
+- What is the withdrawal window?
+- How do I request a withdrawal?
+- Why is my withdrawal pending?
+- Why was my withdrawal rejected?
+- Where can I see my available balance?
+
+### Important requirements
+
+1. Suggested questions must be relevant to the answer just provided.
+2. Do not display the same generic questions under every answer.
+3. Do not overwhelm users with too many suggestions.
+4. Display approximately 3–6 relevant questions at a time.
+5. Allow administrators to configure the suggested questions in the control panel.
+6. Use the existing knowledge-base question relationships wherever possible.
+7. Do not display a suggested question unless an approved answer or valid follow-up workflow exists for it.
+
+The chatbot should guide users naturally from one subject to another.
+
+---
+
+# 3. BUILD A COMPREHENSIVE CGA TRADES KNOWLEDGE BASE
+
+I want the chatbot to understand all the essential sections of CGA Trades.
+
+It should not only understand a few introductory questions.
+
+It should provide users with a holistic understanding of how the application works.
+
+### CRITICAL SOURCE REQUIREMENT
+
+All information must be collected from the existing CGA Trades application itself.
+
+Inspect the actual application pages, existing database records, investment configurations, wallet calculations, transaction mechanisms, and relevant administrator settings.
+
+Do not use external websites to invent or supplement CGA Trades information.
+
+Do not invent investment rates.
+
+Do not invent investment limits.
+
+Do not invent withdrawal conditions.
+
+Do not invent company policies.
+
+If a required figure or policy cannot be verified inside the application, identify it as missing and provide an administrator-editable field for it.
+
+The following sections must be examined.
+
+## 3.1 CGA Trades overview
+
+The chatbot must understand:
+
+- What CGA Trades is.
+- How the platform works.
+- How users get started.
+- How users register and access their accounts.
+- How the platform's major sections work.
+- How users navigate the application.
+- How users access their financial activities.
+
+Explanations should be simple, direct, and easy for new users to understand.
+
+## 3.2 Investment section
+
+Inspect the actual investment system and retrieve:
+
+- Available investment plans.
+- Names of investment plans.
+- Minimum investment amount.
+- Maximum investment amount.
+- Investment duration.
+- Daily return.
+- Weekly return.
+- Weekday ROI.
+- Weekend ROI.
+- Total ROI.
+- Compounding rules.
+- Investment activation requirements.
+- Investment maturity conditions.
+- Withdrawal eligibility.
+- Investment history.
+- Investment status.
+
+The chatbot must understand how each investment plan works individually.
+
+It must not confuse one plan with another.
+
+### Investment calculations
+
+The chatbot must be able to answer questions such as:
+
+- How much will I earn if I invest 100?
+- What is my daily return?
+- What is my weekly return?
+- What is my total return?
+- What happens if I compound my earnings?
+- How much will I receive after my investment duration?
+
+Where the application contains actual calculation rules, implement a deterministic calculation engine that uses the same rules as the investment system.
+
+Never create a separate calculation formula that contradicts the existing investment engine.
+
+Use the actual configured plan rates and applicable calendar rules.
+
+If an investment amount is outside the configured limits, explain the applicable minimum and maximum.
+
+Do not promise returns that the application does not actually guarantee.
+
+## 3.3 Deposit and funding
+
+The chatbot must understand:
+
+- How users deposit.
+- Available deposit methods.
+- Deposit instructions.
+- Deposit processing.
+- Deposit confirmation.
+- Deposit history.
+- Pending deposits.
+- Failed deposits.
+- Funding balance.
+- How deposited funds become available for their intended use.
+
+Inspect the existing deposit and wallet logic.
+
+The application may contain a rule describing how deposited amounts are credited or multiplied. If the actual application configuration confirms a tripling rule, explain exactly how it works, including any applicable conditions.
+
+Do not present an unverified multiplication rule as a guaranteed financial outcome.
+
+The chatbot must distinguish between a deposit request, a completed deposit, and a credited balance.
+
+## 3.4 Three different account balances
+
+This information is particularly important.
+
+The chatbot must understand the distinction between the three balances displayed in the CGA Trades application.
+
+### A. Total Asset
+
+Explain that Total Asset represents the overall investment asset value.
+
+It must clearly explain that this balance is not directly withdrawable.
+
+Use the actual application calculation to explain how this value is determined.
+
+### B. Funding Balance
+
+Explain that Funding Balance represents the funds available for applicable funding-related operations.
+
+Depending on the actual application rules, users may use this balance for:
+
+- Purchasing CGA tokens.
+- Internal transfers to other users.
+- Other supported funding operations.
+
+The chatbot must explain where the balance comes from and how it is used.
+
+### C. Available Balance
+
+Explain that Available Balance represents the user's earnings available for withdrawal or other permitted operations.
+
+Clearly distinguish this balance from Total Asset and Funding Balance.
+
+The chatbot must never confuse these three balances.
+
+If a user asks:
+
+"Can I withdraw my total asset?"
+
+The chatbot should explain the actual withdrawal eligibility rules and distinguish investment assets from available earnings.
+
+## 3.5 Withdrawal section
+
+The chatbot must understand:
+
+- How to request withdrawals.
+- Withdrawal eligibility.
+- Minimum withdrawal.
+- Maximum withdrawal, if configured.
+- Withdrawal processing.
+- Withdrawal history.
+- Pending withdrawals.
+- Rejected withdrawals.
+- Failed withdrawals.
+- Applicable withdrawal charges.
+- Withdrawal conditions.
+
+### Withdrawal window
+
+The application currently specifies a withdrawal window of:
+
+Monday, 9:00 AM to Friday, 4:00 PM.
+
+Verify this against the actual application configuration before publishing it.
+
+Where confirmed, explain it in simple language.
+
+For example:
+
+"Withdrawals can be requested from Monday at 9:00 AM until Friday at 4:00 PM, according to the platform's withdrawal schedule."
+
+Make sure the chatbot uses the application's actual configured timezone.
+
+If a user asks about a withdrawal outside the withdrawal window, explain the next applicable withdrawal period without inventing processing times.
+
+## 3.6 Internal transfers
+
+The chatbot must understand how users transfer funds between CGA Trades accounts.
+
+Explain:
+
+- What internal transfers mean.
+- How to transfer to another user.
+- How the recipient's user ID is used.
+- How to identify the correct recipient.
+- Which wallet balance is used.
+- Transfer confirmation.
+- Transfer history.
+- Failed transfers.
+- Pending transfers.
+- Transfer restrictions.
+
+For example, if a user asks:
+
+"How do I send money to another user?"
+
+The chatbot should provide a simple step-by-step guide based on the actual application interface.
+
+Do not invent menu names or buttons.
+
+Use the actual labels and navigation paths in the application.
+
+## 3.7 Rewards and referral system
+
+Inspect the existing Rewards and Referral sections.
+
+The chatbot must understand:
+
+- How rewards work.
+- How users qualify for rewards.
+- How referrals work.
+- Referral links or codes.
+- Referral commissions, if configured.
+- Reward eligibility.
+- Reward history.
+- How rewards are credited.
+- Applicable conditions.
+
+Do not invent commission percentages or reward amounts.
+
+## 3.8 CGA Token
+
+Inspect the CGA Token section.
+
+The chatbot must understand:
+
+- What the CGA Token is within the application.
+- How users acquire it.
+- How users use it.
+- Which wallet balance is required.
+- Applicable token-related operations.
+- Purchase and transaction history.
+- Any relevant platform restrictions.
+
+Only describe token functions that actually exist in the application.
+
+## 3.9 Mining
+
+Inspect the Mining section.
+
+The chatbot should understand:
+
+- How mining works within CGA Trades.
+- How users access mining.
+- Activation requirements.
+- Mining rewards.
+- Mining duration.
+- Mining conditions.
+- How earnings are credited.
+- Mining history.
+
+Use actual application data.
+
+## 3.10 Marketplace
+
+Inspect the Marketplace section.
+
+The chatbot should understand:
+
+- What the marketplace does.
+- How users access it.
+- How users purchase supported products or services.
+- How payments work.
+- Applicable balances.
+- Order history.
+- Transaction status.
+- Relevant marketplace restrictions.
+
+## 3.11 Loans and funding-related services
+
+Inspect the loan-related sections.
+
+The chatbot must understand:
+
+- Available loan products.
+- Eligibility requirements.
+- Application procedure.
+- Repayment requirements.
+- Applicable interest or fees.
+- Loan status.
+- Repayment history.
+
+Only describe features and terms that are actually implemented.
+
+## 3.12 Security and account protection
+
+Inspect the Security section.
+
+The chatbot must understand:
+
+- Account protection.
+- Password management.
+- Authentication.
+- Transaction security.
+- Account verification.
+- Relevant account restrictions.
+- Available security settings.
+
+Never request a user's password, OTP, private key, or other authentication secrets through the chatbot.
+
+## 3.13 Partnership and other important sections
+
+Inspect the remaining essential CGA Trades sections.
+
+Include information that materially helps users understand the platform.
+
+Partnership information may be included where relevant, but do not prioritize promotional content over essential account, wallet, deposit, investment, withdrawal, and transaction information.
+
+---
+
+# 4. MAKE ALL KNOWLEDGE-BASE INFORMATION EDITABLE FROM THE ADMIN PANEL
+
+All the information described above must be stored and managed through the existing administrator control panel.
+
+I want administrators to be able to update the chatbot's knowledge without redeploying the application.
+
+### Required administration features
+
+Inside the existing Chat Control Panel, provide an organized knowledge-management interface.
+
+Administrators should be able to:
+
+- Create a knowledge category.
+- Edit a category.
+- Delete a category.
+- Create questions.
+- Create answers.
+- Edit answers.
+- Publish answers.
+- Unpublish answers.
+- Organize questions by topic.
+- Attach follow-up questions.
+- Manage related questions.
+- Preview answers before publishing.
+- Search existing knowledge.
+- Identify questions without approved answers.
+
+Use the existing Firestore architecture.
+
+Do not hardcode knowledge-base answers into frontend source files when they are intended to be administrator-managed.
+
+### Suggested categories
+
+- General Information.
+- Getting Started.
+- Investment.
+- Deposit.
+- Wallet and Balances.
+- Withdrawal.
+- Internal Transfer.
+- Rewards.
+- Referrals.
+- CGA Token.
+- Mining.
+- Marketplace.
+- Loans.
+- Security.
+- Account Management.
+- Customer Support.
+
+The administrator should be able to add more categories in the future.
+
+### Publishing
+
+When an administrator publishes an answer:
+
+It should immediately become available to the chatbot through Firestore.
+
+No application redeployment should be required.
+
+When an administrator edits an answer, subsequent chatbot responses should use the updated published version.
+
+Do not serve outdated cached answers after an administrator publishes an update.
+
+---
+
+# 5. IMPLEMENT INTELLIGENT QUESTION UNDERSTANDING WITHOUT EXTERNAL AI APIs
+
+This is another critical requirement.
+
+The chatbot must not depend exclusively on users entering questions exactly as they appear in the database.
+
+Users express themselves in different ways.
+
+The system must understand when different expressions refer to the same subject.
+
+Implement a local intent-recognition and contextual question-matching engine.
+
+This must work entirely within the existing application.
+
+No Gemini API.
+
+No OpenAI API.
+
+No external language-model API.
+
+No external AI service.
+
+### 5.1 Understand alternative expressions
+
+For example, the following questions should resolve to the same investment intent:
+
+- How do I invest?
+- I want to start investing.
+- How can I get started?
+- I want to put my money into an investment.
+- How do I begin?
+- I want to invest.
+- What is the investment process?
+
+The system should identify the investment intent and retrieve the relevant approved answer.
+
+### 5.2 Deposit recognition
+
+The following should be understood as deposit-related questions:
+
+- Deposit.
+- How do I deposit?
+- How can I fund my account?
+- I want to add money.
+- How do I fund my wallet?
+- I want to put money into my account.
+- How do I make a deposit?
+
+### 5.3 Withdrawal recognition
+
+The following should be understood as withdrawal-related questions:
+
+- Withdrawal.
+- How do I withdraw?
+- I want to withdraw my money.
+- My withdrawal is pending.
+- My withdrawal has not been approved.
+- I cannot withdraw.
+- I have a withdrawal issue.
+- Why is my withdrawal delayed?
+
+However, do not immediately give the same answer to every withdrawal-related question.
+
+Identify the specific intent.
+
+Where necessary, ask a clarification question.
+
+For example:
+
+"Are you trying to:
+
+1. Make a new withdrawal?
+2. Check a pending withdrawal?
+3. Resolve a rejected withdrawal?
+4. Understand the withdrawal schedule?"
+
+Each selection should lead to the appropriate approved answer or workflow.
+
+### 5.4 Live customer support recognition
+
+This is particularly important.
+
+The chatbot must recognize different expressions of a request for human support.
+
+Examples:
+
+- I want to talk to live support.
+- I want to speak to customer service.
+- Connect me to an agent.
+- I need a human assistant.
+- I want to chat with a real person.
+- I need customer assistance.
+- Live support.
+- Live chat.
+- Can someone help me?
+- I want to speak with a support representative.
+- Connect me to customer care.
+
+All these expressions should resolve to the existing live-support request workflow.
+
+When the system identifies a clear request for live assistance, it should initiate the existing support queue and assignment process.
+
+Do not create a separate support-ticket system.
+
+Preserve the existing queue, agent assignment, approval, greeting, and real-time messaging mechanisms.
+
+### 5.5 Contextual follow-up understanding
+
+The chatbot must remember the immediate conversation context.
+
+For example:
+
+User:
+
+"How does CGA Trades work?"
+
+Chatbot:
+
+Provides the approved explanation and displays relevant suggestions.
+
+User:
+
+"How do I invest?"
+
+Chatbot:
+
+Provides the investment explanation.
+
+User:
+
+"What is the minimum?"
+
+The system must understand that the user is referring to the minimum investment amount, not ask the user to repeat the entire question.
+
+Another example:
+
+User:
+
+"How do I withdraw?"
+
+Chatbot:
+
+Explains the withdrawal process.
+
+User:
+
+"What about weekends?"
+
+The chatbot should understand that the user is asking about the withdrawal schedule or weekend withdrawal availability.
+
+Another example:
+
+User:
+
+"How do I deposit?"
+
+Chatbot:
+
+Explains the deposit process.
+
+User:
+
+"What happens afterwards?"
+
+The chatbot should understand that the user is referring to what happens after a deposit.
+
+Implement conversation-context tracking to resolve these follow-up expressions.
+
+### 5.6 Short and incomplete questions
+
+The system should understand short expressions such as:
+
+- How does it work?
+- What about that?
+- How much?
+- How long?
+- What is the minimum?
+- What is the maximum?
+- Explain it.
+- Tell me more.
+- What happens next?
+
+Use the last relevant conversation topic and the current context to interpret them.
+
+If the context is insufficient, ask one short clarification question instead of returning an unrelated answer.
+
+### 5.7 Local intent-matching architecture
+
+Implement a deterministic matching system using:
+
+- Intent categories.
+- Canonical questions.
+- Alternative question phrases.
+- Keywords.
+- Synonyms.
+- Relevant question metadata.
+- Conversation history.
+- Previous response category.
+- Follow-up relationships.
+- Confidence scoring.
+- Clarification rules.
+
+Normalize user input before matching.
+
+Account for:
+
+- Uppercase and lowercase.
+- Punctuation.
+- Common spelling variations.
+- Extra spaces.
+- Common abbreviations.
+- Common grammatical variations.
+
+Allow administrators to add alternative question phrases through the control panel.
+
+The engine should prioritize exact matches, known alternatives, and contextual matches before broader keyword matching.
+
+If confidence is insufficient, do not fabricate an answer.
+
+Ask a relevant clarification question or direct the user to live support.
+
+IMPORTANT: This is a local deterministic question-understanding system, not a new external AI integration.
+
+---
+
+# 6. IMPLEMENT FOLLOW-UP QUESTION BRANCHING
+
+I want the chatbot to guide users through related subjects naturally.
+
+A question should be able to have multiple related questions.
+
+For example:
+
+HOW DOES CGA TRADES WORK?
+
+Related topics:
+
+- Investment.
+- Deposit.
+- Withdrawal.
+- Funding balance.
+- Available balance.
+- Total asset.
+- Rewards.
+- Referrals.
+- Internal transfers.
+- CGA Token.
+- Mining.
+- Marketplace.
+
+When the user selects Investment, the next set of questions should focus on investment.
+
+When the user selects Withdrawal, the next set should focus on withdrawal.
+
+When the user selects Rewards, the next set should focus on rewards.
+
+Implement this as a structured relationship between knowledge-base records.
+
+Do not display every possible question at once.
+
+Use relevant suggestions based on the current conversation.
+
+Allow administrators to manage these relationships.
+
+---
+
+# 7. FIX THE CHATBOT HEADER IN LIGHT THEME
+
+There is an existing visual issue.
+
+When users open the chatbot while using the light theme, the header bar appears black.
+
+This is incorrect.
+
+The header must respect the active application theme.
+
+### Light theme
+
+When the application is in light mode:
+
+- Use the appropriate light-theme header background.
+- Use readable dark text where appropriate.
+- Ensure icons have sufficient contrast.
+- Maintain the CGA Trades brand identity.
+- Do not display an unwanted black header.
+
+### Dark theme
+
+When the application is in dark mode:
+
+- Use the appropriate dark-theme header.
+- Maintain readable text.
+- Use appropriate contrast.
+- Preserve the application's branding.
+
+### Theme synchronization
+
+The chatbot must detect and follow the application's actual active theme.
+
+If a user switches between light and dark mode while using the application, the chatbot must update accordingly.
+
+Do not create an independent theme preference that conflicts with the main application.
+
+Inspect existing design tokens, theme context, and CSS variables before making changes.
+
+---
+
+# 8. REPLACE THE CHATBOT PROFILE IMAGE WITH THE OFFICIAL CGA TRADES LOGO
+
+Currently, the profile image displayed inside the chatbot is the same image used for the floating chatbot launcher.
+
+I do not want this.
+
+The chatbot's internal profile identity should display the official CGA Trades logo.
+
+### Logo requirements
+
+There are two official CGA Trades logo variations:
+
+1. Light-theme logo.
+2. Dark-theme logo.
+
+Inspect the existing application assets and identify the official transparent logo files.
+
+Do not create a new logo.
+
+Do not substitute an unrelated icon.
+
+Do not use the floating chatbot icon as the chatbot profile image.
+
+### Theme-based logo selection
+
+When the user is using light mode:
+
+Display the official transparent logo intended for light mode.
+
+When the user is using dark mode:
+
+Display the official transparent logo intended for dark mode.
+
+Use the existing application theme state to select the correct asset automatically.
+
+### Visual presentation
+
+The logo should:
+
+- Fit correctly inside the chatbot profile area.
+- Maintain its original proportions.
+- Preserve transparency.
+- Avoid unwanted backgrounds.
+- Avoid stretching.
+- Avoid cropping.
+- Remain sharp on high-resolution screens.
+
+The floating chatbot launcher should retain its existing approved icon and animation.
+
+Only replace the profile image inside the opened chatbot.
+
+---
+
+# 9. IMPLEMENT DYNAMIC SUPPORT AGENT NAMES AND PROFILE PHOTOS
+
+This is another mandatory addition.
+
+When a user requests live support and an administrator assigns an agent, the chatbot's identity should change dynamically.
+
+Currently, the chatbot uses the CGA AI Support identity.
+
+After a live-support agent has been assigned, the chatbot should display the actual assigned representative's identity.
+
+### Example
+
+Before assignment:
+
+Name: CGA AI Support
+
+Profile picture: Official CGA Trades logo.
+
+After assignment:
+
+Name: Sarah
+
+Profile picture: Sarah's uploaded profile picture.
+
+If the administrator assigns Julie instead:
+
+Name: Julie
+
+Profile picture: Julie's uploaded profile picture.
+
+The assigned representative's identity must come from the actual administrator assignment.
+
+Do not hardcode agent names or photographs.
+
+### 9.1 Agent profile management in the admin panel
+
+Inside the existing Cipher Customer Support Control Panel, introduce or extend the agent-management interface.
+
+Administrators must be able to:
+
+- Add an agent.
+- Edit an agent's name.
+- Upload an agent profile picture.
+- Replace an agent profile picture.
+- Preview the uploaded image.
+- Update agent information.
+- Activate or deactivate an agent, subject to existing assignment rules.
+
+The administrator should be able to manage these details without redeploying the application.
+
+### 9.2 Agent image storage
+
+Use the application's existing profile-image upload architecture.
+
+Inspect how user profile pictures are currently uploaded and persisted.
+
+Reuse the same secure upload approach.
+
+Prefer Firebase Storage for the actual image file and Firestore for the agent's profile metadata and image reference.
+
+Store information such as:
+
+- Agent ID.
+- Agent display name.
+- Profile image URL.
+- Image storage path.
+- Active status.
+- Relevant existing assignment information.
+
+Do not store large image binaries directly inside Firestore documents.
+
+Follow the existing security and upload rules.
+
+### 9.3 Dynamic identity switching
+
+When an administrator assigns an agent:
+
+1. Retrieve the agent's Firestore profile.
+2. Retrieve the agent's display name.
+3. Retrieve the agent's profile image.
+4. Update the chatbot header.
+5. Replace the CGA AI Support identity with the assigned agent's identity.
+6. Synchronize the change in real time.
+
+The change must happen without requiring the customer to refresh the page.
+
+### 9.4 Agent reassignment
+
+If an administrator changes the assigned agent:
+
+- Update the displayed name.
+- Update the profile picture.
+- Update the typing indicator identity.
+- Preserve the conversation history.
+- Preserve all existing messages.
+- Synchronize the changes immediately.
+
+### 9.5 No assigned agent
+
+If a customer has not yet been assigned a human agent:
+
+Continue displaying:
+
+Name: CGA AI Support
+
+Profile picture: Appropriate official CGA Trades logo for the active theme.
+
+Do not display an empty profile image.
+
+### 9.6 Agent greeting
+
+Preserve the existing assigned-agent greeting mechanism.
+
+Once the administrator approves the live-support request and assigns an agent, the assigned agent's configured identity should be used in the greeting.
+
+For example:
+
+"Hello, my name is Sarah. How may I be of help to you today?"
+
+Use the actual assigned agent's name.
+
+Do not generate a new greeting if one has already been delivered for that assignment.
+
+---
+
+# 10. ENSURE ALL THESE FEATURES WORK TOGETHER
+
+The different features must work as one connected system.
+
+Example of the expected complete experience:
+
+1. A new user opens the CGA Trades chatbot.
+2. The chatbot displays the official CGA Trades logo.
+3. The chatbot uses the active application theme.
+4. The user asks: "How does CGA Trades work?"
+5. The system recognizes the question.
+6. It retrieves the approved answer from Firestore.
+7. It displays the answer.
+8. It displays relevant follow-up questions underneath.
+9. The user selects "How do I invest?"
+10. The system retrieves the investment information.
+11. The user asks: "What is the minimum?"
+12. The system understands that the user means the minimum investment amount.
+13. It retrieves the actual configured minimum investment.
+14. The user asks about withdrawal.
+15. The chatbot explains the applicable withdrawal procedure.
+16. The user requests live support.
+17. The system recognizes the live-support intent.
+18. The existing support queue receives the request.
+19. An administrator approves the request and assigns Sarah.
+20. The chatbot header changes from CGA AI Support to Sarah.
+21. Sarah's uploaded profile picture replaces the CGA Trades logo.
+22. Sarah's greeting appears.
+23. The conversation continues through the existing real-time messaging system.
+
+Every stage must work without external AI APIs.
+
+---
+
+# 11. ADMINISTRATOR CONTROL PANEL ORGANIZATION
+
+Organize the relevant chatbot administration features cleanly.
+
+Within the existing Chat Control Panel, ensure administrators can access:
+
+1. Knowledge Base.
+2. Knowledge Categories.
+3. Questions and Answers.
+4. Alternative Question Phrases.
+5. Follow-up Questions.
+6. Unanswered Questions.
+7. Suggested Prefix Questions.
+8. Agent Profiles.
+9. Agent Profile Pictures.
+10. Existing Customer Support Conversations.
+
+Do not create unnecessary duplicate pages if equivalent functionality already exists.
+
+Extend existing pages where appropriate.
+
+The interface should be clean, intuitive, and consistent with the existing CGA Trades admin panel.
+
+All content changes must become available to the chatbot through Firestore without requiring application redeployment.
+
+---
+
+# 12. PERFORMANCE, SECURITY AND BACKWARD COMPATIBILITY
+
+Before implementing anything, inspect the existing architecture.
+
+Use the existing Firestore collections, services, authentication, and state-management patterns.
+
+Do not create a second chatbot engine.
+
+Do not create a parallel support messaging system.
+
+Do not remove existing knowledge-base records.
+
+Do not delete existing conversations.
+
+Do not break existing agent assignments.
+
+Do not weaken Firestore security rules.
+
+Ensure that:
+
+- Published answers are available to authorized chatbot users.
+- Only authorized administrators can edit knowledge-base information.
+- Only authorized administrators can manage agent profiles.
+- Customers cannot modify agent identities.
+- Customers cannot publish answers.
+- Unpublished answers are not exposed as approved responses.
+- Agent profile images are securely uploaded.
+- Existing customer messages remain accessible.
+- Existing conversation listeners continue working.
+- All dynamic information is synchronized correctly.
+
+The local intent engine must not send customer messages to any external AI provider.
+
+---
+
+# 13. MANDATORY TESTING
+
+Test the implementation thoroughly.
+
+### Test A — Contextual suggestions
+
+Ask:
+
+"How does CGA Trades work?"
+
+Verify that relevant questions appear beneath the answer.
+
+Select "How do I invest?"
+
+Verify that the correct answer appears.
+
+Verify that investment-related suggestions appear beneath it.
+
+### Test B — Alternative question recognition
+
+Test:
+
+- How do I invest?
+- I want to start investing.
+- How do I get started?
+- Investment.
+
+All should resolve to the appropriate investment information.
+
+### Test C — Contextual follow-ups
+
+Ask:
+
+"How do I invest?"
+
+Then:
+
+"What is the minimum?"
+
+Verify that the chatbot understands the reference.
+
+Repeat with:
+
+- How do I deposit? / What happens afterwards?
+- How do I withdraw? / What about weekends?
+- How do I transfer? / What ID do I need?
+
+### Test D — Withdrawal intent branching
+
+Test:
+
+- New withdrawal.
+- Pending withdrawal.
+- Rejected withdrawal.
+- Withdrawal schedule.
+
+Verify that the chatbot identifies the correct issue and provides the appropriate answer.
+
+### Test E — Live-support recognition
+
+Test:
+
+- I want live support.
+- Connect me to an agent.
+- I want to talk to a real person.
+- I need customer service.
+- Live chat.
+
+Verify that all initiate the existing live-support workflow.
+
+### Test F — Knowledge-base management
+
+Create a new question and answer through the administrator panel.
+
+Publish it.
+
+Verify that the chatbot can answer it without redeploying the application.
+
+Edit the answer and verify that the updated version is used.
+
+### Test G — Investment information
+
+Verify the actual investment plans, limits, returns, ROI, durations, and calculations against the existing investment engine.
+
+Do not approve this test if chatbot calculations contradict the real investment system.
+
+### Test H — Wallet balances
+
+Verify that Total Asset, Funding Balance, and Available Balance are explained correctly.
+
+Test relevant questions about each balance.
+
+### Test I — Theme and logo
+
+Test light mode.
+
+Verify the light header and correct transparent CGA Trades logo.
+
+Test dark mode.
+
+Verify the dark header and correct transparent CGA Trades logo.
+
+Switch themes while the chatbot is open.
+
+Verify that the changes are reflected immediately.
+
+### Test J — Agent profile management
+
+Upload a support agent's photograph.
+
+Update the agent's name.
+
+Assign that agent to a test conversation.
+
+Verify that the chatbot immediately displays the correct name and photograph.
+
+Reassign the conversation to another agent.
+
+Verify that the new identity appears.
+
+### Test K — Existing functionality
+
+Verify that all previously implemented chatbot features continue working:
+
+- Existing knowledge base.
+- Unanswered Questions.
+- Manual Questions and Answers.
+- Dynamic suggested questions.
+- Live-support queue.
+- Agent approval.
+- Agent assignment.
+- Agent greeting.
+- Real-time messaging.
+- Typing indicators.
+- Virtual assistant pause/resume.
+- Offline synchronization.
+- Existing conversation history.
+
+---
+
+# 14. FINAL TECHNICAL REPORT
+
+After implementation, provide a detailed report containing:
+
+1. Files inspected.
+2. Files modified.
+3. Files created.
+4. Existing Firestore collections reused.
+5. Any new Firestore fields or collections introduced.
+6. How contextual suggestions work.
+7. How alternative question recognition works.
+8. How conversation context is maintained.
+9. How investment information is retrieved.
+10. How investment calculations are verified.
+11. How administrator knowledge management works.
+12. How agent profile uploads work.
+13. How dynamic agent identities work.
+14. How light/dark theme logo switching works.
+15. How external AI dependencies were avoided.
+16. Tests completed.
+17. Tests passed.
+18. Tests failed.
+19. Remaining production verification requirements.
+
+Clearly distinguish between locally tested features and features verified in the actual deployed production environment.
+
+---
+
+# FINAL ACCEPTANCE REQUIREMENTS
+
+The implementation will only be considered complete when:
+
+- The chatbot displays relevant follow-up questions after its answers.
+- Users can navigate naturally between related topics.
+- The chatbot understands alternative ways of expressing the same question.
+- The chatbot understands short contextual follow-up questions.
+- The chatbot can recognize live-support requests expressed in different ways.
+- The knowledge base covers all essential CGA Trades application sections.
+- Investment information comes from the actual investment configuration.
+- Wallet balances are explained correctly.
+- Withdrawal schedules and rules are accurate.
+- Administrators can edit and publish knowledge without redeployment.
+- The light-theme chatbot header is no longer black.
+- The official transparent CGA Trades logo appears inside the chatbot.
+- The correct logo is selected automatically for light and dark themes.
+- Assigned agents have individually editable names and profile pictures.
+- Agent names and profile pictures update automatically after assignment.
+- Existing support conversations and functionality remain intact.
+- No external AI API is used.
+- No unrelated application functionality is modified.
+
+**FINAL DIRECTIVE:**
+
+Build a comprehensive, intelligent, contextual, admin-managed CGA Trades chatbot.
+
+The system should understand users naturally, guide them through related questions, provide accurate information about every essential section of CGA Trades, and dynamically adapt its identity when a human support agent is assigned.
+
+All knowledge must remain editable from the administrator control panel.
+
+All automated responses must come from the approved internal knowledge base and application logic.
+
+No Gemini API. No OpenAI API. No external AI API.
+
+Keep the implementation clean, secure, scalable, responsive, and premium.
+
+DO NOT BREAK EXISTING CODE. DO NOT BREAK EXISTING LOGIC. DO NOT MODIFY UNRELATED FEATURES.

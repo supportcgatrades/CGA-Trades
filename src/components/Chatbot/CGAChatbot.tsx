@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  Bot,
   Send,
   Headset,
   User,
@@ -14,6 +13,15 @@ import {
   AlertCircle,
   RefreshCw,
   Lock,
+  Clock,
+  WifiOff,
+  Sparkles,
+  Image as ImageIcon,
+  Camera,
+  Paperclip,
+  X,
+  CheckCircle2,
+  ZoomIn,
 } from 'lucide-react';
 import {
   useChatbot,
@@ -21,14 +29,160 @@ import {
   isTicketClosedOrExpired,
   buildCombinedQueueNotificationText,
 } from '../../contexts/ChatbotContext';
+import { validateSupportImageFile } from '../../services/supportImageService';
+import { useTheme } from '../../contexts/ThemeContext';
 import { UNMATCHED_FALLBACK_MESSAGE } from '../../data/supportKnowledgeDefaults';
+import {
+  computeSuggestedFollowUps,
+  detectHumanAgentIntent,
+  isKnowledgeEntryPubliclyActive,
+  matchKnowledgeBaseQuestion,
+} from '../../services/supportKbMatcher';
 import { cn } from '../../lib/utils';
+
+const CGA_LOGO_LIGHT_URL = 'https://i.imgur.com/nRbbYnS.png';
+const CGA_LOGO_DARK_URL = 'https://i.imgur.com/nRbbYnS.png';
 
 const WELCOME_TITLE = 'CGA AI Support';
 const WELCOME_FULL_TEXT =
   'Welcome to CGA Trades! Ask any question, we are here to assist and guide you properly.\n\nHow can we help you today?';
 
 type WelcomeStage = 'idle' | 'waiting' | 'typing' | 'ready';
+
+function getAgentInitials(name?: string): string {
+  const clean = String(name || 'Support Agent').trim();
+  if (!clean) return 'SA';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function ChatbotIdentityAvatar({
+  isDark,
+  isOnline,
+  isAssigned,
+  agentName,
+  agentPhotoUrl,
+  size = 'header',
+}: {
+  isDark: boolean;
+  isOnline?: boolean;
+  isAssigned?: boolean;
+  agentName?: string;
+  agentPhotoUrl?: string;
+  size?: 'header' | 'sm';
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [agentPhotoUrl, isAssigned]);
+
+  if (isAssigned) {
+    const showPhoto = Boolean(agentPhotoUrl && !imgFailed);
+    if (size === 'sm') {
+      return showPhoto ? (
+        <img
+          src={agentPhotoUrl}
+          alt={agentName || 'Support Agent'}
+          onError={() => setImgFailed(true)}
+          className="w-4 h-4 rounded-full object-cover border border-blue-400/50 shrink-0"
+          referrerPolicy="no-referrer"
+        />
+      ) : (
+        <span className="w-4 h-4 rounded-full bg-blue-600 text-[#ffffff] text-[8px] font-black flex items-center justify-center shrink-0">
+          {getAgentInitials(agentName).slice(0, 1)}
+        </span>
+      );
+    }
+
+    return (
+      <div
+        data-testid="chatbot-identity-avatar"
+        className={cn(
+          'w-10 h-10 rounded-full flex items-center justify-center shrink-0 relative overflow-visible',
+          showPhoto
+            ? isDark
+              ? 'border-2 border-blue-400/60 bg-slate-900 shadow-lg shadow-blue-500/20'
+              : 'border-2 border-blue-500/50 bg-white shadow-md shadow-blue-500/15'
+            : 'bg-gradient-to-br from-blue-600 to-blue-700 text-[#ffffff] shadow-lg shadow-blue-500/25'
+        )}
+      >
+        {showPhoto ? (
+          <img
+            src={agentPhotoUrl}
+            alt={agentName || 'Support Agent'}
+            onError={() => setImgFailed(true)}
+            className="w-full h-full rounded-full object-cover"
+            referrerPolicy="no-referrer"
+          />
+        ) : (
+          <span className="text-xs font-black tracking-tight text-[#ffffff]">
+            {getAgentInitials(agentName)}
+          </span>
+        )}
+        {typeof isOnline === 'boolean' && (
+          <span
+            className={cn(
+              'absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2',
+              isDark ? 'border-[#07160d]' : 'border-white',
+              isOnline ? 'bg-emerald-400' : 'bg-amber-400'
+            )}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const logoSrc = isDark ? CGA_LOGO_DARK_URL : CGA_LOGO_LIGHT_URL;
+  if (size === 'sm') {
+    return (
+      <span
+        className={cn(
+          'w-4 h-4 rounded-full p-[1.5px] inline-flex items-center justify-center shrink-0 border',
+          isDark
+            ? 'bg-[#0b1f13] border-emerald-400/35'
+            : 'bg-white border-emerald-600/25'
+        )}
+      >
+        <img
+          src={logoSrc}
+          alt="CGA Trades Logo"
+          className="w-full h-full object-contain"
+          referrerPolicy="no-referrer"
+        />
+      </span>
+    );
+  }
+
+  return (
+    <div
+      data-testid="chatbot-identity-avatar"
+      className={cn(
+        'w-10 h-10 rounded-2xl p-1.5 flex items-center justify-center shrink-0 relative border transition-colors',
+        isDark
+          ? 'bg-[#0c2316] border-emerald-400/30 shadow-lg shadow-[#009e42]/20'
+          : 'bg-white border-slate-200 shadow-sm'
+      )}
+    >
+      <img
+        src={logoSrc}
+        alt="CGA Trades Official Logo"
+        className="w-full h-full object-contain"
+        referrerPolicy="no-referrer"
+      />
+      {typeof isOnline === 'boolean' && (
+        <span
+          className={cn(
+            'absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2',
+            isDark ? 'border-[#07160d]' : 'border-white',
+            isOnline ? 'bg-emerald-400' : 'bg-amber-400'
+          )}
+        />
+      )}
+    </div>
+  );
+}
 
 function formatMessageTime(msg: SupportChatMessage): string {
   const raw = msg.created_at;
@@ -67,10 +221,13 @@ function getPublicSenderLabel(
   msg: SupportChatMessage,
   assignedAgentName?: string
 ): string {
-  if (msg.senderType === 'user') return 'You';
-  if (msg.senderType === 'ai') return 'CGA AI Support';
   const raw = (msg.senderName || '').trim();
   const hasCipher = raw.toLowerCase().includes('cipher');
+  if (msg.senderType === 'user') return 'You';
+  if (msg.senderType === 'ai') {
+    if (raw && !hasCipher) return raw;
+    return 'CGA AI Support';
+  }
   if (msg.senderType === 'system') {
     return !raw || hasCipher ? 'CGA Support' : raw;
   }
@@ -122,6 +279,7 @@ function renderFormattedChatText(text: string): React.ReactNode {
 }
 
 export default function CGAChatbot() {
+  const { isDark } = useTheme();
   const {
     isOpen,
     isClosing,
@@ -131,24 +289,34 @@ export default function CGAChatbot() {
     isLoading,
     isAiTyping,
     isSending,
+    isUploadingImage,
+    uploadProgress,
     isWaitingForAgent,
     isAuthenticatedUser,
+    isOnline,
     activeTicket,
+    archivedClosureView,
     ticketHistory,
     messages,
     streamingMessage,
     assignedAgentTyping,
+    virtualAssistantTyping,
     queueStatus,
+    supportAgents,
+    activeKbEntries,
     welcomeQuestions,
     welcomeSessionNonce,
     chatError,
     failedRetryMessage,
     sendMessage,
+    sendImageAttachment,
+    respondToResolutionPrompt,
     retryLastMessage,
     requestLiveAgent,
     startNewConversation,
     selectTicket,
     reopenTicket,
+    notifyCustomerTyping,
   } = useChatbot();
 
   const [input, setInput] = useState('');
@@ -159,12 +327,68 @@ export default function CGAChatbot() {
   const [freshWelcomeTicketId, setFreshWelcomeTicketId] = useState<string | null>(null);
   const [suggestionSubmittedForKey, setSuggestionSubmittedForKey] = useState<string | null>(null);
   const [isBannerRetracting, setIsBannerRetracting] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
+  const [selectedImagePreviewUrl, setSelectedImagePreviewUrl] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; fileName?: string } | null>(null);
+  const [viewportBox, setViewportBox] = useState<{
+    height: number | null;
+    offsetTop: number;
+  }>({
+    height: null,
+    offsetTop: 0,
+  });
 
   const completedSessionKeyRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const currentSessionKey = `${isAuthenticatedUser ? 'auth' : 'guest'}:${welcomeSessionNonce}`;
+
+  // Pin support shell precisely inside the active visual viewport so opening/reopening
+  // or focusing mobile inputs never scrolls, clips, or zooms the header out of frame.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+      if (vv) {
+        setViewportBox({
+          height: Math.round(vv.height),
+          offsetTop: Math.max(0, Math.round(vv.offsetTop)),
+        });
+      } else {
+        setViewportBox({
+          height: window.innerHeight,
+          offsetTop: 0,
+        });
+      }
+    };
+
+    syncViewport();
+    const rafId = window.requestAnimationFrame(syncViewport);
+    const vv = window.visualViewport;
+    window.addEventListener('resize', syncViewport);
+    if (vv) {
+      vv.addEventListener('resize', syncViewport);
+      vv.addEventListener('scroll', syncViewport);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', syncViewport);
+      if (vv) {
+        vv.removeEventListener('resize', syncViewport);
+        vv.removeEventListener('scroll', syncViewport);
+      }
+    };
+  }, [isOpen, showHistoryView, activeTicket?.id]);
 
   useEffect(() => {
     if (!isOpen || showHistoryView || isLoading) {
@@ -249,6 +473,7 @@ export default function CGAChatbot() {
     messages,
     streamingMessage,
     assignedAgentTyping,
+    virtualAssistantTyping,
     isAiTyping,
     isWaitingForAgent,
     isOpen,
@@ -299,13 +524,69 @@ export default function CGAChatbot() {
     Boolean(activeTicket) && activeTicket?.status === 'resolved' && !isTicketClosed;
   const isInputLocked = isWaitingForAgent || isTicketClosed;
 
+  useEffect(() => {
+    return () => {
+      if (selectedImagePreviewUrl) {
+        try {
+          URL.revokeObjectURL(selectedImagePreviewUrl);
+        } catch {}
+      }
+    };
+  }, [selectedImagePreviewUrl]);
+
+  const clearSelectedImage = () => {
+    if (selectedImagePreviewUrl) {
+      try {
+        URL.revokeObjectURL(selectedImagePreviewUrl);
+      } catch {}
+    }
+    setSelectedImageFile(null);
+    setSelectedImagePreviewUrl(null);
+    setImageError(null);
+  };
+
+  const handleImageFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setAttachMenuOpen(false);
+    if (!file) return;
+
+    const validation = validateSupportImageFile(file);
+    if (!validation.valid) {
+      setImageError(validation.error || 'Invalid image file selected.');
+      return;
+    }
+
+    if (selectedImagePreviewUrl) {
+      try {
+        URL.revokeObjectURL(selectedImagePreviewUrl);
+      } catch {}
+    }
+    setImageError(null);
+    setSelectedImageFile(file);
+    setSelectedImagePreviewUrl(URL.createObjectURL(file));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const text = input.trim();
-    if (!text || isSending || isAiTyping || isInputLocked) return;
+    if (isInputLocked || isSending || isUploadingImage || isAiTyping) return;
     if (showOnboardingWelcomeBanner) {
       dismissOnboardingWelcomeBanner();
     }
+    notifyCustomerTyping(false);
+
+    if (selectedImageFile) {
+      const caption = input.trim();
+      const uploaded = await sendImageAttachment(selectedImageFile, caption);
+      if (uploaded) {
+        clearSelectedImage();
+        if (caption) setInput('');
+      }
+      return;
+    }
+
+    const text = input.trim();
+    if (!text) return;
     setInput('');
     await sendMessage(text);
   };
@@ -343,10 +624,17 @@ export default function CGAChatbot() {
       ? streamingMessage.text
       : null;
 
-  const headerSubtitle = queueStatus.isAssigned
+  const headerTitle = showHistoryView
+    ? 'Chat History'
+    : queueStatus.isAssigned && queueStatus.assignedAgentName
     ? queueStatus.assignedAgentName
-      ? `Connected with ${queueStatus.assignedAgentName}`
-      : 'Live Support Connected'
+    : 'CGA AI Support';
+
+  const headerSubtitle = queueStatus.isAssigned
+    ? queueStatus.assignedAgentRole ||
+      (queueStatus.assignedAgentName
+        ? `Live Support • ${queueStatus.assignedAgentName}`
+        : 'Live Support Connected')
     : isWaitingForAgent
     ? queueStatus.position
       ? `Support Queue • Position #${queueStatus.position}`
@@ -357,10 +645,21 @@ export default function CGAChatbot() {
     ? 'Resolved Conversation'
     : '24/7 Customer Support';
 
+  const latestAiMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].senderType === 'ai') return messages[i].id;
+    }
+    return null;
+  }, [messages]);
+
   return (
     <main
       aria-label="CGA AI Customer Support"
-      className="relative min-h-[100dvh] h-[100dvh] w-full flex flex-col bg-slate-50 dark:bg-[#050608] text-slate-900 dark:text-white overflow-hidden"
+      style={{
+        top: `${viewportBox.offsetTop}px`,
+        height: viewportBox.height ? `${viewportBox.height}px` : '100dvh',
+      }}
+      className="fixed inset-x-0 z-30 w-full flex flex-col bg-slate-50 dark:bg-[#050608] text-slate-900 dark:text-white overflow-hidden"
     >
       {showOnboardingWelcomeBanner && !isClosing && (
         <div
@@ -406,40 +705,76 @@ export default function CGAChatbot() {
           isClosing ? 'cga-chatbot-window-exit' : 'cga-chatbot-window-enter'
         )}
       >
-        {/* Top Navigation & Branding Header */}
-        <header className="bg-gradient-to-r from-[#07160d] via-[#0c2617] to-[#07160d] text-white px-4 sm:px-6 py-3.5 border-b border-emerald-500/20 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Top Navigation & Theme-Synchronized Branding Header */}
+        <header
+          data-testid="chatbot-header"
+          data-theme-mode={isDark ? 'dark' : 'light'}
+          className={cn(
+            'px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top,0px))] pb-3.5 border-b flex items-center justify-between gap-3 shrink-0 overflow-hidden transition-colors duration-200',
+            isDark
+              ? 'bg-gradient-to-r from-[#07160d] via-[#0c2617] to-[#07160d] text-white border-emerald-500/20'
+              : 'bg-gradient-to-r from-white via-[#f3fbf6] to-slate-50 text-slate-900 border-slate-200 shadow-xs'
+          )}
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => {
                 if (showHistoryView) {
                   setShowHistoryView(false);
                 } else {
+                  notifyCustomerTyping(false);
                   closeChat();
                 }
               }}
-              className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer shrink-0"
+              className={cn(
+                'w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0',
+                isDark
+                  ? 'bg-white/10 hover:bg-white/20 text-white'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80'
+              )}
               title={showHistoryView ? 'Back to Chat' : 'Back'}
               aria-label={showHistoryView ? 'Back to Chat' : 'Back'}
             >
               <ChevronLeft size={20} />
             </button>
 
-            <div className="w-10 h-10 rounded-2xl bg-[#009e42] text-white flex items-center justify-center shadow-lg shadow-[#009e42]/30 shrink-0 relative">
-              <Bot size={20} />
-              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#07160d]" />
-            </div>
+            <ChatbotIdentityAvatar
+              isDark={isDark}
+              isOnline={isOnline}
+              isAssigned={!showHistoryView && queueStatus.isAssigned}
+              agentName={queueStatus.assignedAgentName}
+              agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
+              size="header"
+            />
 
-            <div className="min-w-0">
-              <h1 className="text-xs sm:text-sm font-black uppercase tracking-wider truncate">
-                {showHistoryView ? 'Chat History' : 'CGA AI Support'}
+            <div className="min-w-0 flex-1">
+              <h1
+                data-testid="chatbot-header-title"
+                className={cn(
+                  'text-xs sm:text-sm font-black uppercase tracking-wider truncate',
+                  isDark ? 'text-white' : 'text-slate-900'
+                )}
+              >
+                {headerTitle}
               </h1>
               <p
                 data-testid="support-header-status"
-                className="text-[11px] font-semibold text-emerald-300 truncate"
+                className={cn(
+                  'text-[11px] font-semibold truncate',
+                  queueStatus.isAssigned
+                    ? isDark
+                      ? 'text-blue-300'
+                      : 'text-blue-600'
+                    : isDark
+                    ? 'text-emerald-300'
+                    : 'text-[#008a39]'
+                )}
               >
                 {showHistoryView
                   ? `${ticketHistory.length} Saved Conversation${ticketHistory.length === 1 ? '' : 's'}`
+                  : !isOnline
+                  ? 'Offline • Messages queued for sync'
                   : headerSubtitle}
               </p>
             </div>
@@ -453,8 +788,10 @@ export default function CGAChatbot() {
                 className={cn(
                   'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer',
                   showHistoryView
-                    ? 'bg-[#009e42] text-white'
-                    : 'text-white/80 hover:text-white bg-white/5 hover:bg-white/15'
+                    ? 'bg-[#009e42] text-[#ffffff]'
+                    : isDark
+                    ? 'text-white/80 hover:text-white bg-white/5 hover:bg-white/15'
+                    : 'text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200/80'
                 )}
                 title="Chat History"
                 aria-label="Chat History"
@@ -468,7 +805,12 @@ export default function CGAChatbot() {
               type="button"
               onClick={handleStartFreshConversation}
               disabled={isSending}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold text-white/85 hover:text-white bg-white/10 hover:bg-white/20 transition-colors cursor-pointer disabled:opacity-40"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-40',
+                isDark
+                  ? 'text-white/85 hover:text-white bg-white/10 hover:bg-white/20'
+                  : 'text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200/80'
+              )}
               title="New Conversation"
               aria-label="New Conversation"
             >
@@ -478,24 +820,45 @@ export default function CGAChatbot() {
           </div>
         </header>
 
-        {/* Bank Transfer Payment Context Strip (Emerald non-queue payment summary) */}
-        {!showHistoryView && activeTicket?.paymentContext && (
-          <div className="px-4 sm:px-6 py-2 bg-[#009e42]/10 border-b border-[#009e42]/20 flex items-center justify-between gap-2 text-xs shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <Building2 size={14} className="text-[#009e42] shrink-0" />
-              <span className="font-bold text-slate-900 dark:text-white truncate">
-                Bank Transfer Request • $
-                {Number(activeTicket.paymentContext.amountUsd || 0).toLocaleString()}{' '}
-                {activeTicket.paymentContext.planName
-                  ? `(${activeTicket.paymentContext.planName})`
-                  : ''}
-              </span>
-            </div>
-            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#009e42] text-white shrink-0">
-              Priority
+        {/* Subtle Offline Sync Strip */}
+        {!showHistoryView && !isOnline && (
+          <div
+            data-testid="support-offline-banner"
+            className="px-4 sm:px-6 py-1.5 bg-amber-500/12 border-b border-amber-500/25 flex items-center gap-2 text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0"
+          >
+            <WifiOff size={13} className="shrink-0" />
+            <span>
+              You are offline. Any messages sent here are saved and will deliver automatically once reconnected.
             </span>
           </div>
         )}
+
+        {/* Investment Account Request / Bank Transfer Context Strip */}
+        {!showHistoryView &&
+          (activeTicket?.paymentContext ||
+            activeTicket?.bankTransferRequest ||
+            activeTicket?.category === 'bank_transfer_request') && (
+            <div className="px-4 sm:px-6 py-2 bg-[#009e42]/10 border-b border-[#009e42]/20 flex items-center justify-between gap-2 text-xs shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2 size={14} className="text-[#009e42] shrink-0" />
+                <span className="font-bold text-slate-900 dark:text-white truncate">
+                  {activeTicket?.paymentContext
+                    ? `$${Number(activeTicket.paymentContext.amountUsd || 0).toLocaleString()}${
+                        activeTicket.paymentContext.planName
+                          ? ` • ${activeTicket.paymentContext.planName}`
+                          : ''
+                      }`
+                    : 'Investment Funding & Payment Desk'}
+                </span>
+              </div>
+              <span
+                data-testid="investment-account-request-badge"
+                className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#009e42] text-[#ffffff] shrink-0"
+              >
+                INVESTMENT ACCOUNT REQUEST
+              </span>
+            </div>
+          )}
 
         {/* Main Scrollable Area: Chat History Archive OR Conversation Transcript */}
         {showHistoryView ? (
@@ -510,7 +873,7 @@ export default function CGAChatbot() {
               <button
                 type="button"
                 onClick={handleStartFreshConversation}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-white text-xs font-bold cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-xs font-bold cursor-pointer shrink-0"
               >
                 <Plus size={14} />
                 <span>New Chat</span>
@@ -594,7 +957,7 @@ export default function CGAChatbot() {
                     className="flex flex-col items-start space-y-1 mr-auto"
                   >
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      <Bot size={12} className="text-[#009e42]" />
+                      <ChatbotIdentityAvatar isDark={isDark} size="sm" />
                       <span className="text-[#009e42]">{WELCOME_TITLE}</span>
                     </div>
                     <div className="px-4 py-3 rounded-2xl rounded-tl-sm bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center gap-1.5 shadow-sm">
@@ -618,7 +981,7 @@ export default function CGAChatbot() {
                   >
                     <div className="p-4 rounded-2xl rounded-tl-sm bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 text-sm leading-relaxed text-slate-700 dark:text-slate-200 shadow-sm whitespace-pre-wrap w-full">
                       <div className="flex items-center gap-2 mb-1.5 font-bold text-[#009e42]">
-                        <Bot size={16} />
+                        <ChatbotIdentityAvatar isDark={isDark} size="sm" />
                         <span>{WELCOME_TITLE}</span>
                       </div>
                       {messages.length === 0 && !activeTicket
@@ -703,6 +1066,55 @@ export default function CGAChatbot() {
                     (Boolean(msg.metadata?.isUnmatchedFallback) ||
                       msg.text.trim() === UNMATCHED_FALLBACK_MESSAGE);
 
+                  const adminAvatarProfile = isAdmin
+                    ? supportAgents.find(
+                        (a) =>
+                          (queueStatus.assignedAgentId &&
+                            a.id === queueStatus.assignedAgentId &&
+                            (!queueStatus.assignedAgentName ||
+                              queueStatus.assignedAgentName.trim().toLowerCase() ===
+                                publicSenderName.trim().toLowerCase())) ||
+                          a.displayName.trim().toLowerCase() ===
+                            publicSenderName.trim().toLowerCase()
+                      )
+                    : undefined;
+
+                  const isLatestAiAndShowFollowUps =
+                    msg.senderType === 'ai' &&
+                    msg.id === latestAiMessageId &&
+                    !isWaitingForAgent &&
+                    !isTicketClosed &&
+                    !activeStreamingText &&
+                    !virtualAssistantTyping &&
+                    !isAiTyping;
+
+                  const contextualFollowUps = (() => {
+                    if (!isLatestAiAndShowFollowUps) return [];
+                    const rawList: string[] = Array.isArray(msg.metadata?.suggestedFollowUps)
+                      ? msg.metadata.suggestedFollowUps
+                      : [];
+                    const verifiedList = rawList.filter((q) => {
+                      const clean = String(q || '').trim();
+                      if (!clean) return false;
+                      if (detectHumanAgentIntent(clean)) return true;
+                      const check = matchKnowledgeBaseQuestion(clean, activeKbEntries);
+                      return check.matched && !check.unmatched;
+                    });
+                    if (verifiedList.length > 0) return verifiedList.slice(0, 6);
+
+                    const matchedEntry = msg.metadata?.kbEntryId
+                      ? activeKbEntries.find(
+                          (e) =>
+                            e.id === msg.metadata?.kbEntryId && isKnowledgeEntryPubliclyActive(e)
+                        ) || null
+                      : null;
+                    return computeSuggestedFollowUps({
+                      matchedEntry,
+                      entries: activeKbEntries,
+                      userText: msg.text,
+                    });
+                  })();
+
                   return (
                     <div
                       key={msg.id}
@@ -719,31 +1131,82 @@ export default function CGAChatbot() {
                           </>
                         ) : isAdmin ? (
                           <>
-                            <Headset size={12} className="text-blue-500" />
+                            <ChatbotIdentityAvatar
+                              isDark={isDark}
+                              isAssigned={true}
+                              agentName={publicSenderName}
+                              agentPhotoUrl={
+                                adminAvatarProfile?.photoUrl ||
+                                (queueStatus.assignedAgentName === publicSenderName
+                                  ? queueStatus.assignedAgentPhotoUrl
+                                  : undefined)
+                              }
+                              size="sm"
+                            />
                             <span className="text-blue-600 dark:text-blue-400">
                               {publicSenderName}
                             </span>
                           </>
                         ) : (
                           <>
-                            <Bot size={12} className="text-[#009e42]" />
-                            <span className="text-[#009e42]">CGA AI Support</span>
+                            <ChatbotIdentityAvatar isDark={isDark} size="sm" />
+                            <span className="text-[#009e42]">{publicSenderName}</span>
                           </>
                         )}
-                        {timeLabel && <span className="font-normal opacity-75">• {timeLabel}</span>}
+                        {isCustomer && msg.hasPendingWrites ? (
+                          <span
+                            data-testid="message-pending-indicator"
+                            className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400"
+                          >
+                            • <Clock size={10} /> Pending
+                          </span>
+                        ) : (
+                          timeLabel && <span className="font-normal opacity-75">• {timeLabel}</span>
+                        )}
                       </div>
 
                       <div
                         className={cn(
-                          'px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words shadow-sm',
+                          'px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words shadow-sm space-y-2',
                           isCustomer
-                            ? 'bg-[#009e42] text-white rounded-2xl rounded-tr-sm'
+                            ? 'bg-[#009e42] text-[#ffffff] rounded-2xl rounded-tr-sm'
                             : isAdmin
                             ? 'bg-blue-600/10 dark:bg-blue-500/15 border border-blue-500/30 text-slate-900 dark:text-white rounded-2xl rounded-tl-sm'
                             : 'bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-100 rounded-2xl rounded-tl-sm'
                         )}
                       >
-                        {isCustomer ? msg.text : renderFormattedChatText(msg.text)}
+                        {msg.attachment?.url && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightboxImage({
+                                url: msg.attachment!.url,
+                                fileName: msg.attachment!.fileName,
+                              })
+                            }
+                            className="group relative block rounded-xl overflow-hidden border border-black/10 dark:border-white/15 bg-black/20 cursor-pointer max-w-[260px]"
+                            title="Open full-size image"
+                          >
+                            <img
+                              src={msg.attachment.url}
+                              alt={msg.attachment.fileName || 'Support Attachment'}
+                              className="max-h-56 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                              referrerPolicy="no-referrer"
+                            />
+                            <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-lg bg-black/65 text-[#ffffff] text-[10px] font-bold inline-flex items-center gap-1 backdrop-blur-sm">
+                              <ZoomIn size={11} />
+                              <span>Inspect</span>
+                            </span>
+                          </button>
+                        )}
+                        {(!msg.attachment?.url ||
+                          (msg.text &&
+                            !msg.text.startsWith('Sent image attachment:') &&
+                            !msg.text.startsWith('Sent image:'))) && (
+                          <div>
+                            {isCustomer ? msg.text : renderFormattedChatText(msg.text)}
+                          </div>
+                        )}
                       </div>
 
                       {isUnmatchedFallbackReply &&
@@ -761,20 +1224,49 @@ export default function CGAChatbot() {
                             <span>Request Live Support Agent</span>
                           </button>
                         )}
+
+                      {contextualFollowUps.length > 0 && (
+                        <motion.div
+                          data-testid="ai-contextual-followups"
+                          initial={{ opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="flex flex-wrap justify-start gap-1.5 pt-1 w-full"
+                        >
+                          {contextualFollowUps.map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              disabled={isSending || isAiTyping || isInputLocked}
+                              onClick={() => sendMessage(q)}
+                              className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50 shadow-2xs"
+                            >
+                              <Sparkles size={11} className="text-[#009e42] shrink-0" />
+                              <span>{q}</span>
+                            </button>
+                          ))}
+                        </motion.div>
+                      )}
                     </div>
                   );
                 })}
 
-                {/* Assigned live agent ~2s typing indicator before persistent greeting arrives */}
-                {assignedAgentTyping && (
+                {/* Live typing indicator: human agent manual/approval typing OR Virtual Assistant 5-15s typing */}
+                {assignedAgentTyping ? (
                   <div
                     data-testid="agent-typing-indicator"
                     className="flex flex-col items-start space-y-1 mr-auto"
                   >
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      <Headset size={12} className="text-blue-500" />
+                      <ChatbotIdentityAvatar
+                        isDark={isDark}
+                        isAssigned={true}
+                        agentName={assignedAgentTyping.agentName}
+                        agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
+                        size="sm"
+                      />
                       <span className="text-blue-600 dark:text-blue-400">
-                        {assignedAgentTyping.agentName}
+                        {assignedAgentTyping.agentName} is typing...
                       </span>
                     </div>
                     <div className="px-4 py-3 rounded-2xl rounded-tl-sm bg-blue-600/10 dark:bg-blue-500/15 border border-blue-500/30 flex items-center gap-1.5 shadow-sm">
@@ -783,31 +1275,44 @@ export default function CGAChatbot() {
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" />
                     </div>
                   </div>
-                )}
-
-                {/* Live streaming / progressively typed AI response */}
-                {activeStreamingText ? (
+                ) : activeStreamingText ? (
                   <div
                     data-testid="ai-streaming-message"
                     className="flex flex-col max-w-[88%] sm:max-w-[78%] space-y-1 mr-auto items-start"
                   >
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      <Bot size={12} className="text-[#009e42]" />
-                      <span className="text-[#009e42]">CGA AI Support</span>
+                      <ChatbotIdentityAvatar
+                        isDark={isDark}
+                        isAssigned={queueStatus.isAssigned}
+                        agentName={queueStatus.assignedAgentName}
+                        agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
+                        size="sm"
+                      />
+                      <span className="text-[#009e42]">
+                        {virtualAssistantTyping?.displayName || 'CGA AI Support'}
+                      </span>
                     </div>
                     <div className="px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words shadow-sm bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-100 rounded-2xl rounded-tl-sm">
                       {renderFormattedChatText(activeStreamingText)}
                       <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#009e42] animate-pulse" />
                     </div>
                   </div>
-                ) : isAiTyping ? (
+                ) : virtualAssistantTyping || isAiTyping ? (
                   <div
                     data-testid="ai-typing-indicator"
                     className="flex flex-col items-start space-y-1 mr-auto"
                   >
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      <Bot size={12} className="text-[#009e42]" />
-                      <span className="text-[#009e42]">CGA AI Support</span>
+                      <ChatbotIdentityAvatar
+                        isDark={isDark}
+                        isAssigned={queueStatus.isAssigned}
+                        agentName={queueStatus.assignedAgentName}
+                        agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
+                        size="sm"
+                      />
+                      <span className="text-[#009e42]">
+                        {virtualAssistantTyping?.displayName || 'CGA AI Support'} is typing...
+                      </span>
                     </div>
                     <div className="px-4 py-3 rounded-2xl rounded-tl-sm bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center gap-1.5 shadow-sm">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#009e42] animate-bounce [animation-delay:-0.2s]" />
@@ -829,7 +1334,7 @@ export default function CGAChatbot() {
                           type="button"
                           onClick={() => retryLastMessage()}
                           disabled={isSending || isAiTyping || isInputLocked}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
                         >
                           <RefreshCw size={12} />
                           <span>Retry</span>
@@ -847,7 +1352,44 @@ export default function CGAChatbot() {
 
         {/* Footer Controls & Message Composer */}
         {!showHistoryView && (
-          <footer className="p-3 sm:p-4 bg-white dark:bg-[#0b0e14] border-t border-slate-200 dark:border-white/10 space-y-2 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] shrink-0">
+          <footer className="p-3 sm:p-4 bg-white dark:bg-[#0b0e14] border-t border-slate-200 dark:border-white/10 space-y-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] shrink-0">
+            {/* Resolution Confirmation Bar (YES / NO) */}
+            {!archivedClosureView &&
+              activeTicket?.resolutionPromptPending === true &&
+              !isTicketClosed && (
+                <div
+                  data-testid="resolution-confirmation-bar"
+                  className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5"
+                >
+                  <div className="flex items-start gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    <CheckCircle2 size={16} className="text-[#009e42] shrink-0 mt-0.5" />
+                    <span>
+                      Has your issue been resolved? Is there anything else we can assist you with?
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => respondToResolutionPrompt(true)}
+                      data-testid="resolution-yes-btn"
+                      className="flex-1 min-w-[170px] px-3.5 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-black uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      YES, I NEED MORE ASSISTANCE
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => respondToResolutionPrompt(false)}
+                      data-testid="resolution-no-btn"
+                      className="flex-1 min-w-[140px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-white/10 dark:hover:bg-white/20 text-[#ffffff] text-[11px] font-black uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      NO, THANK YOU
+                    </button>
+                  </div>
+                </div>
+              )}
+
             {isTicketClosed ? (
               <div
                 data-testid="closed-session-banner"
@@ -856,13 +1398,13 @@ export default function CGAChatbot() {
                 <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
                   <Lock size={15} className="text-slate-400 shrink-0" />
                   <span>
-                    This support conversation is closed. Start a new conversation for further assistance.
+                    This support conversation has been resolved and archived. Start a new conversation for further assistance.
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={handleStartFreshConversation}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-xs font-bold transition-colors cursor-pointer shrink-0"
                 >
                   <Plus size={14} />
                   <span>Start New Conversation</span>
@@ -870,55 +1412,192 @@ export default function CGAChatbot() {
               </div>
             ) : (
               <>
-                {(isTicketResolvedOnly || activeTicket) && (
-                  <div className="flex items-center justify-between gap-2">
-                    {isTicketResolvedOnly && activeTicket && (
+                {(isTicketResolvedOnly || activeTicket) &&
+                  activeTicket?.resolutionPromptPending !== true && (
+                    <div className="flex items-center justify-between gap-2">
+                      {isTicketResolvedOnly && activeTicket && (
+                        <button
+                          type="button"
+                          onClick={() => reopenTicket(activeTicket.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/25 transition-colors cursor-pointer"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Reopen Conversation</span>
+                        </button>
+                      )}
+
+                      {activeTicket && (
+                        <span className="text-[10px] font-mono text-slate-400 ml-auto truncate">
+                          ID: {activeTicket.id.slice(0, 10)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                {imageError && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-600 dark:text-rose-300">
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle size={14} className="shrink-0" />
+                      <span>{imageError}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setImageError(null)}
+                      className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 cursor-pointer"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
+
+                {selectedImageFile && selectedImagePreviewUrl && (
+                  <div
+                    data-testid="image-attachment-preview"
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-2xl bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={selectedImagePreviewUrl}
+                        alt={selectedImageFile.name}
+                        className="w-12 h-12 rounded-xl object-cover border border-slate-300 dark:border-white/15 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {selectedImageFile.name}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {(selectedImageFile.size / 1024).toFixed(1)} KB •{' '}
+                          {isUploadingImage && uploadProgress !== null
+                            ? `Uploading ${uploadProgress}%...`
+                            : 'Ready to send'}
+                        </p>
+                        {isUploadingImage && uploadProgress !== null && (
+                          <div className="w-40 max-w-full h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden mt-1">
+                            <div
+                              className="h-full bg-[#009e42] transition-all duration-150"
+                              style={{ width: `${uploadProgress}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {!isUploadingImage && (
                       <button
                         type="button"
-                        onClick={() => reopenTicket(activeTicket.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/25 transition-colors cursor-pointer"
+                        onClick={clearSelectedImage}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
+                        title="Remove selected image"
                       >
-                        <RotateCcw size={13} />
-                        <span>Reopen Conversation</span>
+                        <X size={15} />
                       </button>
-                    )}
-
-                    {activeTicket && (
-                      <span className="text-[10px] font-mono text-slate-400 ml-auto truncate">
-                        ID: {activeTicket.id.slice(0, 10)}
-                      </span>
                     )}
                   </div>
                 )}
 
-                <form onSubmit={handleSubmit} className="flex items-center gap-2">
+                <form onSubmit={handleSubmit} className="relative flex items-center gap-2">
+                  {/* Attachment menu button */}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      disabled={isInputLocked || isUploadingImage}
+                      onClick={() => setAttachMenuOpen((prev) => !prev)}
+                      data-testid="chat-attach-image-btn"
+                      className={cn(
+                        'w-10 h-10 rounded-2xl border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40',
+                        attachMenuOpen
+                          ? 'bg-[#009e42] text-[#ffffff] border-[#009e42]'
+                          : 'bg-slate-100 dark:bg-white/[0.05] border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-[#009e42] hover:text-[#009e42]'
+                      )}
+                      title="Attach photo, screenshot, or payment receipt"
+                      aria-label="Attach photo or payment receipt"
+                    >
+                      <Paperclip size={17} />
+                    </button>
+
+                    {attachMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setAttachMenuOpen(false)}
+                        />
+                        <div className="absolute left-0 bottom-full mb-2 z-30 w-56 rounded-2xl bg-white dark:bg-[#111722] border border-slate-200 dark:border-white/10 shadow-2xl p-1.5 space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => galleryInputRef.current?.click()}
+                            className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer text-left"
+                          >
+                            <ImageIcon size={15} className="text-[#009e42] shrink-0" />
+                            <span>Upload Photo / Receipt</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => cameraInputRef.current?.click()}
+                            className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer text-left"
+                          >
+                            <Camera size={15} className="text-blue-500 shrink-0" />
+                            <span>Take Photo (Camera)</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <input
+                    ref={galleryInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                    className="hidden"
+                    onChange={handleImageFileSelected}
+                  />
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={handleImageFileSelected}
+                  />
+
                   <input
                     ref={inputRef}
                     type="text"
                     value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    disabled={isInputLocked}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setInput(next);
+                      notifyCustomerTyping(Boolean(next.trim()));
+                    }}
+                    onBlur={() => notifyCustomerTyping(false)}
+                    disabled={isInputLocked || isUploadingImage}
                     placeholder={
-                      isWaitingForAgent
+                      selectedImageFile
+                        ? 'Add an optional caption for this image...'
+                        : isWaitingForAgent
                         ? 'Waiting for a support agent...'
                         : queueStatus.isAssigned
                         ? queueStatus.assignedAgentName
                           ? `Message ${queueStatus.assignedAgentName}...`
                           : 'Send message to support agent...'
-                        : 'Ask CGA AI Support...'
+                        : 'Ask CGA AI Support or attach receipt...'
                     }
                     className={cn(
                       'flex-1 bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 text-base lg:text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-white/35 outline-none focus:border-[#009e42] transition-colors',
-                      isInputLocked && 'opacity-60 cursor-not-allowed'
+                      (isInputLocked || isUploadingImage) && 'opacity-60 cursor-not-allowed'
                     )}
                   />
                   <button
                     type="submit"
-                    disabled={isInputLocked || !input.trim() || isSending || isAiTyping}
-                    className="w-11 h-11 rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-35 disabled:cursor-not-allowed text-white flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md shadow-[#009e42]/20"
-                    aria-label="Send message"
+                    disabled={
+                      isInputLocked ||
+                      (!input.trim() && !selectedImageFile) ||
+                      isSending ||
+                      isUploadingImage ||
+                      isAiTyping
+                    }
+                    className="w-11 h-11 rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-35 disabled:cursor-not-allowed text-[#ffffff] flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md shadow-[#009e42]/20"
+                    aria-label={selectedImageFile ? 'Send image attachment' : 'Send message'}
                   >
-                    {isSending ? (
+                    {isSending || isUploadingImage ? (
                       <Loader2 size={17} className="animate-spin" />
                     ) : (
                       <Send size={17} />
@@ -930,6 +1609,39 @@ export default function CGAChatbot() {
           </footer>
         )}
       </div>
+
+      {/* Full-size Image Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-[4000] bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="relative max-w-4xl w-full flex flex-col items-center space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-between text-white px-2">
+              <span className="text-xs font-bold truncate">
+                {lightboxImage.fileName || 'Support Image Attachment'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                aria-label="Close image preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.fileName || 'Support Attachment'}
+              className="max-h-[82vh] max-w-full rounded-2xl object-contain border border-white/15 shadow-2xl"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        </div>
+      )}
     </main>
   );
 }

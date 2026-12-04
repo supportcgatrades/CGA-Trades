@@ -25,6 +25,12 @@ import {
   OrderStatus 
 } from '../../services/securitiesData';
 import { placeSecuritiesOrder } from '../../services/securitiesOrderService';
+import {
+  evaluateInstrumentMarketAvailability,
+  getCachedManualMarketOverrides,
+  subscribeToMarketHolidayOverrides,
+  type ManualMarketOverride,
+} from '../../services/marketHolidayService';
 import { toast } from 'sonner';
 
 interface OrderModalProps {
@@ -55,6 +61,9 @@ export default function OrderModal({
   const [limitPrice, setLimitPrice] = useState<string>('');
   const [stopPrice, setStopPrice] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [marketOverrides, setMarketOverrides] = useState<ManualMarketOverride[]>(() =>
+    getCachedManualMarketOverrides()
+  );
   const [orderReceipt, setOrderReceipt] = useState<{
     orderId: string;
     status: OrderStatus;
@@ -63,6 +72,11 @@ export default function OrderModal({
     price: number;
     side: OrderSide;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return subscribeToMarketHolidayOverrides(setMarketOverrides);
+  }, [isOpen]);
 
   // Sync state when asset or initialSide changes
   useEffect(() => {
@@ -79,6 +93,19 @@ export default function OrderModal({
   }, [asset, initialSide, isOpen]);
 
   if (!isOpen || !asset) return null;
+
+  const marketAvailability = evaluateInstrumentMarketAvailability(
+    asset.symbol,
+    new Date(),
+    marketOverrides,
+    asset.type
+  );
+  const isMarketHolidayClosed =
+    !marketAvailability.canExecute &&
+    (marketAvailability.sessionStatus === 'holiday_closed' ||
+      marketAvailability.sessionStatus === 'manual_override_closed' ||
+      marketAvailability.sessionStatus === 'half_day_closed');
+  const isMarketOrderBlocked = orderType === 'market' && isMarketHolidayClosed;
 
   const basePrice = asset.type === 'bond' 
     ? asset.priceDollars 
@@ -98,6 +125,10 @@ export default function OrderModal({
   const isValidQuantity = parsedQty > 0;
 
   const handleProceedToReview = () => {
+    if (isMarketOrderBlocked) {
+      toast.error(`${marketAvailability.reason} Choose a Limit order or wait until ${marketAvailability.nextSession}.`);
+      return;
+    }
     if (!isValidQuantity) {
       toast.error('Please enter a valid quantity greater than zero');
       return;
@@ -362,16 +393,51 @@ export default function OrderModal({
               </div>
             </div>
 
+            {(isMarketHolidayClosed || marketAvailability.isHalfDay) && (
+              <div
+                data-testid="order-modal-holiday-notice"
+                className={cn(
+                  "p-3.5 rounded-2xl border text-xs flex items-start gap-2.5",
+                  isMarketHolidayClosed
+                    ? isDark
+                      ? "bg-rose-500/10 border-rose-500/30 text-rose-200"
+                      : "bg-rose-50 border-rose-200 text-rose-800"
+                    : isDark
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-200"
+                    : "bg-amber-50 border-amber-200 text-amber-900"
+                )}
+              >
+                <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-500" />
+                <div className="space-y-0.5">
+                  <p className="font-bold">
+                    {marketAvailability.holidayName || marketAvailability.marketName} •{' '}
+                    {marketAvailability.nextSession}
+                  </p>
+                  <p className="opacity-85 leading-relaxed">
+                    {marketAvailability.reason}{' '}
+                    {isMarketOrderBlocked
+                      ? 'Immediate Market orders are paused during exchange holiday closures. Select Limit or Stop to queue an order for the next session.'
+                      : ''}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Action Button */}
             <button
               type="button"
               onClick={handleProceedToReview}
+              disabled={isMarketOrderBlocked}
               className={cn(
-                "w-full py-4 rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-98",
+                "w-full py-4 rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-40 disabled:cursor-not-allowed",
                 side === 'buy' ? "bg-primary text-white hover:bg-primary/90" : "bg-red-500 text-white hover:bg-red-600"
               )}
             >
-              <span>Review {side.toUpperCase()} Order</span>
+              <span>
+                {isMarketOrderBlocked
+                  ? 'Market Closed (Holiday)'
+                  : `Review ${side.toUpperCase()} Order`}
+              </span>
               <ArrowRight size={16} />
             </button>
           </div>

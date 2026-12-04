@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { useChatbot } from '../../contexts/ChatbotContext';
 import { cn } from '../../lib/utils';
 
@@ -7,8 +8,11 @@ interface ChatbotLauncherProps {
   className?: string;
 }
 
+const ALLOWED_LAUNCHER_PATHS = new Set(['/', '/home', '/welcome']);
+
 export default function ChatbotLauncher({ id, className }: ChatbotLauncherProps) {
   const { isOpen, openChat, unreadAgentCount, queueStatus } = useChatbot();
+  const location = useLocation();
 
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -19,7 +23,9 @@ export default function ChatbotLauncher({ id, className }: ChatbotLauncherProps)
     e.stopPropagation();
   };
 
-  if (isOpen) return null;
+  if (isOpen || !ALLOWED_LAUNCHER_PATHS.has(location.pathname)) {
+    return null;
+  }
 
   const hasAttentionDot = unreadAgentCount > 0 || queueStatus.isAssigned;
 

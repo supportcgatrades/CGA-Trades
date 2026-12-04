@@ -7,6 +7,8 @@ import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import Homepage from './components/Homepage';
+import UserActivityCalendar from './components/UserActivityCalendar';
+import TradingOverview from './components/TradingOverview';
 import Dashboard from './components/Dashboard';
 import Invest from './components/Invest';
 import Fund from './components/Fund';
@@ -172,6 +174,8 @@ export default function App() {
               <Route path="/traits" element={<LandingPage />} />
               <Route path="/signup" element={<LandingPage />} />
               <Route path="/about" element={<About />} />
+              <Route path="/faq" element={<FAQ />} />
+              <Route path="/partners" element={<Partners />} />
               <Route path="/how-it-works" element={<HowItWorks />} />
               <Route path="/blog" element={<Blog />} />
               <Route path="/help" element={<Support />} />
@@ -196,6 +200,8 @@ export default function App() {
                 }
               >
                 <Route path="/home" element={<Homepage />} />
+                <Route path="/activity-calendar" element={<UserActivityCalendar />} />
+                <Route path="/trading-overview" element={<TradingOverview />} />
                 <Route path="/retirement" element={<Retirement />} />
                 <Route path="/retirement/:tab" element={<Retirement />} />
                 <Route path="/loans" element={<Loans />} />

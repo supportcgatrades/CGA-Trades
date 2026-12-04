@@ -1,22 +1,49 @@
+import {
+  ABOUT_CGA_AUTHORITATIVE,
+  CGA_TOKEN_AUTHORITATIVE,
+  FAQ_ITEMS_AUTHORITATIVE,
+  MINING_AUTHORITATIVE,
+  PARTNERS_AUTHORITATIVE,
+  PARTNERS_ROUTING_STATEMENT,
+  RETIREMENT_401K_AUTHORITATIVE,
+  TRANSFERS_AUTHORITATIVE,
+} from './authoritativeAppContent';
+
+export const AUTHORITATIVE_KB_VERSION = '2026.12.03.1';
+
 export const SUPPORT_KB_CATEGORIES = [
-  'About CGA Trades',
-  'What is CGA Trades?',
-  'Benefits of CGA Trades',
+  'General Information',
+  'Getting Started',
+  'Investment',
   'Investment plans',
   'Investment limits',
   'How to invest',
+  'Deposit',
   'How to make deposits',
   'Deposit payment methods',
+  'Payment instructions',
+  'Wallet and Balances',
+  'Withdrawal',
   'How to make withdrawals',
   'Withdrawal requirements',
-  'Account verification',
+  'Internal Transfer',
+  'Rewards',
   'Referral programme',
   'Referral benefits',
+  'CGA Token',
+  'Mining',
+  'Marketplace',
+  'Markets & Securities',
+  'Loans & Retirement',
+  'Security',
+  'Account verification',
   'Account registration',
   'Account management',
-  'Payment instructions',
   'Transaction history',
   'Investment enquiries',
+  'About CGA Trades',
+  'What is CGA Trades?',
+  'Benefits of CGA Trades',
   'Frequently asked questions',
   'Contacting customer support',
   'Requesting a live support agent',
@@ -37,6 +64,48 @@ export type SupportKnowledgePublicationStatus =
   | 'unpublished'
   | 'archived';
 
+export interface SupportKbCategoryItem {
+  id: string;
+  name: string;
+  description?: string;
+  displayOrder: number;
+  isActive: boolean;
+  updatedByName?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface SupportAgentProfile {
+  id: string;
+  displayName: string;
+  gender: 'female' | 'male' | 'neutral';
+  roleTitle?: string;
+  photoUrl?: string;
+  storagePath?: string;
+  isActive: boolean;
+  updatedByName?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export const DEFAULT_SUPPORT_AGENT_PROFILES: Array<{
+  id: string;
+  displayName: string;
+  gender: 'female' | 'male';
+  roleTitle: string;
+}> = [
+  { id: 'agent_sarah', displayName: 'Sarah', gender: 'female', roleTitle: 'Senior Support Specialist' },
+  { id: 'agent_julie', displayName: 'Julie', gender: 'female', roleTitle: 'Client Experience Specialist' },
+  { id: 'agent_olivia', displayName: 'Olivia', gender: 'female', roleTitle: 'Senior Support Specialist' },
+  { id: 'agent_sophia', displayName: 'Sophia', gender: 'female', roleTitle: 'Client Onboarding Specialist' },
+  { id: 'agent_amelia', displayName: 'Amelia', gender: 'female', roleTitle: 'Accounts & Transfers Specialist' },
+  { id: 'agent_chloe', displayName: 'Chloe', gender: 'female', roleTitle: 'Customer Experience Specialist' },
+  { id: 'agent_lucas', displayName: 'Lucas', gender: 'male', roleTitle: 'Technical Support Specialist' },
+  { id: 'agent_james', displayName: 'James', gender: 'male', roleTitle: 'Settlement & Withdrawals Specialist' },
+  { id: 'agent_noah', displayName: 'Noah', gender: 'male', roleTitle: 'Portfolio Operations Specialist' },
+  { id: 'agent_daniel', displayName: 'Daniel', gender: 'male', roleTitle: 'Compliance & Security Specialist' },
+];
+
 export interface SupportKnowledgeEntry {
   id: string;
   title: string;
@@ -44,11 +113,15 @@ export interface SupportKnowledgeEntry {
   answer: string;
   category: string;
   keywords: string[];
+  followUpEntryIds?: string[];
+  followUpQuestions?: string[];
   isActive: boolean;
   publicationStatus?: SupportKnowledgePublicationStatus;
   triggersLiveSupport?: boolean;
   dynamicContextType?: SupportDynamicContextType;
   sortOrder?: number;
+  authoritativeVersion?: string;
+  adminManualEdit?: boolean;
   createdByName?: string;
   updatedByName?: string;
   createdAt?: any;
@@ -108,16 +181,16 @@ export const DEFAULT_WELCOME_QUESTIONS: Array<{
   questionText: string;
   isActive: boolean;
   displayOrder: number;
-  category: SupportKbCategory;
+  category: string;
   linkedEntryId: string;
 }> = [
   {
-    id: 'wq_deposit',
-    questionText: 'How do I deposit?',
+    id: 'wq_how_cga_works',
+    questionText: 'How does CGA Trades work?',
     isActive: true,
     displayOrder: 0,
-    category: 'How to make deposits',
-    linkedEntryId: 'kb_how_to_deposit',
+    category: 'What is CGA Trades?',
+    linkedEntryId: 'kb_what_is_cga_trades',
   },
   {
     id: 'wq_invest',
@@ -128,111 +201,184 @@ export const DEFAULT_WELCOME_QUESTIONS: Array<{
     linkedEntryId: 'kb_how_to_invest',
   },
   {
+    id: 'wq_deposit',
+    questionText: 'How do I deposit?',
+    isActive: true,
+    displayOrder: 2,
+    category: 'How to make deposits',
+    linkedEntryId: 'kb_how_to_deposit',
+  },
+  {
+    id: 'wq_withdraw',
+    questionText: 'How do withdrawals work?',
+    isActive: true,
+    displayOrder: 3,
+    category: 'How to make withdrawals',
+    linkedEntryId: 'kb_how_to_withdraw',
+  },
+  {
     id: 'wq_live_support',
     questionText: 'I want to talk with customer support.',
     isActive: true,
-    displayOrder: 2,
+    displayOrder: 4,
     category: 'Requesting a live support agent',
     linkedEntryId: 'kb_request_live_agent',
-  },
-  {
-    id: 'wq_how_cga_works',
-    questionText: 'How does CGA Trades work?',
-    isActive: true,
-    displayOrder: 3,
-    category: 'What is CGA Trades?',
-    linkedEntryId: 'kb_what_is_cga_trades',
-  },
-  {
-    id: 'wq_benefits',
-    questionText: 'What are the benefits of CGA Trades?',
-    isActive: true,
-    displayOrder: 4,
-    category: 'Benefits of CGA Trades',
-    linkedEntryId: 'kb_benefits_of_cga',
   },
 ];
 
 export const UNMATCHED_FALLBACK_MESSAGE =
-  "Thank you for contacting CGA Trades. I couldn't find a verified answer to your question. You can request a live customer support agent for further assistance.";
+  "Thank you for contacting CGA Trades. I couldn't find a verified answer to your question. You can choose a related topic below or request a live customer support agent for further assistance.";
 
 export interface DefaultSeedEntryInput {
   id: string;
   title: string;
   alternativeQuestions: string[];
   answer: string;
-  category: SupportKbCategory;
+  category: string;
   keywords: string[];
+  followUpEntryIds?: string[];
+  followUpQuestions?: string[];
   isActive: boolean;
   publicationStatus?: SupportKnowledgePublicationStatus;
   triggersLiveSupport?: boolean;
   dynamicContextType?: SupportDynamicContextType;
+  authoritativeVersion?: string;
+  adminManualEdit?: boolean;
   sortOrder: number;
 }
 
 export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
   {
     id: 'kb_what_is_cga_trades',
-    title: 'What is CGA Trades?',
+    title: 'How does CGA Trades work?',
     alternativeQuestions: [
-      'What is Capital Growth Alliance?',
       'How does CGA Trade work?',
-      'How does CGA Trades work?',
       'How does CGA work?',
-      'Tell me about CGA',
-      'What does CGA Trades do?',
+      'Explain how CGA Trades works',
+      'How does the platform work?',
     ],
     answer:
-      'Capital Growth Alliance (CGA / CGA Trades) is a professionally managed digital investment and asset-management platform powered by quantitative and algorithmic trading strategies across Forex, cryptocurrency markets, commodities, and global financial instruments.\n\n' +
-      'CGA brings together structured 24-hour investment plans (Regular, Premium, and Elite), AI trading bots, CGA Token (TWN), Cloud Mining, Markets & Securities (Stocks, Bonds, Mutual Funds), CGA 401(k) Retirement, and CGA Loans in one unified account.\n\n' +
-      'You can also switch between CGA Lite (streamlined classic portal) and CGA Beta (interactive workspace with customizable dashboard blocks) in real time.',
+      `${FAQ_ITEMS_AUTHORITATIVE[0].answerPlain}\n\n` +
+      'Getting started inside your account:\n' +
+      '1. **Register & Verify:** Sign up using Email or Google and confirm your country of residence.\n' +
+      '2. **Deposit into Funding Balance:** Fund your account via Crypto (**USDT TRC20** or **BTC Native**) or regional Bank Transfer (**OPay** in Nigeria, or Bank Details Request internationally).\n' +
+      '3. **Activate an Investment Plan:** Choose **Regular**, **Premium**, or **Elite** on the Invest (`/invest`) page. Returns are generated only from active investment deployments across 24-hour cycles.\n' +
+      '4. **Track & Withdraw:** Monitor your **Total Assets**, **Funding Balance**, and **Available Balance** on `/dashboard` and withdraw available profits Monday 9:00 AM – Friday 4:00 PM GMT+1.',
     category: 'What is CGA Trades?',
     keywords: [
-      'cga',
-      'cga trades',
-      'capital growth alliance',
-      'what is cga',
       'how cga works',
       'how does cga trade work',
+      'how does cga work',
+      'how does cga trades work',
       'platform overview',
+      'managed assets',
+    ],
+    followUpEntryIds: [
+      'kb_about_cga_trades',
+      'kb_how_to_invest',
+      'kb_how_to_deposit',
+      'kb_investment_plans',
+      'kb_how_to_withdraw',
+      'kb_wallet_balances_overview',
+    ],
+    followUpQuestions: [
+      'What is CGA Trades?',
+      'How do I invest?',
+      'How do I deposit?',
+      'What are the available investment plans?',
+      'How do I withdraw my funds?',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 1,
   },
   {
-    id: 'kb_about_cga_trades',
-    title: 'About CGA Trades, Leadership & Security',
+    id: 'kb_getting_started',
+    title: 'How do I get started on CGA Trades?',
     alternativeQuestions: [
-      'About CGA Trades',
-      'Who founded CGA Trades?',
-      'Who is Anthony Willis?',
-      'Is CGA Trades regulated?',
-      'Is my investment safe with CGA?',
+      'How do I get started?',
+      'Getting started guide',
+      'New user guide',
+      'Where do I begin on CGA?',
+      'How do I begin?',
     ],
     answer:
-      'CGA Trades (Capital Growth Alliance) was founded by Anthony Willis with the mission: "To simplify investing while maintaining the professional standards typically reserved for institutional investors."\n\n' +
-      '• Investment Philosophy: You Invest • We Manage • You Earn — built on sustainable performance, strategic diversification, long-term value creation, and responsible capital management.\n' +
-      '• Regulatory Standing: CGA Trades operates in compliance with regulatory frameworks across the USA, Canada, United Kingdom, Australia, United Arab Emirates, Spain, and Kuwait.\n' +
-      '• Security Architecture: Multi-signature cold storage for digital assets, bank-grade SSL encryption, real-time dashboard monitoring, and Transaction PIN protection.',
-    category: 'About CGA Trades',
-    keywords: [
-      'about cga',
-      'founder',
-      'anthony willis',
-      'regulated',
-      'regulation',
-      'security',
-      'safe',
-      'trust',
+      'Getting started on CGA Trades takes four quick steps:\n\n' +
+      '• **Step 1 — Account & Verification:** Create your account and complete email verification (or Google country/phone completion) to unlock your **$10 Welcome Bonus**.\n' +
+      '• **Step 2 — Security PIN:** Visit **Settings (`/settings`)** and set your **Transaction PIN** to protect future transfers and withdrawals.\n' +
+      '• **Step 3 — Deposit Funds:** Open **Fund / Deposit (`/fund/deposit`)** to add money to your **Funding Balance**.\n' +
+      '• **Step 4 — Activate Your Plan:** Go to **Invest (`/invest`)**, select a plan within your limits, and launch your 24-hour earning cycle.',
+    category: 'Getting Started',
+    keywords: ['getting started', 'get started', 'begin', 'new user', 'onboarding', 'first steps'],
+    followUpEntryIds: [
+      'kb_account_registration',
+      'kb_account_verification',
+      'kb_how_to_deposit',
+      'kb_how_to_invest',
+      'kb_security_protection',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 2,
+  },
+  {
+    id: 'kb_about_cga_trades',
+    title: 'What is CGA Trades?',
+    alternativeQuestions: [
+      'Tell me about CGA Trades',
+      'Tell me about CGA',
+      'About CGA Trades',
+      'About Us',
+      'Who founded CGA Trades?',
+      'Who is the founder of CGA Trades?',
+      'Who is Anthony Willis?',
+      'Who founded CGA Trades and what is its vision?',
+      "What is CGA Trades' investment philosophy?",
+      'What is CGA investment philosophy?',
+      'What is CGA vision and mission?',
+    ],
+    answer:
+      `${ABOUT_CGA_AUTHORITATIVE.heroLead}\n\n` +
+      `${ABOUT_CGA_AUTHORITATIVE.heroSub}\n\n` +
+      `• **Founder & Vision (${ABOUT_CGA_AUTHORITATIVE.founder}):** Anthony Willis founded CGA Trades with a clear and ambitious vision: ${ABOUT_CGA_AUTHORITATIVE.visionQuote} ${ABOUT_CGA_AUTHORITATIVE.visionDetail}\n` +
+      `• **Our Investment Philosophy — ${ABOUT_CGA_AUTHORITATIVE.philosophyTagline}:** Built on four pillars: **Sustainable performance** (Long-term growth focus), **Strategic diversification** (Multi-market presence), **Long-term value creation** (Wealth accumulation), and **Responsible capital management** (Risk control first).\n` +
+      `• **The Early Foundation:** ${ABOUT_CGA_AUTHORITATIVE.earlyFoundation[0]} ${ABOUT_CGA_AUTHORITATIVE.earlyFoundation[1]}\n` +
+      `• **Markets We Operate In:** ${ABOUT_CGA_AUTHORITATIVE.marketsSummary} (${ABOUT_CGA_AUTHORITATIVE.marketTags.join(', ')}).\n` +
+      `• **Security & Execution:** ${ABOUT_CGA_AUTHORITATIVE.securitySummary} (${ABOUT_CGA_AUTHORITATIVE.securityPillars.join(', ')}) alongside ${ABOUT_CGA_AUTHORITATIVE.executionPillars.join(', ').toLowerCase()}.\n` +
+      `• **Our Mission:** "${ABOUT_CGA_AUTHORITATIVE.missionStatement}" ${ABOUT_CGA_AUTHORITATIVE.missionDetail}`,
+    category: 'About CGA Trades',
+    keywords: [
+      'what is cga trades',
+      'tell me about cga trades',
+      'about cga',
+      'about us',
+      'founder',
+      'founded',
+      'anthony willis',
+      'vision',
+      'mission',
+      'philosophy',
+      'investment philosophy',
+      'you invest we manage you earn',
+    ],
+    followUpEntryIds: [
+      'kb_what_is_cga_trades',
+      'kb_faq_regulation',
+      'kb_partners',
+      'kb_investment_plans',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 3,
   },
   {
     id: 'kb_benefits_of_cga',
@@ -245,28 +391,25 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'What advantages does CGA offer?',
     ],
     answer:
-      'Key benefits of investing with CGA Trades include:\n\n' +
-      '• Precision Daily ROI Cycles: Earn structured 24-hour returns across Regular, Premium, and Elite plans with automated or customizable AI Bot execution.\n' +
-      '• Sovereign Security: Multi-signature cold storage, encrypted transactions, Transaction PIN protection, and unrecognized device alerts.\n' +
-      '• Generous Bonuses: Receive a $10 Welcome Bonus upon registration and verification (automatically covering your $10 AI Bot Activation fee on your first investment), a 300% (3x) Investment Bonus asset multiplier upon activation approval, a 2.00% claimable investment reward, and a 5% Referral Bonus.\n' +
-      '• Global Reach & Flexible Modes: Available internationally with localized regional deposit/withdrawal support and instant switching between CGA Lite and CGA Beta.\n' +
-      '• Multi-Asset Ecosystem & 24/7 Support: Access TWN Tokens, Cloud Mining, Daily Points, Spin & Win, Markets & Securities, 401(k) Retirement, Loans, and 24/7 Customer Support.',
+      'Key verified benefits inside CGA Trades include:\n\n' +
+      '• **Structured 24-Hour ROI Cycles:** Automated daily returns across **Regular**, **Premium**, and **Elite** tiers, with optional AI Bot optimization.\n' +
+      '• **Multi-Layered Rewards:** A **$10 Welcome Bonus** (automatically covering your first $10 AI Bot activation fee), **300% (3x) approved investment multiplier**, **2.00% instant cashback multiplier**, **5% Referral Bonus**, and **Daily Check-In Points**.\n' +
+      '• **Dual Interface Modes:** Switch effortlessly between **CGA Lite** (streamlined) and **CGA Beta** (advanced tickers, P2P transfers, Loans, and CGA Token).\n' +
+      '• **Diversified Financial Tools:** Access **Markets & Securities**, **CGA 401(k) Retirement (20% annual bonus)**, **Cloud Mining**, **Loans**, and **24/7 Customer Support**.',
     category: 'Benefits of CGA Trades',
-    keywords: [
-      'benefits',
-      'advantage',
-      'advantages',
-      'why choose cga',
-      'why cga',
-      'features',
-      '300%',
-      'bonus',
+    keywords: ['benefits', 'advantage', 'advantages', 'why choose cga', 'why cga', 'features'],
+    followUpEntryIds: [
+      'kb_investment_plans',
+      'kb_rewards_system',
+      'kb_referral_benefits',
+      'kb_account_management',
+      'kb_how_to_invest',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 3,
+    sortOrder: 4,
   },
   {
     id: 'kb_account_registration',
@@ -280,25 +423,23 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       'You can create a CGA Trades account in a few simple steps:\n\n' +
-      '1. Go to the Sign Up page and choose either Email & Password registration or Google Sign-In.\n' +
-      '2. Enter your full name, username, email address, phone number, and accurately select your Country of residence (regional investment limits and payment options follow your registered account country).\n' +
-      '3. If you were invited by a partner, ensure their referral code is entered during registration.\n' +
-      '4. Verify your email address (or complete your Google profile phone/country details) to unlock full dashboard features and qualify for your $10 Welcome Bonus.',
+      '1. Go to the **Sign Up** screen and select **Email & Password** or **Google Sign-In**.\n' +
+      '2. Provide your full name, username, email, phone number, and accurately select your **Country of residence** (regional limits and bank deposit channels depend strictly on your registered account country).\n' +
+      '3. Add a partner’s **Referral Code** if you were invited.\n' +
+      '4. Complete email verification (or Google profile completion) to unlock full functionality and your **$10 Welcome Bonus**.',
     category: 'Account registration',
-    keywords: [
-      'register',
-      'registration',
-      'sign up',
-      'signup',
-      'create account',
-      'open account',
-      'join cga',
+    keywords: ['register', 'registration', 'sign up', 'signup', 'create account', 'open account'],
+    followUpEntryIds: [
+      'kb_account_verification',
+      'kb_getting_started',
+      'kb_how_to_deposit',
+      'kb_security_protection',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 4,
+    sortOrder: 5,
   },
   {
     id: 'kb_account_verification',
@@ -311,88 +452,96 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How to verify CGA account',
     ],
     answer:
-      'To verify your CGA Trades account:\n\n' +
-      '1. Email Verification: After registering with email and password, enter the verification code or click the verification link sent to your registered email address.\n' +
-      '2. Google Accounts: If you signed in with Google, complete your profile by confirming your phone number and registered country when prompted.\n' +
-      '3. Security Setup: Once verified, visit Settings (/settings) to configure your 6-digit Transaction PIN for withdrawals and transfers, and authorize any new device login alerts.\n\n' +
-      'Note: CGA Support will never ask you for your password, Transaction PIN, OTP, or wallet recovery phrase.',
+      'To complete account verification:\n\n' +
+      '1. **Email Verification:** After registering with email and password, enter the verification code or click the link sent to your registered email.\n' +
+      '2. **Google Sign-In Users:** Confirm your **phone number** and **country** when prompted so regional rules sync properly.\n' +
+      '3. **Transaction Security:** Open **Settings (`/settings`)** to set your **Transaction PIN** and authorize any unrecognized device prompts.\n\n' +
+      'CGA Support will never ask you for your password, Transaction PIN, OTP, or recovery phrase.',
     category: 'Account verification',
-    keywords: [
-      'verify',
-      'verification',
-      'kyc',
-      'email verification',
-      'verify account',
-      'confirm email',
-      'google profile',
+    keywords: ['verify', 'verification', 'kyc', 'email verification', 'google profile', 'confirm email'],
+    followUpEntryIds: [
+      'kb_security_protection',
+      'kb_how_to_deposit',
+      'kb_how_to_invest',
+      'kb_rewards_system',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'account_verification',
-    sortOrder: 5,
+    sortOrder: 6,
   },
   {
     id: 'kb_investment_plans',
     title: 'What are the available investment plans?',
     alternativeQuestions: [
+      'What investment plans are available?',
       'Investment plans',
       'Tell me about CGA investment plans',
       'What are Regular, Premium, and Elite plans?',
+      'What are the Regular, Premium, and Elite limits and returns?',
       'What are the ROI rates?',
     ],
     answer:
-      'CGA Trades offers three 24-hour investment plans designed for different portfolio levels:\n\n' +
-      '• Regular Plan: Entry-level tier. Base ROI: 2.0% daily (weekday) / 1.0% (weekend). Minimum withdrawal: $3.\n' +
-      '• Premium Plan: Mid-level accelerated tier. Base ROI: 2.5% daily (weekday) / 1.5% (weekend). Minimum withdrawal: $15,000.\n' +
-      '• Elite Plan: Institutional-grade tier. Base ROI: 3.0% daily (weekday) / 1.5% (weekend). Minimum withdrawal: $30,000.\n\n' +
-      'Each harvest cycle runs every 24 hours. Active AI Bots or individual admin ROI settings determine your live effective daily rate.',
+      'CGA Trades offers three 24-hour investment tiers on **Invest (`/invest`)** powered by live platform plan parameters:\n\n' +
+      '• **Regular Plan:** Base ROI **2.0% daily (Weekday)** / **1.0% (Weekend)** • Range: `$100 – $90,000` (`$10` minimum for Nigeria in **CGA Lite**) • Plan minWithdrawal parameter: `$3` • Activates **AI 2.0**.\n' +
+      '• **Premium Plan:** Base ROI **2.5% daily (Weekday)** / **1.5% (Weekend)** • Range: `$100,000 – $900,000` • Plan minWithdrawal parameter: `$15,000` • Activates **AI 2.5**.\n' +
+      '• **Elite Plan:** Base ROI **3.0% daily (Weekday)** / **1.5% (Weekend)** • Range: `$1,000,000 – $50,000,000` • Plan minWithdrawal parameter: `$30,000` • Activates **AI 3.0**.\n\n' +
+      'Every investment operates on a **24-hour harvest cycle**. Standard withdrawals on `/fund/withdraw` require a **`$200`** minimum Available Balance and apply a **`20%`** withdrawal fee.',
     category: 'Investment plans',
-    keywords: [
-      'investment plans',
-      'plans',
-      'regular plan',
-      'premium plan',
-      'elite plan',
-      'roi',
-      'returns',
-      'daily roi',
+    keywords: ['investment plans', 'plans', 'regular plan', 'premium plan', 'elite plan', 'roi', 'daily roi', 'limits and returns'],
+    followUpEntryIds: [
+      'kb_investment_limits',
+      'kb_how_to_invest',
+      'kb_investment_calculator_roi',
+      'kb_investment_enquiries',
+      'kb_how_to_withdraw',
+    ],
+    followUpQuestions: [
+      'What are the investment plan limits?',
+      'How do I invest?',
+      'How much can I earn daily and weekly?',
+      'How does compounding work?',
+      'How do I withdraw my funds?',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_limits',
-    sortOrder: 6,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 7,
   },
   {
     id: 'kb_investment_limits',
     title: 'What are the investment plan limits?',
     alternativeQuestions: [
       'Investment limits',
+      'What are the Regular, Premium, and Elite limits?',
       'What is the minimum and maximum investment?',
+      'What is the minimum investment?',
+      'What is the maximum investment?',
       'Minimum investment amount',
       'Plan limits',
     ],
     answer:
-      'CGA Trades investment plan limits depend on your registered account country:\n\n' +
-      '• Nigeria Registered Accounts: Regular Plan $10 – $90,000 ($10 minimum in Nigeria CGA Lite; $100 minimum threshold in Nigeria CGA Beta) | Premium Plan $100,000 – $900,000 | Elite Plan $1,000,000 – $50,000,000.\n' +
-      '• International (Outside Nigeria) Accounts: Regular Plan $100 – $90,000 | Premium Plan $100,000 – $900,000 | Elite Plan $1,000,000 – $50,000,000.\n\n' +
-      'Minimum plan withdrawal thresholds are: Regular $3, Premium $15,000, and Elite $30,000.',
+      'CGA Trades investment minimums and maximums follow live platform plan settings and your registered account country and mode:\n\n' +
+      '• **Nigeria Registered Accounts:** Regular Plan **`$10 – $90,000`** (`$10` minimum in **CGA Lite**; `$100` minimum threshold in **CGA Beta**) | Premium Plan **`$100,000 – $900,000`** | Elite Plan **`$1,000,000 – $50,000,000`**.\n' +
+      '• **International (Outside Nigeria) Accounts:** Regular Plan **`$100 – $90,000`** | Premium Plan **`$100,000 – $900,000`** | Elite Plan **`$1,000,000 – $50,000,000`**.\n\n' +
+      'Plan-level withdrawal reference values are Regular `$3`, Premium `$15,000`, and Elite `$30,000` (standard `/fund/withdraw` portal minimum is `$200`).',
     category: 'Investment limits',
-    keywords: [
-      'limit',
-      'limits',
-      'minimum investment',
-      'maximum investment',
-      'minimum',
-      'maximum',
-      'threshold',
+    keywords: ['limit', 'limits', 'minimum investment', 'maximum investment', 'minimum', 'maximum', 'threshold'],
+    followUpEntryIds: [
+      'kb_investment_plans',
+      'kb_how_to_invest',
+      'kb_investment_calculator_roi',
+      'kb_how_to_deposit',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_limits',
-    sortOrder: 7,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 8,
   },
   {
     id: 'kb_how_to_invest',
@@ -400,93 +549,221 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     alternativeQuestions: [
       'How do I invest?',
       'How to invest',
-      'How do I start investing?',
+      'I want to start investing',
+      'I want to invest',
+      'How can I get started investing?',
+      'What is the investment process?',
       'How do I activate an investment plan?',
     ],
     answer:
       'To start investing on CGA Trades:\n\n' +
-      '1. Deposit Funds: Open Fund / Deposit (/fund/deposit) and fund your Funding Balance using an eligible payment method for your country.\n' +
-      '2. Choose a Plan: Navigate to Invest (/invest) and select Regular, Premium, or Elite within your eligible investment range.\n' +
-      '3. Activate Investment: Enter your investment amount and submit. Note that deposited funds sitting in your Funding Balance do not earn ROI until committed to an active investment plan.\n' +
-      '4. First-Time Bot Activation: On your first verified investment activation, your $10 Welcome Bonus automatically covers the $10 AI Bot Activation fee.\n' +
-      '5. Monitor Returns: Track your 24-hour ROI countdown and harvestable earnings directly on your Dashboard (/dashboard).',
+      '1. **Fund Your Wallet:** Open **Fund / Deposit (`/fund/deposit`)** and credit your **Funding Balance** using an eligible method for your country.\n' +
+      '2. **Select a Plan:** Go to **Invest (`/invest`)** and choose **Regular**, **Premium**, or **Elite** based on your investment amount.\n' +
+      '3. **Activate Investment Node:** Enter your capital amount and confirm. Note that funds sitting in **Funding Balance** do not generate ROI until activated into a plan.\n' +
+      '4. **First-Time AI Bot Fee:** On your first activation, your **$10 Welcome Bonus** covers the $10 AI Bot activation fee automatically without reducing your deposited capital.\n' +
+      '5. **Track Harvests:** Monitor your 24-hour cycle timer and harvested returns on your **Dashboard (`/dashboard`)**.',
     category: 'How to invest',
-    keywords: [
-      'how to invest',
-      'invest',
-      'start investing',
-      'activate investment',
-      'activate plan',
-      'funding balance',
+    keywords: ['how to invest', 'invest', 'start investing', 'activate investment', 'activate plan', 'investment process'],
+    followUpEntryIds: [
+      'kb_investment_plans',
+      'kb_investment_limits',
+      'kb_investment_calculator_roi',
+      'kb_investment_enquiries',
+      'kb_how_to_withdraw',
+    ],
+    followUpQuestions: [
+      'What are the available investment plans?',
+      'What are the investment plan limits?',
+      'How much can I earn daily and weekly?',
+      'How does compounding work?',
+      'How do I withdraw my funds?',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_limits',
-    sortOrder: 8,
+    sortOrder: 9,
+  },
+  {
+    id: 'kb_investment_calculator_roi',
+    title: 'How much can I earn daily and weekly?',
+    alternativeQuestions: [
+      'How much will I earn?',
+      'How does ROI work?',
+      'What is my daily return?',
+      'What is my weekly return?',
+      'What is my total return?',
+      'How does the 300% multiplier work?',
+      'Calculate my investment return',
+    ],
+    answer:
+      'Your returns follow the live CGA ROI engine (which truncates yields downward to 2 decimals, never rounding upward):\n\n' +
+      '• **Regular (`$100–$90,000`, or `$10+` Nigeria Lite):** **2.0%** per weekday (`$2.00` per `$100`) and **1.0%** per weekend day (`$1.00` per `$100`). Across 5 weekdays + 2 weekend days = **12.0% weekly** (`$12.00` per `$100`).\n' +
+      '• **Premium (`$100,000–$900,000`):** **2.5%** per weekday / **1.5%** per weekend day (**15.5% weekly**).\n' +
+      '• **Elite (`$1,000,000–$50,000,000`):** **3.0%** per weekday / **1.5%** per weekend day (**18.0% weekly**).\n\n' +
+      '**Important Engine Rules:** Active AI Bots (**AI 1.8 / Free Bot = 0.5%**, **AI 2.0 = 2.0%**, **AI 2.5 = 2.5%**, **AI 3.0 = 3.0%**) or admin rate overrides determine your exact live rate. When an investment is approved with the **300% (3x) Investment Bonus**, your earning **Total Assets** base multiplies by 3x. Ask me with any specific dollar amount (e.g., `"How much will I earn if I invest $500?"`) for an exact calculation!',
+    category: 'Investment',
+    keywords: ['earn', 'daily return', 'weekly return', 'total return', 'roi work', 'calculate', 'profit', '300%'],
+    followUpEntryIds: [
+      'kb_investment_enquiries',
+      'kb_investment_plans',
+      'kb_investment_limits',
+      'kb_ai_marketplace',
+      'kb_how_to_withdraw',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'regional_limits',
+    sortOrder: 10,
   },
   {
     id: 'kb_investment_enquiries',
-    title: 'Investment enquiries: multiple plans, compounding & unactivated funds',
+    title: 'How does compounding and auto-compound work?',
     alternativeQuestions: [
-      'Can I have multiple active investment plans?',
       'How does compounding work?',
-      'What happens if I forget to activate my investment?',
       'Can I turn on auto-compound?',
+      'What are the auto-compound durations?',
     ],
     answer:
-      'Frequently asked investment questions:\n\n' +
-      '• Multiple Active Plans: Yes — you can run multiple Regular, Premium, or Elite plans simultaneously under a single verified account.\n' +
-      '• Unactivated Deposits: Funds approved into your Funding Balance remain safely stored there, but ROI is only generated once you activate an investment plan on the Invest (/invest) page.\n' +
-      '• Compounding & Auto-Compound: You can reinvest Available Balance back into your active Investment Assets to increase future 24-hour yield, or enable Auto-Compound in your dashboard settings.',
+      'Key details on compounding and auto-compound on your **Dashboard (`/dashboard`)**:\n\n' +
+      '• **Manual Compounding:** Reinvest your **Available Balance** directly into your **Total Assets** to grow future 24-hour payouts.\n' +
+      '• **Auto-Compound Schedules:** Toggle **Auto-Compound** on `/dashboard` for scheduled compounding durations of **15, 30, 90, 180, or 365 days**, automatically reinvesting daily harvests until your chosen duration ends.',
     category: 'Investment enquiries',
-    keywords: [
-      'multiple plans',
-      'compound',
-      'compounding',
-      'auto compound',
-      'forgot to activate',
-      'investment enquiry',
-      'enquiries',
+    keywords: ['compound', 'compounding', 'auto compound', 'duration', '15', '30', '90', '180', '365'],
+    followUpEntryIds: [
+      'kb_multiple_investment_plans',
+      'kb_investment_calculator_roi',
+      'kb_wallet_balances_overview',
+      'kb_how_to_invest',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 9,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 11,
+  },
+  {
+    id: 'kb_multiple_investment_plans',
+    title: 'Can I maintain multiple active investment plans simultaneously?',
+    alternativeQuestions: [
+      'Can I run multiple investment plans?',
+      'Can I run multiple investment plans at the same time?',
+      'Can I have multiple active investment plans?',
+      'Can I open more than one investment plan at once?',
+      'Multiple investment plans',
+    ],
+    answer: FAQ_ITEMS_AUTHORITATIVE[5].answerPlain,
+    category: 'Frequently asked questions',
+    keywords: ['multiple', 'multiple plans', 'simultaneously', 'run multiple', 'several plans', 'combination', 'same time'],
+    followUpEntryIds: ['kb_investment_plans', 'kb_how_to_invest', 'kb_investment_enquiries'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 11.2,
+  },
+  {
+    id: 'kb_forgot_activate_investment',
+    title: 'What happens if I forget to activate my investment after depositing?',
+    alternativeQuestions: [
+      'What happens if I forget to activate my investment?',
+      'What happens if I deposit and forget to activate an investment?',
+      'Why is my deposit not earning ROI yet?',
+      'Forgot to activate investment after depositing',
+    ],
+    answer:
+      `${FAQ_ITEMS_AUTHORITATIVE[7].answerPlain}\n\n` +
+      'Approved deposits sit inside your **Funding Balance** on your Dashboard until you visit **Invest (`/invest`)** and activate your preferred investment plan.',
+    category: 'Frequently asked questions',
+    keywords: ['forget', 'forgot', 'activate', 'unactivated', 'depositing', 'wallet balance', 'roi generation'],
+    followUpEntryIds: ['kb_how_to_invest', 'kb_wallet_balances_overview', 'kb_post_deposit_status'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 11.4,
   },
   {
     id: 'kb_how_to_deposit',
-    title: 'How do I make a deposit?',
+    title: 'How do I deposit?',
     alternativeQuestions: [
-      'How do I deposit?',
+      'How do I make a deposit?',
+      'Deposit',
       'How to make deposits',
-      'How do I put money into my CGA account?',
-      'How do I fund my account?',
-      'How long does a deposit take?',
+      'How can I fund my account?',
+      'I want to add money',
+      'How do I fund my wallet?',
+      'I want to put money into my account',
+      'How do I add funds?',
     ],
     answer:
       'Follow these steps to deposit funds into your CGA Trades account:\n\n' +
-      '1. Open Fund / Deposit (/fund/deposit) from your dashboard.\n' +
-      '2. Choose an eligible payment method based on your registered account country (Nigeria accounts: OPay Bank Transfer or BTC/USDT TRC20; International accounts: BTC/USDT TRC20 or requesting bank transfer account details via CGA Support).\n' +
-      '3. Send the exact amount using the displayed wallet address or approved bank details.\n' +
-      '4. Enter your Transaction ID / payment reference and submit your deposit for verification.\n\n' +
-      'Digital asset deposits typically reflect within 10–30 minutes after blockchain confirmation and admin verification.',
+      '1. Open **Fund / Deposit (`/fund/deposit`)** and enter the USD amount you want to fund.\n' +
+      '2. Choose an eligible method based strictly on your **registered account country**:\n' +
+      '   • **Nigeria:** OPay Bank Transfer or Crypto (**USDT TRC20** / **BTC Native**).\n' +
+      '   • **International:** Crypto (**USDT TRC20** / **BTC Native**) or **Request Bank Transfer Details** via Support Chat / Email (`support.cgatrades@gmail.com`).\n' +
+      '3. Transfer the exact amount to the displayed destination.\n' +
+      '4. Enter your **Transaction ID / Hash** and click **"I\'ve paid"** so administration can verify and credit your **Funding Balance**.',
     category: 'How to make deposits',
-    keywords: [
-      'deposit',
-      'deposits',
-      'fund account',
-      'add funds',
-      'add money',
-      'put money',
-      'how to deposit',
+    keywords: ['deposit', 'deposits', 'fund account', 'fund wallet', 'add funds', 'add money', 'put money'],
+    followUpEntryIds: [
+      'kb_post_deposit_status',
+      'kb_deposit_payment_methods',
+      'kb_payment_instructions',
+      'kb_wallet_balances_overview',
+      'kb_internal_transfers',
+      'kb_cga_token_twn',
+    ],
+    followUpQuestions: [
+      'What happens after I deposit?',
+      'What deposit payment methods are supported?',
+      'How do the three account balances work?',
+      'How does Internal Transfer work?',
+      'What is CGA Token (TWN) and how do I buy it?',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_deposits',
-    sortOrder: 10,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 12,
+  },
+  {
+    id: 'kb_post_deposit_status',
+    title: 'How long does it take for my deposit to reflect?',
+    alternativeQuestions: [
+      'How long does a deposit take?',
+      'What happens after I deposit?',
+      'What happens afterwards after deposit?',
+      'My deposit is pending',
+      'Why is my deposit pending or failed?',
+      'Where do deposited funds go?',
+    ],
+    answer:
+      `${FAQ_ITEMS_AUTHORITATIVE[6].answerPlain}\n\n` +
+      'Here is what happens right after you submit a deposit:\n' +
+      '1. **Pending Verification:** Submitting your Transaction ID creates a **Pending** deposit record on **Transactions (`/transactions`)** while administration verifies your blockchain hash or bank transfer reference.\n' +
+      '2. **Credited to Funding Balance:** Once verified, funds enter your **Funding Balance** (NOT directly into active investments). To start earning daily ROI, open **Invest (`/invest`)** and activate a plan.\n' +
+      '3. **Wrong Network Warning:** Requesting international bank details does not complete payment until you pay and submit your Transaction ID; wrong-network transfers (such as USDT ERC20) cannot be credited.',
+    category: 'Deposit',
+    keywords: ['how long deposit', 'deposit reflect', 'timeframe', '10 30 minutes', 'after deposit', 'pending deposit', 'failed deposit', 'credited'],
+    followUpEntryIds: [
+      'kb_how_to_invest',
+      'kb_forgot_activate_investment',
+      'kb_wallet_balances_overview',
+      'kb_payment_instructions',
+      'kb_request_live_agent',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'regional_deposits',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 13,
   },
   {
     id: 'kb_deposit_payment_methods',
@@ -499,27 +776,22 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       'Supported payment methods depend strictly on your registered account country:\n\n' +
-      '• Nigeria Registered Accounts: OPay Bank Transfer ONLY (converted at the live platform NGN/USD rate) + Crypto (Bitcoin Native and USDT TRON TRC20). No other Nigerian bank transfer provider is supported.\n' +
-      '• International (Non-Nigeria) Accounts: Crypto (Bitcoin Native and USDT TRON TRC20) AND Bank Transfer Account Details Request via CGA Support Chat or email (support.cgatrades@gmail.com).\n\n' +
-      'Important: USDT ERC20 is strictly NOT supported. Always verify you are using TRON (TRC20) for USDT or the Native Bitcoin network for BTC.',
+      '• **Nigeria Accounts:** **OPay Bank Transfer ONLY** (converted at the live platform NGN/USD rate) + Crypto (**Bitcoin Native** and **USDT TRON TRC20**). No other Nigerian bank provider is supported.\n' +
+      '• **International (Non-Nigeria) Accounts:** Crypto (**Bitcoin Native** and **USDT TRON TRC20**) + **Bank Transfer Account Details Request** via CGA Support Chat or `support.cgatrades@gmail.com`.\n\n' +
+      '**Important:** **USDT ERC20 is strictly NOT supported.** Always send USDT exclusively on **TRON (TRC20)** and Bitcoin on the **Native BTC** network.',
     category: 'Deposit payment methods',
-    keywords: [
-      'payment method',
-      'payment methods',
-      'opay',
-      'bank transfer',
-      'crypto',
-      'bitcoin',
-      'btc',
-      'usdt',
-      'trc20',
-      'erc20',
+    keywords: ['payment method', 'payment methods', 'opay', 'bank transfer', 'crypto', 'btc', 'usdt', 'trc20', 'erc20'],
+    followUpEntryIds: [
+      'kb_payment_instructions',
+      'kb_how_to_deposit',
+      'kb_post_deposit_status',
+      'kb_how_to_invest',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_deposits',
-    sortOrder: 11,
+    sortOrder: 14,
   },
   {
     id: 'kb_payment_instructions',
@@ -531,27 +803,89 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How do international users request bank transfer details?',
     ],
     answer:
-      'Official CGA Trades deposit payment instructions:\n\n' +
-      '• Bitcoin (BTC Native Network): bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t\n' +
-      '• USDT (TRON TRC20 Network ONLY): TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG (Do NOT send via ERC20 or other networks.)\n' +
-      '• Nigeria OPay Bank Transfer ONLY: Bank: OPay | Account Number: 6550002094 | Account Name: TAVARI WAVE NETWORK/CGA TRADES\n' +
-      '• International Bank Transfers: Submit a Bank Transfer Account Details Request through CGA Support Chat or email support.cgatrades@gmail.com. After completing your transfer, return to the payment screen and submit your Transaction ID.',
+      'Official CGA Trades deposit destinations:\n\n' +
+      '• **Bitcoin (BTC Native):** `bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`\n' +
+      '• **USDT (TRON TRC20 ONLY):** `TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG` *(Do NOT send USDT on ERC20 or BEP20.)*\n' +
+      '• **Nigeria OPay Bank Transfer:** Bank: **OPay** | Account Number: **`6550002094`** | Account Name: **TAVARI WAVE NETWORK/CGA TRADES**\n' +
+      '• **International Bank Transfers:** Tap **Request Bank Transfer Details** inside `/fund/deposit` to open a priority ticket in CGA Support Chat (or email `support.cgatrades@gmail.com`). After paying, return and submit your Transaction ID.',
     category: 'Payment instructions',
-    keywords: [
-      'wallet address',
-      'deposit address',
-      'account number',
-      '6550002094',
-      'payment instructions',
-      'opay details',
-      'btc address',
-      'usdt address',
+    keywords: ['wallet address', 'deposit address', 'account number', '6550002094', 'opay details', 'btc address', 'usdt address'],
+    followUpEntryIds: [
+      'kb_post_deposit_status',
+      'kb_how_to_deposit',
+      'kb_deposit_payment_methods',
+      'kb_how_to_invest',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_deposits',
-    sortOrder: 12,
+    sortOrder: 15,
+  },
+  {
+    id: 'kb_wallet_balances_overview',
+    title: 'How do the three account balances work?',
+    alternativeQuestions: [
+      'Where can I see my funding balance?',
+      'What is Total Asset, Funding Balance, and Available Balance?',
+      'Difference between Total Asset, Funding Balance, and Available Balance',
+      'Explain my dashboard balances',
+      'Where is my available balance?',
+    ],
+    answer:
+      'Your CGA Trades Dashboard displays **three distinct wallet balances** — each with a specific role:\n\n' +
+      '1. **Total Assets (`Total Invested`):** The total investment capital actively deployed in your investment plans (including any approved **300% 3x multiplier**). This balance generates your 24-hour daily ROI and is **NOT directly withdrawable** as cash.\n' +
+      '2. **Funding Balance:** Your liquid deposit wallet holding approved deposits and incoming funding transfers. Use it on **Invest (`/invest`)** to activate plans, purchase **CGA Tokens (`/token`)**, unlock AI bots, or send **internal P2P transfers**.\n' +
+      '3. **Available Balance:** Your realized, harvested ROI earnings and credited profits. This is the balance eligible for **Withdrawals (`/fund/withdraw`)**, compounding into Total Assets, or P2P transfers.',
+    category: 'Wallet and Balances',
+    keywords: ['total asset', 'total assets', 'funding balance', 'available balance', 'three balances', 'wallets', 'balances'],
+    followUpEntryIds: [
+      'kb_total_asset_balance',
+      'kb_how_to_invest',
+      'kb_how_to_withdraw',
+      'kb_internal_transfers',
+      'kb_investment_enquiries',
+    ],
+    followUpQuestions: [
+      'Can I withdraw my Total Asset?',
+      'How do I invest?',
+      'How do I withdraw my funds?',
+      'How do I transfer funds internally to another user?',
+      'How does compounding work?',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    sortOrder: 16,
+  },
+  {
+    id: 'kb_total_asset_balance',
+    title: 'Can I withdraw my Total Asset?',
+    alternativeQuestions: [
+      'Can I withdraw total asset?',
+      'Why can I not withdraw my Total Assets?',
+      'Difference between Total Asset and Available Balance',
+      'How is Total Asset calculated?',
+    ],
+    answer:
+      '**No — Total Assets cannot be withdrawn directly.** Here is why:\n\n' +
+      '• **Total Assets** represents capital actively locked inside your running investment contracts (plus any approved 300% multiplier capacity or compounded capital) that generates your 24-hour daily ROI.\n' +
+      '• Every 24 hours, your **daily ROI earnings** flow into your **Available Balance** (or auto-compound back into Total Assets if Auto-Compound is switched on).\n' +
+      '• When you submit a cashout on **Fund / Withdraw (`/fund/withdraw`)**, payouts are drawn exclusively from your **Available Balance** (minimum `$200`, subject to the 20% withdrawal fee and Monday–Friday GMT+1 schedule).',
+    category: 'Wallet and Balances',
+    keywords: ['withdraw total asset', 'withdraw assets', 'total invested', 'cannot withdraw asset', 'available vs asset'],
+    followUpEntryIds: [
+      'kb_wallet_balances_overview',
+      'kb_how_to_withdraw',
+      'kb_investment_calculator_roi',
+      'kb_investment_enquiries',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    sortOrder: 17,
   },
   {
     id: 'kb_how_to_withdraw',
@@ -560,61 +894,262 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How do I withdraw?',
       'How to make withdrawals',
       'How can I withdraw my money?',
-      'What is the withdrawal process?',
+      'I want to make a new withdrawal',
+      'How do I request a withdrawal?',
       'How do I cash out?',
     ],
     answer:
-      'To withdraw earnings from your CGA Trades account:\n\n' +
-      '1. Ensure the Withdrawal Portal is open (official window: Monday 9:00 AM – Friday 4:00 PM GMT+1; closed weekends).\n' +
-      '2. Make sure your payout wallet or withdrawal destination is configured in your account settings.\n' +
-      '3. Open Fund / Withdraw (/fund/withdraw), enter your withdrawal amount, and confirm with your 6-digit Transaction PIN if enabled.\n' +
-      '4. Standard Available Balance withdrawals carry a 20% platform withdrawal fee.\n' +
-      '5. Rewards Cashback Balance on the Rewards page (/rewards) can be withdrawn separately once it reaches the $10.00 minimum threshold.',
+      'To request a new withdrawal from your **Available Balance**:\n\n' +
+      '1. Confirm the **Withdrawal Portal** is open (**Monday 9:00 AM – Friday 4:00 PM GMT+1**; closed on weekends).\n' +
+      '2. Ensure your **Available Balance** meets the **`$200` minimum withdrawal threshold** (`$10.00` separately on **Rewards (`/rewards`)** for cashback rewards).\n' +
+      '3. Open **Fund / Withdraw (`/fund/withdraw`)**, enter the USD amount (note: a **20% withdrawal fee** applies to standard withdrawals), and select **Crypto (`USDT TRC20` or `BTC Native`)** or **Nigerian Bank Transfer** (Nigeria accounts).\n' +
+      '4. Verify your payout address/bank details and confirm with your **Transaction PIN**.\n\n' +
+      'Submitted requests appear in **Transactions (`/transactions`)** while processed by administration.',
     category: 'How to make withdrawals',
-    keywords: [
-      'withdraw',
-      'withdrawal',
-      'withdrawals',
-      'cash out',
-      'cashout',
-      'payout',
-      'withdraw money',
+    keywords: ['request withdrawal', 'new withdrawal', 'how to withdraw', 'cash out', 'cashout', 'payout'],
+    followUpEntryIds: [
+      'kb_withdrawal_requirements',
+      'kb_withdrawal_pending',
+      'kb_withdrawal_rejected_failed',
+      'kb_wallet_balances_overview',
+      'kb_request_live_agent',
+    ],
+    followUpQuestions: [
+      'What are the withdrawal schedule, fees, and limits?',
+      'Why is my withdrawal pending?',
+      'Why was my withdrawal rejected or unavailable?',
+      'Can I withdraw my Total Asset?',
+      'I want to talk with customer support.',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_withdrawal_schedule',
-    sortOrder: 13,
+    sortOrder: 18,
   },
   {
     id: 'kb_withdrawal_requirements',
-    title: 'Withdrawal Requirements, Schedule & Fees',
+    title: 'What are the withdrawal schedule, fees, and limits?',
     alternativeQuestions: [
+      'What is the withdrawal window?',
+      'When can I withdraw?',
+      'Can I withdraw on Saturday or Sunday?',
+      'Can I withdraw on weekends?',
+      'What time do withdrawals close on Friday?',
+      'When can I withdraw and what time do withdrawals close on Friday?',
+      'What time do withdrawals open on Monday?',
       'Withdrawal requirements',
-      'What are the withdrawal hours or schedule?',
       'What is the withdrawal fee?',
-      'Why is the withdrawal portal closed?',
+      'What happens with withdrawals on weekends?',
+      'Withdrawal schedule',
     ],
     answer:
-      'CGA Trades withdrawal rules and requirements:\n\n' +
-      '• Withdrawal Hours: Monday 9:00 AM through Friday 4:00 PM GMT+1 (WAT). The withdrawal portal is closed on Saturdays and Sundays.\n' +
-      '• Withdrawal Fee: 20% fee applies to standard Available Balance withdrawals.\n' +
-      '• Minimum Withdrawal Thresholds: Regular Plan $3, Premium Plan $15,000, Elite Plan $30,000; Rewards Cashback Balance $10.00 minimum.\n' +
-      '• Security Requirements: A saved withdrawal destination/wallet address and Transaction PIN verification (when configured) are required, and withdrawals must not be frozen on the account.',
+      'Official CGA Trades withdrawal schedule and rules:\n\n' +
+      '• **Operational Window:** **Monday 9:00 AM – Friday 4:00 PM GMT+1 (WAT)**.\n' +
+      '• **Weekend & Closing Rule:** Withdrawals are **closed on Saturdays and Sundays** and close **Friday at 4:00 PM GMT+1**, reopening **Monday at 9:00 AM GMT+1**.\n' +
+      '• **Standard Minimum Withdrawal (`/fund/withdraw`):** **`$200`** from Available Balance (Rewards Cashback withdrawals on `/rewards` have a separate **`$10.00`** minimum threshold).\n' +
+      '• **Withdrawal Fee:** **`20%`** platform fee deducted from the requested withdrawal amount on `/fund/withdraw`.\n' +
+      '• **Destination & Verification:** Requires a valid Crypto (`USDT TRC20` or `BTC`) or eligible Nigeria Bank destination and Transaction PIN confirmation when set (unless withdrawals are restricted/frozen on the account).',
     category: 'Withdrawal requirements',
     keywords: [
-      'withdrawal fee',
       'withdrawal schedule',
-      'withdrawal hours',
-      'withdrawal portal',
-      'withdrawal requirements',
-      'minimum withdrawal',
+      'withdrawal window',
+      'when can i withdraw',
+      'weekend',
+      'weekends',
+      'saturday',
+      'sunday',
+      'friday',
+      'monday',
+      'close',
+      'closing',
+      '4:00 pm',
+      '9:00 am',
+      'withdrawal fee',
+      '20%',
+      '$200',
+      'hours',
+    ],
+    followUpEntryIds: [
+      'kb_how_to_withdraw',
+      'kb_withdrawal_pending',
+      'kb_withdrawal_rejected_failed',
+      'kb_wallet_balances_overview',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'regional_withdrawal_schedule',
-    sortOrder: 14,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 19,
+  },
+  {
+    id: 'kb_withdrawal_pending',
+    title: 'Why is my withdrawal pending?',
+    alternativeQuestions: [
+      'Check a pending withdrawal',
+      'My withdrawal is pending',
+      'My withdrawal has not been approved',
+      'Why is my withdrawal delayed?',
+      'Pending withdrawal status',
+    ],
+    answer:
+      'When a withdrawal shows **Pending** in **Transactions (`/transactions`)**:\n\n' +
+      '• Every withdrawal goes through security and ledger verification by administration before settlement dispatch.\n' +
+      '• Pending status means your request has been queued cleanly — please avoid submitting duplicate requests for the same funds.\n' +
+      '• Requests submitted near Friday 4:00 PM GMT+1 closing or during high-volume cycles may carry into the next weekday operational window.\n\n' +
+      'If your withdrawal has been pending for an unusually long period or you need an agent to review your Transaction ID, select **Request Live Support Agent** below.',
+    category: 'Withdrawal',
+    keywords: ['pending withdrawal', 'withdrawal pending', 'not approved', 'delayed withdrawal', 'withdrawal delay'],
+    followUpEntryIds: [
+      'kb_withdrawal_requirements',
+      'kb_withdrawal_rejected_failed',
+      'kb_transaction_history',
+      'kb_request_live_agent',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'regional_withdrawal_schedule',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 20,
+  },
+  {
+    id: 'kb_withdrawal_rejected_failed',
+    title: 'Why was my withdrawal rejected or unavailable?',
+    alternativeQuestions: [
+      'Resolve a rejected withdrawal',
+      'Why was my withdrawal rejected?',
+      'Failed withdrawal',
+      'I cannot withdraw',
+      'Why is the withdrawal portal locked?',
+      'Withdrawals are frozen or disabled',
+    ],
+    answer:
+      'Common reasons a withdrawal cannot proceed or is rejected:\n\n' +
+      '1. **Outside Operational Hours:** Withdrawals are closed on Saturdays & Sundays and outside **Monday 9:00 AM – Friday 4:00 PM GMT+1**.\n' +
+      '2. **Below `$200` Minimum or Insufficient Available Balance:** Ensure you are withdrawing from **Available Balance** (not **Total Assets** or **Funding Balance**) and meet the `$200` threshold.\n' +
+      '3. **Incorrect Destination or Wrong Network:** Using an unsupported network (e.g., ERC20 instead of TRC20) or mismatched bank account details causes rejection so funds can be protected.\n' +
+      '4. **Account Restriction / PIN Mismatch:** Security holds (`withdrawals_frozen`) or unverified Transaction PIN entries pause withdrawals.\n\n' +
+      'If a rejected withdrawal needs manual resolution, connect with a live support agent below.',
+    category: 'Withdrawal',
+    keywords: ['rejected withdrawal', 'failed withdrawal', 'cannot withdraw', 'portal closed', 'frozen withdrawal', 'declined'],
+    followUpEntryIds: [
+      'kb_withdrawal_requirements',
+      'kb_how_to_withdraw',
+      'kb_total_asset_balance',
+      'kb_request_live_agent',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'regional_withdrawal_schedule',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 21,
+  },
+  {
+    id: 'kb_internal_transfers',
+    title: 'How does Internal Transfer work?',
+    alternativeQuestions: [
+      'Internal Transfer',
+      'How do I move funds between my own wallets?',
+      'Move funds between my wallets',
+      'How do internal transfers work?',
+      'How do I transfer funds?',
+    ],
+    answer:
+      `**${TRANSFERS_AUTHORITATIVE.internalTransfer.label}** (*"${TRANSFERS_AUTHORITATIVE.internalTransfer.subtitle}"*) lets you move funds between your own wallets inside the **Transfer** modal:\n\n` +
+      `• **Selectable Wallets:** ${TRANSFERS_AUTHORITATIVE.internalTransfer.wallets.map((w) => `**${w}**`).join(', ')}.\n` +
+      '• **Rule:** Choose a source wallet and a different destination wallet, enter the amount, and authorize with your **Transfer PIN**.\n\n' +
+      `If you want to send funds to another platform user instead, select **${TRANSFERS_AUTHORITATIVE.userTransfer.label}** (*"${TRANSFERS_AUTHORITATIVE.userTransfer.subtitle}"*) using their **8-digit Public ID**.`,
+    category: 'Internal Transfer',
+    keywords: ['internal transfer', 'own wallet', 'move funds', 'funding wallet', 'available balance', 'referral earnings', 'reward wallet'],
+    followUpEntryIds: [
+      'kb_user_transfer',
+      'kb_wallet_balances_overview',
+      'kb_security_protection',
+      'kb_transaction_history',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 22,
+  },
+  {
+    id: 'kb_user_transfer',
+    title: 'How does User Transfer work?',
+    alternativeQuestions: [
+      'User Transfer',
+      'How do I transfer funds internally to another user?',
+      'How do I send money to another user?',
+      'What ID do I need for User Transfer?',
+      'What user ID do I need for transfer?',
+      'How does P2P transfer work?',
+      'What is the 8-digit Public ID?',
+    ],
+    answer:
+      `**${TRANSFERS_AUTHORITATIVE.userTransfer.label}** (*"${TRANSFERS_AUTHORITATIVE.userTransfer.subtitle}"*) allows you to send funds directly to another user:\n\n` +
+      `1. **Required Recipient ID:** Enter the recipient's **${TRANSFERS_AUTHORITATIVE.userTransfer.requiredId}**. The Transfer modal automatically verifies and displays the recipient account.\n` +
+      `2. **Select Source & Destination Wallets:** Pick your source wallet (${TRANSFERS_AUTHORITATIVE.userTransfer.senderWallets.map((w) => `**${w}**`).join(', ')}) and the recipient's destination wallet (${TRANSFERS_AUTHORITATIVE.userTransfer.recipientWallets.map((w) => `**${w}**`).join(', ')}).\n` +
+      `3. **Authorization:** ${TRANSFERS_AUTHORITATIVE.userTransfer.auth}`,
+    category: 'Internal Transfer',
+    keywords: [
+      'user transfer',
+      'another user',
+      'send money',
+      'public id',
+      '8-digit',
+      '8 digit',
+      'transfer id',
+      'what id',
+      'recipient',
+      'transfer pin',
+    ],
+    followUpEntryIds: [
+      'kb_internal_transfers',
+      'kb_wallet_balances_overview',
+      'kb_security_protection',
+      'kb_transaction_history',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 22.5,
+  },
+  {
+    id: 'kb_rewards_system',
+    title: 'How do I earn and use rewards?',
+    alternativeQuestions: [
+      'How do I earn rewards?',
+      'How do rewards work?',
+      'How do Daily Points work?',
+      'How does Spin and Win work?',
+      'What is the $10 Welcome Bonus?',
+      'What is the 2% cashback multiplier?',
+    ],
+    answer:
+      'CGA Trades includes multiple verified reward programs accessible on **Rewards (`/rewards`)**, **Daily Points (`/daily-points`)**, and **Spin & Win (`/spin`)**:\n\n' +
+      '• **$10 Welcome Bonus:** Credited on signup/verification; automatically covers the **$10 AI Bot Activation fee** on your first investment without deducting from your deposit.\n' +
+      '• **2.00% Cashback Multiplier:** Claimable instantly on `/rewards` whenever a new investment node activates.\n' +
+      '• **Daily Check-In Points (`PTS`):** Claim **+1 PTS daily**. On `/rewards`, exchange PTS directly to your USD Reward Wallet at **`$0.10 per point`** (withdrawable starting at **`$10.00`** with Transaction PIN); on `/daily-points`, convert **10+ PTS** into CGA Token at **`1 PTS = 10 TWN`**.\n' +
+      '• **Spin & Win (`/spin`):** Spin for **`$1.00` per turn** (from Available Balance or Reward Balance) for cash prizes, Free Spins, or flagship prizes.',
+    category: 'Rewards',
+    keywords: ['rewards', 'reward', 'daily points', 'pts', 'cashback', '2%', 'spin', 'welcome bonus', '$10'],
+    followUpEntryIds: [
+      'kb_referral_benefits',
+      'kb_cga_token_twn',
+      'kb_how_to_invest',
+      'kb_how_to_withdraw',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    sortOrder: 23,
   },
   {
     id: 'kb_referral_programme',
@@ -624,26 +1159,21 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'Referral program',
       'How do I invite friends?',
       'Where do I find my referral link?',
+      'How do referrals work?',
     ],
     answer:
-      'The CGA Trades Referral Programme lets you invite partners using your personal referral link or referral code available on the Referrals page (/referrals).\n\n' +
-      '1. Copy your unique referral link or code from /referrals.\n' +
-      '2. Share it with new users so they register using your code.\n' +
-      '3. Once your referred partner completes registration and activates their first investment plan, your referral reward becomes eligible to claim.',
+      'The CGA Trades Referral Programme rewards you when partners join and invest using your link:\n\n' +
+      '1. Visit **Referrals (`/referrals`)** to copy your personal **Referral Link** or **Referral Code**.\n' +
+      '2. Share it with friends or partners so they register with your code attached.\n' +
+      '3. When a referred user creates an account and **activates their first investment**, your **5% Referral Bonus** unlocks for claiming on `/referrals` or `/rewards`.',
     category: 'Referral programme',
-    keywords: [
-      'referral programme',
-      'referral program',
-      'referral link',
-      'referral code',
-      'invite friends',
-      'refer',
-    ],
+    keywords: ['referral programme', 'referral program', 'referral link', 'referral code', 'invite friends', 'referrals'],
+    followUpEntryIds: ['kb_referral_benefits', 'kb_rewards_system', 'kb_how_to_invest'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 15,
+    sortOrder: 24,
   },
   {
     id: 'kb_referral_benefits',
@@ -653,58 +1183,266 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'Referral benefits',
       'Referral bonus',
       'How much is the referral bonus?',
-      'Tell me about bonuses and rewards',
+      'What bonuses are available?',
     ],
     answer:
-      'CGA Trades offers multiple verified bonus and referral benefits:\n\n' +
-      '• 5% Referral Bonus: Earn 5% of your referred partner’s first activated investment amount, claimable directly from the Referrals (/referrals) or Rewards (/rewards) page.\n' +
-      '• $10 Welcome Bonus: Credited to new users upon registration and verification, automatically covering your $10 AI Bot Activation fee on your first investment activation.\n' +
-      '• 300% Investment Bonus Multiplier & 2% Cashback Reward: Eligible activated investments receive the 3x asset multiplier on approval plus a 2.00% claimable investment cashback reward on /rewards.',
+      'Verified CGA referral & investment bonuses:\n\n' +
+      '• **5% Referral Commission:** Earn **5%** of your referred partner’s **first activated investment amount**, claimable from **Referrals (`/referrals`)** or **Rewards (`/rewards`)**.\n' +
+      '• **300% (3x) Investment Multiplier:** Approved investment plans scale to 3x earning assets (`amount × 3`).\n' +
+      '• **2.00% Cashback Bonus & $10 Welcome Bonus:** Instant 2% reward claim on investment activation plus $10 signup bonus covering your initial AI bot activation fee.',
     category: 'Referral benefits',
+    keywords: ['referral benefits', 'referral bonus', '5%', 'bonuses', '300%', 'commission'],
+    followUpEntryIds: ['kb_referral_programme', 'kb_rewards_system', 'kb_investment_calculator_roi'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    sortOrder: 25,
+  },
+  {
+    id: 'kb_cga_token_twn',
+    title: 'What is CGA Token (TWN) and how do I buy it?',
+    alternativeQuestions: [
+      'What is CGA Token?',
+      'How do I purchase CGA tokens?',
+      'What is TWN token?',
+      'How does CGA Token work?',
+      'How do I buy TWN?',
+      'CGA Token portal',
+      'What is the total supply and current reference price of CGA Token (TWN)?',
+      'What is the total supply and price of CGA Token?',
+      'How many TWN tokens equal 1 USD or USDT?',
+      'What are the TWN conversion rates?',
+    ],
+    answer:
+      `**${CGA_TOKEN_AUTHORITATIVE.name} (\`${CGA_TOKEN_AUTHORITATIVE.symbol}\`)** — ${CGA_TOKEN_AUTHORITATIVE.tagline}\n\n` +
+      `• **Token Specifications (\`/token\`):** Total Supply: **${CGA_TOKEN_AUTHORITATIVE.totalSupply}** • Protocol Type: **${CGA_TOKEN_AUTHORITATIVE.protocolType}** • Reference Price: **${CGA_TOKEN_AUTHORITATIVE.referencePriceUsd}** • Peak Staking Yield: **${CGA_TOKEN_AUTHORITATIVE.peakStakingYield}**.\n` +
+      `• **Conversion Rates:** ${CGA_TOKEN_AUTHORITATIVE.conversionRates}.\n` +
+      `• **How to Buy:** ${CGA_TOKEN_AUTHORITATIVE.buyMethods.join(' or ')}.\n` +
+      `• **Send & Earn:** ${CGA_TOKEN_AUTHORITATIVE.sendMethod} ${CGA_TOKEN_AUTHORITATIVE.otherPaths}`,
+    category: 'CGA Token',
     keywords: [
-      'referral benefits',
-      'referral bonus',
-      '5% bonus',
-      'welcome bonus',
-      'investment bonus',
-      'rewards',
+      'cga token',
+      'twn',
+      'token',
+      'zwa-20',
+      'buy token',
+      'purchase token',
+      '1,000,000,000',
+      'total supply',
+      'reference price',
+      'conversion rate',
+      'usd',
+      'usdt',
+      'equal',
+      '0.00446',
+      '224.22',
+    ],
+    followUpEntryIds: [
+      'kb_mining_portal',
+      'kb_user_transfer',
+      'kb_wallet_balances_overview',
+      'kb_rewards_system',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 16,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 26,
+  },
+  {
+    id: 'kb_mining_portal',
+    title: 'How does Cloud Mining work on CGA Trades?',
+    alternativeQuestions: [
+      'Tell me about Mining',
+      'How does mining work?',
+      'Mining portal',
+      'How do I start mining?',
+      'What mining machines are available?',
+      'How does the Free Mining Machine work?',
+      'What paid mining machines are available?',
+    ],
+    answer:
+      'The **Mining Portal (`/mining`)** allows you to mine **TWN** through the starter Free Mining Machine and six Premium ASIC miners:\n\n' +
+      `• **${MINING_AUTHORITATIVE.freeMiner.name} (\`${MINING_AUTHORITATIVE.freeMiner.model}\`):** \`${MINING_AUTHORITATIVE.freeMiner.hashrate}\` • Generates **${MINING_AUTHORITATIVE.freeMiner.cycleReward}**.\n` +
+      `• **Premium ASIC Machines (${MINING_AUTHORITATIVE.premiumCycle}):**\n` +
+      MINING_AUTHORITATIVE.premiumMachines
+        .map(
+          (m) =>
+            `  – **${m.name}:** \`${m.hashrate}\` (${m.efficiency}) • **${m.hourlyRate}** (\`${m.dailyOutput}\`) • Price: **${m.price}**`
+        )
+        .join('\n') +
+      '\n\nYou can activate the Free Mining Machine directly or subscribe to Premium miners using balance or crypto and claim harvested TWN in the portal.',
+    category: 'Mining',
+    keywords: ['mining', 'mine', 'miner', 'free mining', 'md-free-v4', 'antminer', 'whatsminer', 'avalon', 'hashrate', 'cloud mining'],
+    followUpEntryIds: ['kb_cga_token_twn', 'kb_how_to_deposit', 'kb_ai_marketplace', 'kb_how_to_invest'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 27,
+  },
+  {
+    id: 'kb_ai_marketplace',
+    title: 'What is the AI Marketplace and how do AI bots work?',
+    alternativeQuestions: [
+      'How does the AI Marketplace work?',
+      'What are AI trading bots?',
+      'How much do AI bots cost?',
+      'AI 2.0 AI 2.5 AI 3.0 bots',
+    ],
+    answer:
+      'The **AI Marketplace (`/ai-marketplace`)** provides automated trading bots that set or enhance your daily ROI execution rate:\n\n' +
+      '• **Free AI Bot / AI 1.8:** Default entry execution (`0.5%` baseline daily ROI).\n' +
+      '• **AI 2.0 (`$50` upgrade, or unlocked with Regular Plan):** **`2.0%`** daily ROI rate.\n' +
+      '• **AI 2.5 (`$200` upgrade, or unlocked with Premium Plan):** **`2.5%`** daily ROI rate.\n' +
+      '• **AI 3.0 (`$500` upgrade, or unlocked with Elite Plan):** **`3.0%`** daily ROI rate.\n\n' +
+      'Once unlocked, you can activate any owned robot from your AI Marketplace or Dashboard.',
+    category: 'Marketplace',
+    keywords: ['marketplace', 'ai marketplace', 'ai bot', 'robot', 'ai 2.0', 'ai 2.5', 'ai 3.0', 'bot upgrade'],
+    followUpEntryIds: [
+      'kb_investment_calculator_roi',
+      'kb_investment_plans',
+      'kb_how_to_deposit',
+      'kb_how_to_invest',
+    ],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 28,
+  },
+  {
+    id: 'kb_markets_securities',
+    title: 'How do Markets & Securities (Stocks, Bonds, Mutual Funds) work?',
+    alternativeQuestions: [
+      'Does CGA offer stocks, bonds, or mutual funds?',
+      'How does the Markets section work?',
+      'Securities trading on CGA',
+    ],
+    answer:
+      'In **CGA Beta**, the **Markets & Securities (`/markets`)** section gives access to traditional and institutional asset classes:\n\n' +
+      '• **Asset Categories:** Trade **Stocks (`/markets/stocks`)**, **Bonds (`/markets/bonds`)**, and **Mutual Funds (`/markets/mutual-funds`)**.\n' +
+      '• **Order Types & Tracking:** Submit **Market**, **Limit**, **Stop**, or **Stop-Limit** buy/sell orders, manage a custom **Watchlist (`/markets/watchlist`)**, and monitor real-time holdings and unrealized gains in **Securities Portfolio (`/markets/portfolio`)** and **Orders (`/markets/orders`)**.',
+    category: 'Markets & Securities',
+    keywords: ['markets', 'securities', 'stocks', 'bonds', 'mutual funds', 'watchlist', 'limit order'],
+    followUpEntryIds: ['kb_401k_retirement', 'kb_retirement_loans', 'kb_account_management', 'kb_how_to_deposit'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 29,
+  },
+  {
+    id: 'kb_401k_retirement',
+    title: 'How does the CGA 401(k) Retirement Account work?',
+    alternativeQuestions: [
+      'Tell me about 401K',
+      'Tell me about 401(k)',
+      'What is the 401k account?',
+      'How does the 20% 401K bonus work?',
+      'How does CGA 401k retirement work?',
+      'How does the 20% annual CGA retirement bonus work?',
+    ],
+    answer:
+      `**CGA ${RETIREMENT_401K_AUTHORITATIVE.title} (\`/retirement\`)** provides an **${RETIREMENT_401K_AUTHORITATIVE.highlights.join(' • ')}** dedicated to long-term retirement investing:\n\n` +
+      '**How CGA Retirement Works (5 Steps):**\n' +
+      RETIREMENT_401K_AUTHORITATIVE.steps
+        .map((s) => `• **${s.step} — ${s.title}:** ${s.desc}`)
+        .join('\n') +
+      `\n\n**20% Annual CGA Retirement Bonus (12-Month Eligibility Cycle):**\n` +
+      `${RETIREMENT_401K_AUTHORITATIVE.bonusSummary}\n` +
+      RETIREMENT_401K_AUTHORITATIVE.examples
+        .map((ex) => `• **${ex.label}:** ${ex.principal} → **${ex.bonus}** (Total After Bonus: **${ex.total}**)`)
+        .join('\n') +
+      `\n\n**Available Investment Options:** ${RETIREMENT_401K_AUTHORITATIVE.strategies.map((st) => `**${st.name}** (${st.strategy})`).join(', ')}.\n\n` +
+      `**Important Distinction:** ${RETIREMENT_401K_AUTHORITATIVE.importantDistinction}`,
+    category: 'Loans & Retirement',
+    keywords: ['401k', '401(k)', 'retirement', '20% retirement bonus', '20% bonus', 'cga horizon 2050', 'balanced wealth'],
+    followUpEntryIds: ['kb_retirement_loans', 'kb_markets_securities', 'kb_account_management'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 30,
+  },
+  {
+    id: 'kb_retirement_loans',
+    title: 'How do CGA Loans work?',
+    alternativeQuestions: [
+      'Does CGA offer loans?',
+      'How do CGA Loans work?',
+      'What loan products are available?',
+      'Does CGA offer loans or 401k retirement?',
+    ],
+    answer:
+      'In **CGA Beta**, the **CGA Loans (`/loans`)** module offers structured credit products:\n\n' +
+      '• **Available Loan Categories:** **Personal Loans (`$1,000–$100,000`, `5.9%` base APR, 12–60 mos)**, **Business Loans (`$10,000–$500,000`, `6.4%` base APR, 12–84 mos)**, **Auto Loans (`$5,000–$150,000`, `4.8%` base APR)**, and property/specialized credit with application status tracking, offer acceptance, and repayment history.\n' +
+      '• **401(k) Retirement:** For retirement investing and the 20% annual bonus, visit **401(k) Account (`/retirement`)**.',
+    category: 'Loans & Retirement',
+    keywords: ['loan', 'loans', 'borrow', 'credit', 'personal loan', 'business loan', 'auto loan'],
+    followUpEntryIds: ['kb_401k_retirement', 'kb_account_management', 'kb_markets_securities', 'kb_request_live_agent'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 30.5,
+  },
+  {
+    id: 'kb_security_protection',
+    title: 'How do I protect my account, Transaction PIN & password?',
+    alternativeQuestions: [
+      'Security settings',
+      'How do I set or change my Transaction PIN?',
+      'How do I change or reset my password?',
+      'How is my CGA account protected?',
+      'Is my investment secure with CGA?',
+    ],
+    answer:
+      `${FAQ_ITEMS_AUTHORITATIVE[4].answerPlain}\n\n` +
+      'Manage your account protection in **Settings (`/settings`)** and **Security (`/settings/security`)**:\n' +
+      '• **Transaction / Transfer PIN:** Set or update your **Transaction PIN** on `/settings` — required for withdrawals, internal P2P transfers, and reward settlements.\n' +
+      '• **Password & Device Security:** Trigger a Password Reset Email anytime, authorize unrecognized logins, and manage active sessions.\n' +
+      'Remember: CGA Trades staff and this assistant will **never** request your password, PIN, OTP, or wallet recovery phrase.',
+    category: 'Security',
+    keywords: ['security', 'secure', 'transaction pin', 'transfer pin', 'pin', 'password', '2fa', 'two factor', 'reset password', 'cold storage', 'ssl'],
+    followUpEntryIds: ['kb_account_verification', 'kb_internal_transfers', 'kb_how_to_withdraw', 'kb_request_live_agent'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 31,
   },
   {
     id: 'kb_account_management',
-    title: 'Account Management, CGA Lite vs Beta, PIN & Transfers',
+    title: 'How do I switch between CGA Lite and CGA Beta?',
     alternativeQuestions: [
       'Account management',
-      'How do I switch between CGA Lite and CGA Beta?',
-      'How do I set or change my Transaction PIN?',
-      'How does P2P Quick Transfer work?',
+      'What is the difference between CGA Lite and CGA Beta?',
+      'How do I switch modes?',
+      'How do I use CGA Beta or CGA Lite?',
     ],
     answer:
-      'Manage your CGA account from your Dashboard (/dashboard) and Settings (/settings):\n\n' +
-      '• CGA Lite & CGA Beta: All balances and positions sync in real time across both interfaces. On mobile, pull down from the top of the screen to switch between CGA Lite and CGA Beta.\n' +
-      '• Transaction PIN & Device Security: Set or update your 6-digit Transaction PIN, toggle notifications, switch language/theme, and authorize devices in Settings (/settings).\n' +
-      '• P2P Quick Transfer: Send internal funds to another verified CGA user by username, email, or public ID, protected by your Transaction PIN.',
+      'CGA Trades offers two synced interface experiences:\n\n' +
+      '• **CGA Lite:** Classic, streamlined view focused on core deposits, investments, daily ROI, rewards, and withdrawals.\n' +
+      '• **CGA Beta:** Full workspace adding customizable dashboard widgets, **CGA Token (`TWN`)**, **Internal/User Transfers**, **Markets & Securities**, **401(k) Retirement**, and **CGA Loans**.\n' +
+      '• **How to Switch:** Use the **Switch to CGA Beta / CGA Lite** control (or pull down from the top on mobile). All balances and investments remain synced automatically.',
     category: 'Account management',
-    keywords: [
-      'account management',
-      'settings',
-      'transaction pin',
-      'pin',
-      'cga lite',
-      'cga beta',
-      'quick transfer',
-      'p2p',
-    ],
+    keywords: ['account management', 'cga lite', 'cga beta', 'switch mode', 'lite', 'beta', 'settings'],
+    followUpEntryIds: ['kb_internal_transfers', 'kb_wallet_balances_overview', 'kb_cga_token_twn', 'kb_security_protection'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 17,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 32,
   },
   {
     id: 'kb_transaction_history',
@@ -715,62 +1453,85 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'Where are my past transactions?',
     ],
     answer:
-      'All deposits, withdrawals, investment activations, 24-hour ROI harvests, compounding entries, bonuses, and P2P transfers are recorded with live status badges in your Dashboard Transaction History and on the Transactions page (/transactions).\n\n' +
-      'If a submitted deposit or withdrawal shows Pending, administration reviews and updates its status once verification completes.',
+      'All deposits, withdrawals, investment activations, 24-hour ROI harvests, compounding entries, bonuses, and P2P transfers appear with live status badges on your **Dashboard (`/dashboard`)** and **Transactions (`/transactions`)** page.\n\n' +
+      'You can filter by type or status (`Pending`, `Approved`, `Completed`, `Rejected`) and inspect transaction receipts anytime.',
     category: 'Transaction history',
-    keywords: [
-      'transaction history',
-      'transactions',
-      'history',
-      'pending deposit',
-      'status',
-      'ledger',
-    ],
+    keywords: ['transaction history', 'transactions', 'history', 'status', 'ledger', 'receipt'],
+    followUpEntryIds: ['kb_post_deposit_status', 'kb_withdrawal_pending', 'kb_wallet_balances_overview', 'kb_request_live_agent'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 18,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 33,
   },
   {
-    id: 'kb_frequently_asked_questions',
-    title: 'Frequently Asked Questions (TWN Token, Points, Spin, Markets, 401k, Loans)',
+    id: 'kb_partners',
+    title: "Who are CGA Trades' partners?",
     alternativeQuestions: [
-      'Frequently asked questions',
-      'What is TWN token?',
-      'How do Daily Points work?',
-      'How does Spin and Win work?',
-      'Does CGA offer loans, stocks, or 401k retirement?',
+      'Who are CGA Trades partners?',
+      'Partners',
+      'Who does CGA partner with?',
+      'CGA institutional partners',
+      'Tell me about CGA partners',
+      'Does CGA Trades operate with NDD or STP liquidity?',
+      'Does CGA use NDD or STP routing?',
     ],
     answer:
-      'Additional CGA Trades ecosystem features:\n\n' +
-      '• Daily Points Hub (/daily-points): Check in daily to earn +1 PTS. Minimum 10 PTS required to convert at 1 PTS = 10 CGA Tokens (TWN).\n' +
-      '• Spin & Win (/spin): $1.00 per spin from Available Balance (or Reward Balance if Available is under $1).\n' +
-      '• CGA Token (/token) & Cloud Mining (/mining): Manage TWN holdings and cloud hash-rate mining tiers.\n' +
-      '• AI Marketplace (/ai-marketplace): Unlock AI trading bots (Free AI Bot, AI 1.8, AI 2.0, AI 2.5, AI 3.0).\n' +
-      '• Markets & Securities (/markets), CGA 401(k) Retirement (/retirement — 20% annual CGA bonus after 12 months), and CGA Loans (/loans).',
+      'CGA Trades collaborates with these **10 official financial, brokerage, exchange, and charting partners** listed on **Partners (`/partners`)**:\n\n' +
+      PARTNERS_AUTHORITATIVE.map(
+        (p, idx) =>
+          `${idx + 1}. **${p.name}** (*${p.category}*, Est. ${p.established} • Partner since ${p.partneredSince}) — ${p.highlights.join('; ')}.`
+      ).join('\n') +
+      `\n\n**Routing & Liquidity Statement:** ${PARTNERS_ROUTING_STATEMENT}`,
     category: 'Frequently asked questions',
     keywords: [
-      'faq',
-      'frequently asked',
-      'twn',
-      'token',
-      'daily points',
-      'spin',
-      'mining',
-      'ai bot',
-      'markets',
-      'stocks',
-      'bonds',
-      'retirement',
-      '401k',
-      'loans',
+      'partner',
+      'partners',
+      'partnerships',
+      'binance',
+      'tradingview',
+      'headway',
+      'exness',
+      'oanda',
+      'coinbase',
+      'kucoin',
+      'okx',
+      'ic markets',
+      'octafx',
+      'ndd',
+      'stp',
+      'liquidity',
+      'no-dealing desk',
+      'straight through processing',
     ],
+    followUpEntryIds: ['kb_about_cga_trades', 'kb_what_is_cga_trades', 'kb_investment_plans'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 19,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 34,
+  },
+  {
+    id: 'kb_faq_regulation',
+    title: 'Is CGA Trades regulated in my country?',
+    alternativeQuestions: [
+      'Is CGA Trades regulated?',
+      'Is CGA Trades registered or regulated?',
+      'Where is CGA Trades registered?',
+      'CGA regulation and compliance',
+    ],
+    answer: FAQ_ITEMS_AUTHORITATIVE[9].answerPlain,
+    category: 'Frequently asked questions',
+    keywords: ['regulated', 'regulation', 'registered', 'compliance', 'usa', 'canada', 'uk', 'australia', 'uae', 'spain', 'kuwait'],
+    followUpEntryIds: ['kb_about_cga_trades', 'kb_security_protection', 'kb_partners'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 34.5,
   },
   {
     id: 'kb_contacting_support',
@@ -782,34 +1543,36 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How can I submit a support ticket?',
     ],
     answer:
-      'You can reach CGA Trades Customer Support 24/7 through any of these official channels:\n\n' +
-      '• In-App Live Chat: Ask here to speak with a live support agent at any time.\n' +
-      '• Support Portal (/help): Submit support tickets with file attachments (up to 3 MB total) and track ticket history.\n' +
-      '• Official Support Emails: Operations Desk (capitalgrowthalliance@gmail.com) and Executive Support Desk (support.cgatrades@gmail.com).',
+      'You can reach CGA Trades Customer Support 24/7 through these official channels:\n\n' +
+      '• **In-App Live Chat:** Ask right here to be connected with a live customer support agent.\n' +
+      '• **Help Center (`/help`):** Submit formal tickets with image/document attachments (up to 3 MB total) and review past ticket threads.\n' +
+      '• **Official Emails:** Operations Desk (`capitalgrowthalliance@gmail.com`) and Executive Support (`support.cgatrades@gmail.com`).',
     category: 'Contacting customer support',
-    keywords: [
-      'contact support',
-      'support email',
-      'help center',
-      'support ticket',
-      'customer service',
-      'whatsapp',
-    ],
+    keywords: ['contact support', 'support email', 'help center', 'support ticket', 'whatsapp', 'email'],
+    followUpEntryIds: ['kb_request_live_agent', 'kb_post_deposit_status', 'kb_withdrawal_pending'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
-    sortOrder: 20,
+    sortOrder: 35,
   },
   {
     id: 'kb_request_live_agent',
     title: 'Speak to a Live Customer Support Agent',
     alternativeQuestions: [
-      'I want to speak to customer support.',
-      'I want to speak with customer support.',
       'I want to talk with customer support.',
-      'Request a live support agent',
-      'Connect me to a human agent',
+      'I want to speak to customer support.',
+      'I want to talk to live support.',
+      'I want to speak to customer service.',
+      'Connect me to an agent.',
+      'I need a human assistant.',
+      'I want to chat with a real person.',
+      'I need customer assistance.',
+      'Live support.',
+      'Live chat.',
+      'Can someone help me?',
+      'I want to speak with a support representative.',
+      'Connect me to customer care.',
     ],
     answer: 'Connecting you to our live customer support queue.',
     category: 'Requesting a live support agent',
@@ -820,11 +1583,95 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'talk to support',
       'real person',
       'representative',
+      'customer care',
+      'live chat',
+      'live support',
     ],
+    followUpEntryIds: [],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: true,
     dynamicContextType: 'none',
-    sortOrder: 21,
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 36,
   },
 ];
+
+const NEWLY_ADDED_AUTHORITATIVE_IDS = new Set([
+  'kb_401k_retirement',
+  'kb_user_transfer',
+  'kb_multiple_investment_plans',
+  'kb_forgot_activate_investment',
+  'kb_faq_regulation',
+]);
+
+function isEntryPubliclyActive(entry: Partial<SupportKnowledgeEntry> | null | undefined): boolean {
+  if (!entry || entry.isActive !== true) return false;
+  if (!entry.publicationStatus) return true;
+  return entry.publicationStatus === 'published';
+}
+
+/**
+ * Reconciles Firestore KB docs with current authoritative codebase defaults so stale
+ * previously-seeded docs automatically reflect verified app changes while honoring
+ * genuine custom Admin edits (`adminManualEdit === true`) and admin custom entries.
+ */
+export function reconcileKnowledgeBaseEntries(
+  firestoreEntries: SupportKnowledgeEntry[],
+  seeded: boolean
+): SupportKnowledgeEntry[] {
+  const safeFirestore = Array.isArray(firestoreEntries) ? firestoreEntries : [];
+  if (safeFirestore.length === 0 && !seeded) {
+    return DEFAULT_SUPPORT_KB_ENTRIES.map((e) => ({ ...e }));
+  }
+
+  const defaultById = new Map<string, DefaultSeedEntryInput>(
+    DEFAULT_SUPPORT_KB_ENTRIES.map((d) => [d.id, d])
+  );
+  const seenIds = new Set<string>();
+  const merged: SupportKnowledgeEntry[] = [];
+
+  for (const fsDoc of safeFirestore) {
+    if (!fsDoc?.id) continue;
+    seenIds.add(fsDoc.id);
+    if (!isEntryPubliclyActive(fsDoc)) continue;
+
+    const authoritativeDef = defaultById.get(fsDoc.id);
+    if (!authoritativeDef) {
+      merged.push(fsDoc);
+      continue;
+    }
+
+    const isCustomAdminEdited =
+      fsDoc.adminManualEdit === true ||
+      fsDoc.authoritativeVersion === AUTHORITATIVE_KB_VERSION;
+
+    if (isCustomAdminEdited) {
+      merged.push(fsDoc);
+    } else {
+      merged.push({
+        ...fsDoc,
+        title: authoritativeDef.title,
+        alternativeQuestions: authoritativeDef.alternativeQuestions,
+        answer: authoritativeDef.answer,
+        category: authoritativeDef.category,
+        keywords: authoritativeDef.keywords,
+        followUpEntryIds: authoritativeDef.followUpEntryIds || fsDoc.followUpEntryIds,
+        followUpQuestions: authoritativeDef.followUpQuestions || fsDoc.followUpQuestions,
+        triggersLiveSupport: Boolean(authoritativeDef.triggersLiveSupport),
+        dynamicContextType: authoritativeDef.dynamicContextType || 'none',
+        sortOrder: authoritativeDef.sortOrder,
+        authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+      });
+    }
+  }
+
+  for (const def of DEFAULT_SUPPORT_KB_ENTRIES) {
+    if (!seenIds.has(def.id) && (!seeded || NEWLY_ADDED_AUTHORITATIVE_IDS.has(def.id))) {
+      merged.push({ ...def });
+    }
+  }
+
+  merged.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+  return merged;
+}

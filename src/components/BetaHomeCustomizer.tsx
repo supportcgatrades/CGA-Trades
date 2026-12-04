@@ -54,7 +54,7 @@ export const ALL_ACTIONS: Record<ActionButtonId, ActionDefinition> = {
     id: 'fund',
     label: 'Fund',
     icon: Wallet,
-    colorClass: () => 'text-white',
+    colorClass: () => 'text-[#ffffff]',
     description: 'Deposit digital assets to primary wallet',
     getAction: (navigate) => () => navigate('/fund/deposit'),
   },
@@ -588,22 +588,25 @@ export default function BetaHomeCustomizer({
                         actionDef.getAction(navigate, openTransferModal)();
                       }}
                       className={cn(
-                        "w-full h-full flex flex-col items-center justify-center gap-1 sm:gap-1.5 py-3 sm:py-3.5 px-1 sm:px-2 rounded-2xl transition-all duration-200 active:scale-95 shadow-sm text-center select-none",
+                        "w-full h-full flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-2 min-h-[56px] sm:min-h-[66px] rounded-[18px] sm:rounded-[20px] transition-all duration-200 active:scale-95 text-center select-none",
                         isEditing ? "cursor-default" : "cursor-pointer",
                         isFund
-                          ? "text-white bg-[#009e42] hover:bg-[#02d147] border border-[#009e42]/20 shadow-[0_4px_15px_rgba(0,158,66,0.25)] hover:shadow-[0_4px_22px_rgba(0,158,66,0.35)]"
+                          ? "text-[#ffffff] bg-[#009e42] hover:bg-[#02b84d] border border-[#009e42]/20 shadow-[0_8px_22px_rgba(0,158,66,0.28)] hover:shadow-[0_10px_26px_rgba(0,158,66,0.38)]"
                           : isLight
-                            ? "text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 shadow-[0_4px_12px_rgba(0,0,0,0.04)]"
-                            : "text-zinc-300 bg-zinc-900/80 border border-white/10 hover:border-white/20 hover:text-white shadow-[0_4px_12px_rgba(0,0,0,0.3)]"
+                            ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
+                            : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-white/20 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
                       )}
                     >
                       <IconComponent 
-                        size={15} 
+                        size={17} 
                         className={cn(
-                          isFund ? "text-white" : actionDef.colorClass(isLight)
+                          isFund ? "text-[#ffffff]" : actionDef.colorClass(isLight)
                         )} 
                       />
-                      <span className="text-[8.5px] xs:text-[9.5px] sm:text-[10.5px] font-black uppercase tracking-wider sm:tracking-widest truncate max-w-full text-center leading-tight font-sans">
+                      <span className={cn(
+                        "text-[9px] xs:text-[9.5px] sm:text-[10.5px] font-black uppercase tracking-wider truncate max-w-full text-center leading-tight font-sans",
+                        isFund && "text-[#ffffff]"
+                      )}>
                         {actionDef.label}
                       </span>
                     </button>
@@ -798,11 +801,11 @@ export default function BetaHomeCustomizer({
                 <button
                   type="button"
                   onClick={handleDone}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider text-white bg-[#009e42] hover:bg-[#02d147] active:bg-[#008236] shadow-md shadow-[#009e42]/25 transition-all cursor-pointer"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider text-[#ffffff] bg-[#009e42] hover:bg-[#02d147] active:bg-[#008236] shadow-md shadow-[#009e42]/25 transition-all cursor-pointer"
                   title="Save Home arrangement"
                 >
-                  <Check size={13} strokeWidth={3} />
-                  <span>Done</span>
+                  <Check size={13} strokeWidth={3} className="text-[#ffffff]" />
+                  <span className="text-[#ffffff]">Done</span>
                 </button>
               </div>
             </div>
@@ -836,7 +839,7 @@ export default function BetaHomeCustomizer({
           </Reorder.Group>
         ) : (
           /* Normal Functional State: Zero outlines, normal interaction */
-          <div className="space-y-6 w-full">
+          <div className="space-y-2.5 sm:space-y-4 w-full">
             {visibleWidgetOrder.map(widgetId => (
               <div key={widgetId} className="w-full">
                 {renderWidgetContent(widgetId)}

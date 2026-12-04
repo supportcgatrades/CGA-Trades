@@ -138,28 +138,52 @@
         "category": { "type": "string" },
         "source": { "type": "string" },
         "sessionId": { "type": "string" },
-        "status": { "type": "string", "enum": ["open", "pending", "queued", "assigned", "resolved", "reopened", "in-progress", "closed"] },
+        "status": { "type": "string", "enum": ["open", "pending", "queued", "assigned", "resolved", "reopened", "in-progress", "closed", "archived"] },
         "handlingMode": { "type": "string", "enum": ["ai", "queued", "human"] },
         "isGuest": { "type": "boolean" },
+        "isArchived": { "type": "boolean" },
         "guestName": { "type": "string" },
         "guestEmail": { "type": "string" },
         "guestSessionId": { "type": "string" },
         "bankTransferRequest": { "type": "boolean" },
+        "bankDetailsProvidedAtMs": { "type": "number" },
+        "awaitingPaymentVerification": { "type": "boolean" },
+        "hasAttachments": { "type": "boolean" },
         "paymentContext": { "type": "object" },
         "queueEntryTime": { "type": "string", "format": "date-time" },
         "assignedAgentUid": { "type": "string" },
+        "assignedAgentId": { "type": "string" },
         "assignedAgentName": { "type": "string" },
+        "assignedAgentPhotoUrl": { "type": "string" },
         "assignmentApprovalSeq": { "type": "number" },
         "agentTypingName": { "type": "string" },
         "agentTypingUntilMs": { "type": "number" },
+        "customerTypingUntilMs": { "type": "number" },
+        "vaTypingUntilMs": { "type": "number" },
+        "virtualAssistantPaused": { "type": "boolean" },
         "greetingSentForSeq": { "type": "number" },
         "lastMessage": { "type": "string" },
         "lastSenderType": { "type": "string", "enum": ["user", "ai", "admin", "system"] },
+        "lastCustomerActivityAtMs": { "type": "number" },
+        "inactivityWarningSent": { "type": "boolean" },
+        "inactivityWarningSentAtMs": { "type": "number" },
+        "inactivityWarningSentForActivityMs": { "type": "number" },
+        "resolutionPromptPending": { "type": "boolean" },
+        "resolutionReason": { "type": "string" },
+        "resolvedByRole": { "type": "string", "enum": ["admin", "system", "customer"] },
+        "resolvedByName": { "type": "string" },
         "unreadForAdmin": { "type": "boolean" },
         "unreadForUser": { "type": "boolean" },
         "resolvedAt": { "type": "string", "format": "date-time" },
         "resolvedAtMs": { "type": "number" },
         "closeAfterMs": { "type": "number" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "archivedAtMs": { "type": "number" },
+        "archivedByRole": { "type": "string", "enum": ["admin", "customer", "system"] },
+        "archivedByName": { "type": "string" },
+        "reopenedAt": { "type": "string", "format": "date-time" },
+        "reopenedAtMs": { "type": "number" },
+        "reopenedByName": { "type": "string" },
         "autoClosedAt": { "type": "string", "format": "date-time" },
         "autoClosedAtMs": { "type": "number" },
         "created_at": { "type": "string", "format": "date-time" },
@@ -177,6 +201,8 @@
         "senderType": { "type": "string", "enum": ["user", "ai", "admin", "system"] },
         "senderName": { "type": "string" },
         "senderUid": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["text", "image"] },
+        "attachment": { "type": "object" },
         "text": { "type": "string" },
         "topicCategory": { "type": "string" },
         "metadata": { "type": "object" },
@@ -220,6 +246,8 @@
           "type": "string",
           "enum": ["none", "regional_limits", "regional_deposits", "regional_withdrawal_schedule", "account_verification"]
         },
+        "followUpEntryIds": { "type": "array", "items": { "type": "string" } },
+        "followUpQuestions": { "type": "array", "items": { "type": "string" } },
         "sortOrder": { "type": "number" },
         "createdByName": { "type": "string" },
         "updatedByName": { "type": "string" },
@@ -227,6 +255,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "answer", "category", "isActive", "createdAt", "updatedAt"]
+    },
+    "SupportKbCategory": {
+      "title": "Support Knowledge Category",
+      "description": "Administrator-managed knowledge base categories for organizing chatbot Q&A entries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "displayOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "isActive", "displayOrder", "createdAt", "updatedAt"]
+    },
+    "SupportAgentProfile": {
+      "title": "Support Agent Profile",
+      "description": "Administrator-managed support representative identity and Firebase Storage avatar URL.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "displayName": { "type": "string" },
+        "gender": { "type": "string", "enum": ["female", "male", "neutral"] },
+        "roleTitle": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "updatedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "displayName", "isActive", "createdAt", "updatedAt"]
     },
     "SupportUnansweredQuestion": {
       "title": "Support Unanswered Question",
@@ -629,6 +691,46 @@
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "action", "actor", "timestamp"]
+    },
+    "MarketHolidayOverride": {
+      "title": "Market Holiday Overrides",
+      "description": "Administrator-controlled manual holiday, early-close, and open overrides per financial market.",
+      "type": "object",
+      "properties": {
+        "overrides": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByName": { "type": "string" }
+      }
+    },
+    "MarketHolidayAuditLog": {
+      "title": "Market Holiday Audit Log",
+      "description": "Immutable admin audit record of financial market holiday/override updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "action": { "type": "string" },
+        "marketCode": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "overrideType": { "type": "string" },
+        "reason": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "marketCode", "actorUid", "createdAt"]
+    },
+    "SupportInactivityConfig": {
+      "title": "Support Inactivity Timeout Config",
+      "description": "Administrator-configurable customer inactivity warning and auto-archive schedule.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "inactivityTimeoutMinutes": { "type": "number" },
+        "warningLeadMinutes": { "type": "number" },
+        "updatedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "inactivityTimeoutMinutes", "warningLeadMinutes"]
     }
   },
   "firestore": {
@@ -676,9 +778,29 @@
       "schema": "SupportWelcomeQuestion",
       "description": "Administrator-managed welcome prompt buttons shown when customers open the chatbot."
     },
+    "/support_kb_categories/{catId}": {
+      "schema": "SupportKbCategory",
+      "description": "Administrator-managed knowledge base categories."
+    },
+    "/support_agents/{agentId}": {
+      "schema": "SupportAgentProfile",
+      "description": "Administrator-managed support agent names and Firebase Storage photo references."
+    },
     "/settings/system": {
       "schema": "SystemSettings",
       "description": "Global system settings."
+    },
+    "/settings/market_holiday_overrides": {
+      "schema": "MarketHolidayOverride",
+      "description": "Admin financial market holiday and closure overrides."
+    },
+    "/settings/support_inactivity_config": {
+      "schema": "SupportInactivityConfig",
+      "description": "Admin customer inactivity auto-archive policy settings."
+    },
+    "/market_holiday_audit_logs/{id}": {
+      "schema": "MarketHolidayAuditLog",
+      "description": "Audit logs for market holiday overrides."
     },
     "/investment_plans/{id}": {
       "schema": "InvestmentPlan",

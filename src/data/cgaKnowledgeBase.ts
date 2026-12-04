@@ -65,7 +65,7 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
     facts: [
       'Official operational withdrawal window: Monday 9:00 AM to Friday 4:00 PM GMT+1 (WAT). Closed on Saturdays and Sundays.',
       'International users should always see the schedule converted into their own local regional timezone alongside live Open/Closed portal status.',
-      'Main Available Balance withdrawals carry a 20% withdrawal fee and require a configured withdrawal destination (saved crypto wallet or eligible payout details) and Transaction PIN verification when set.',
+      'Main Available Balance withdrawals on /fund/withdraw require a $200 minimum threshold, carry a 20% withdrawal fee, and require a configured withdrawal destination (crypto wallet or eligible Nigeria bank details) plus Transaction PIN verification when set.',
       'Rewards Cashback Balance on the Rewards page (/rewards) can be withdrawn separately with a $10.00 minimum threshold.',
     ],
   },
@@ -89,8 +89,8 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
     summary:
       'Central portfolio hub displaying live asset balances, daily ROI cycle progress, compounding, P2P transfers, and transaction ledger.',
     facts: [
-      'Key balances: Total Invested (Assets Balance), Available Balance (harvested ROI & withdrawable/compoundable earnings), Funding Balance (deposited funds ready to invest), and Total Earnings.',
-      'Quick Transfer allows sending funds internally to another CGA user by username/email/ID, protected by the user’s Transaction PIN.',
+      'Three distinct Dashboard balances: Total Invested / Total Assets (capital actively deployed in plans; generates daily ROI and is not directly withdrawable), Funding Balance (liquid deposits ready to invest, buy tokens, or transfer), and Available Balance (harvested ROI profits eligible for withdrawal or compounding).',
+      'Quick Transfer (CGA Beta) allows sending funds internally between your own wallets or P2P to another CGA user via their 8-digit Public ID, protected by Transaction PIN.',
       'All deposits, withdrawals, investments, ROI harvests, compounds, bonuses, and P2P transfers appear in Transaction History with status badges.',
     ],
   },
@@ -101,7 +101,7 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
     summary:
       'Gamified loyalty tools including 2% cashback rewards, Daily Check-in Points, and Spin & Win.',
     facts: [
-      'Daily Points Hub (/daily-points): Check in daily to earn +1 Daily Point (PTS) and grow your streak. Minimum 10 PTS required to convert; exchange rate is 1 PTS = 10 CGA Tokens (TWN).',
+      'Daily Check-in earns +1 Daily Point (PTS) per 24h: on /rewards exchange PTS to USD Reward Balance at $0.10/point (minimum $10.00 to withdraw rewards); on /daily-points convert 10+ PTS into CGA Token (1 PTS = 10 TWN).',
       'Spin & Win (/spin): $1.00 entry per spin deducted from Available Balance (or Reward Balance if Available is below $1). Segments include Free Spin (no deduction), $1, $10, iPhone 17 Pro Max, MacBook Pro, $2,000, $5,000, and Try Again.',
     ],
   },
@@ -141,6 +141,17 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
       'Security & Settings (/settings): Set or update Transaction PIN, manage notification preferences, switch theme/language, and authorize unrecognized devices.',
       'Support Center (/help): Submit support tickets with attachments (up to 3 MB total), view ticket history, email Operations (capitalgrowthalliance@gmail.com) or Executive Support Desk (support.cgatrades@gmail.com), or chat live right here in CGA AI Customer Support.',
       'Security Policy: CGA Support and CGA AI will NEVER ask for your password, Transaction PIN, OTP, or recovery phrase.',
+    ],
+  },
+  {
+    id: 'partners',
+    title: 'Global Liquidity & Technology Partners',
+    route: '/partners',
+    summary:
+      'CGA Trades collaborates with 10 global exchanges, brokers, and financial analysis providers.',
+    facts: [
+      'Partners: Binance, TradingView, Headway, Exness, OANDA, Coinbase, KuCoin, OKX, IC Markets, and OctaFX.',
+      'We trade with No-Dealing Desk (NDD) brokers: Straight Through Processing (STP) routing client orders directly to liquidity providers, solidified by our liquidity pool on Binance Swap Pool Web3 built on Coinbase, KuCoin, and OKX.',
     ],
   },
   {
@@ -208,43 +219,173 @@ export function isNigeriaProfile(profile?: any | null, countryOverride?: string,
   return false;
 }
 
-export function getRegionalPlanLimitsSummary(profile?: any | null, interfaceMode: 'lite' | 'beta' = 'lite') {
+export interface LivePlanSummary {
+  id: string;
+  name: string;
+  min: number;
+  max: number;
+  weekdayRoi: number;
+  weekendRoi: number;
+  cycleDurationHours: number;
+  minWithdrawal: number;
+  activeStatus: boolean;
+}
+
+const DEFAULT_PLAN_DEFINITIONS: LivePlanSummary[] = [
+  {
+    id: 'regular',
+    name: 'Regular Plan',
+    min: 100,
+    max: 90000,
+    weekdayRoi: 0.02,
+    weekendRoi: 0.01,
+    cycleDurationHours: 24,
+    minWithdrawal: 3,
+    activeStatus: true,
+  },
+  {
+    id: 'premium',
+    name: 'Premium Plan',
+    min: 100000,
+    max: 900000,
+    weekdayRoi: 0.025,
+    weekendRoi: 0.015,
+    cycleDurationHours: 24,
+    minWithdrawal: 15000,
+    activeStatus: true,
+  },
+  {
+    id: 'elite',
+    name: 'Elite Plan',
+    min: 1000000,
+    max: 50000000,
+    weekdayRoi: 0.03,
+    weekendRoi: 0.015,
+    cycleDurationHours: 24,
+    minWithdrawal: 30000,
+    activeStatus: true,
+  },
+];
+
+export function resolveLiveRegionalPlans(
+  plans?: any[] | null,
+  profile?: any | null,
+  interfaceMode: 'lite' | 'beta' = 'lite'
+): LivePlanSummary[] {
+  const isNigeria = isNigeriaProfile(profile);
+  const sourcePlans = Array.isArray(plans) && plans.length > 0 ? plans : DEFAULT_PLAN_DEFINITIONS;
+
+  const normalized = sourcePlans.map((raw: any): LivePlanSummary => {
+    const id = String(raw?.id || raw?.name || '').toLowerCase();
+    const fallback =
+      DEFAULT_PLAN_DEFINITIONS.find((d) => id.includes(d.id)) || DEFAULT_PLAN_DEFINITIONS[0];
+
+    const weekdayRoi = Number(
+      raw?.weekday_roi !== undefined
+        ? raw.weekday_roi
+        : raw?.weekdayRoi !== undefined
+        ? raw.weekdayRoi
+        : raw?.roi !== undefined
+        ? raw.roi
+        : fallback.weekdayRoi
+    );
+    const weekendRoi = Number(
+      raw?.weekend_roi !== undefined
+        ? raw.weekend_roi
+        : raw?.weekendRoi !== undefined
+        ? raw.weekendRoi
+        : raw?.roi !== undefined
+        ? Number(raw.roi) * 0.6
+        : fallback.weekendRoi
+    );
+
+    const rawMin = Number(raw?.min ?? fallback.min);
+    const adjustedMin =
+      id.includes('regular')
+        ? isNigeria && interfaceMode === 'lite'
+          ? 10
+          : isNigeria
+          ? Math.max(100, rawMin)
+          : rawMin
+        : rawMin;
+
+    return {
+      id: String(raw?.id || fallback.id),
+      name: String(raw?.name || fallback.name),
+      min: adjustedMin,
+      max: Number(raw?.max ?? fallback.max),
+      weekdayRoi: Number.isFinite(weekdayRoi) ? weekdayRoi : fallback.weekdayRoi,
+      weekendRoi: Number.isFinite(weekendRoi) ? weekendRoi : fallback.weekendRoi,
+      cycleDurationHours: Number(raw?.cycle_duration_hours ?? raw?.cycleDurationHours ?? 24),
+      minWithdrawal: Number(raw?.minWithdrawal ?? fallback.minWithdrawal),
+      activeStatus: raw?.active_status !== false && raw?.activeStatus !== false,
+    };
+  });
+
+  const order = ['regular', 'premium', 'elite'];
+  normalized.sort((a, b) => {
+    const ai = order.findIndex((o) => a.id.toLowerCase().includes(o));
+    const bi = order.findIndex((o) => b.id.toLowerCase().includes(o));
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  });
+
+  return normalized;
+}
+
+export function getRegionalPlanLimitsSummary(
+  profile?: any | null,
+  interfaceMode: 'lite' | 'beta' = 'lite',
+  plans?: any[] | null
+) {
   const isNigeria = isNigeriaProfile(profile);
   const countryName = String(
     profile?.country || profile?.countryName || (isNigeria ? 'Nigeria' : 'International')
   ).trim();
+  const livePlans = resolveLiveRegionalPlans(plans, profile, interfaceMode);
+
+  const regular = livePlans.find((p) => p.id.toLowerCase().includes('regular')) || DEFAULT_PLAN_DEFINITIONS[0];
+  const premium = livePlans.find((p) => p.id.toLowerCase().includes('premium')) || DEFAULT_PLAN_DEFINITIONS[1];
+  const elite = livePlans.find((p) => p.id.toLowerCase().includes('elite')) || DEFAULT_PLAN_DEFINITIONS[2];
+
+  const baseRegularMin =
+    Array.isArray(plans) && plans.length > 0
+      ? Number(plans.find((p: any) => String(p?.id || p?.name || '').toLowerCase().includes('regular'))?.min ?? 100)
+      : 100;
 
   if (isNigeria) {
     return {
       isNigeria: true,
       countryName,
       regularMin: 10,
-      regularBetaMin: 100,
-      regularMax: 90000,
-      premiumMin: 100000,
-      premiumMax: 900000,
-      eliteMin: 1000000,
-      eliteMax: 50000000,
+      regularBetaMin: Math.max(100, baseRegularMin),
+      regularMax: regular.max,
+      premiumMin: premium.min,
+      premiumMax: premium.max,
+      eliteMin: elite.min,
+      eliteMax: elite.max,
       summaryText:
         `Registered Country: ${countryName} (Nigeria). ` +
-        `Regular Plan: $10 – $90,000 ($10 minimum in CGA Lite; $100 threshold in CGA Beta; currently ${interfaceMode.toUpperCase()}). ` +
-        `Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.`,
+        `${regular.name}: $${regular.min.toLocaleString()} – $${regular.max.toLocaleString()} ($10 minimum in CGA Lite; $${Math.max(100, baseRegularMin).toLocaleString()} threshold in CGA Beta; currently ${interfaceMode.toUpperCase()}). ` +
+        `${premium.name}: $${premium.min.toLocaleString()} – $${premium.max.toLocaleString()}. ` +
+        `${elite.name}: $${elite.min.toLocaleString()} – $${elite.max.toLocaleString()}.`,
     };
   }
 
   return {
     isNigeria: false,
     countryName,
-    regularMin: 100,
-    regularBetaMin: 100,
-    regularMax: 90000,
-    premiumMin: 100000,
-    premiumMax: 900000,
-    eliteMin: 1000000,
-    eliteMax: 50000000,
+    regularMin: regular.min,
+    regularBetaMin: regular.min,
+    regularMax: regular.max,
+    premiumMin: premium.min,
+    premiumMax: premium.max,
+    eliteMin: elite.min,
+    eliteMax: elite.max,
     summaryText:
       `Registered Country: ${countryName || 'International'} (Outside Nigeria). ` +
-      `Regular Plan: $100 – $90,000. Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.`,
+      `${regular.name}: $${regular.min.toLocaleString()} – $${regular.max.toLocaleString()}. ` +
+      `${premium.name}: $${premium.min.toLocaleString()} – $${premium.max.toLocaleString()}. ` +
+      `${elite.name}: $${elite.min.toLocaleString()} – $${elite.max.toLocaleString()}.`,
   };
 }
 
@@ -326,12 +467,14 @@ export interface SafeUserContextInput {
   uid?: string;
   profile?: any | null;
   activeInvestments?: any[];
+  plans?: any[] | null;
   interfaceMode?: 'lite' | 'beta';
   browserTimeZone?: string;
 }
 
 export function buildSafeUserContext(input: SafeUserContextInput) {
-  const { isAuthenticated, uid, profile, activeInvestments = [], interfaceMode = 'lite', browserTimeZone } = input;
+  const { isAuthenticated, uid, profile, activeInvestments = [], plans = null, interfaceMode = 'lite', browserTimeZone } = input;
+  const livePlans = resolveLiveRegionalPlans(plans, profile, interfaceMode);
 
   if (!isAuthenticated || !profile) {
     return {
@@ -341,7 +484,8 @@ export function buildSafeUserContext(input: SafeUserContextInput) {
       isNigeria: false,
       emailVerified: false,
       welcomeBonusStatus: 'Available upon registration and email verification ($10 Welcome Bonus).',
-      planLimits: getRegionalPlanLimitsSummary(null, interfaceMode),
+      livePlans,
+      planLimits: getRegionalPlanLimitsSummary(null, interfaceMode, plans),
       withdrawalSchedule: getRegionalWithdrawalSchedule(null, browserTimeZone),
     };
   }
@@ -387,7 +531,8 @@ export function buildSafeUserContext(input: SafeUserContextInput) {
     },
     activeBot: profile.active_robot || 'Free AI Bot',
     activeInvestmentsCount: activeInvestments.length,
-    planLimits: getRegionalPlanLimitsSummary(profile, interfaceMode),
+    livePlans,
+    planLimits: getRegionalPlanLimitsSummary(profile, interfaceMode, plans),
     withdrawalSchedule: getRegionalWithdrawalSchedule(profile, browserTimeZone),
     paymentMethodsAllowed: isNigeria
       ? ['OPay Bank Transfer (6550002094 - TAVARI WAVE NETWORK/CGA TRADES)', 'Bitcoin (BTC Native)', 'USDT (TRC20)']

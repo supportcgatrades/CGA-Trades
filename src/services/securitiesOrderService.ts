@@ -26,6 +26,11 @@ import {
   findAsset
 } from './securitiesData';
 
+import {
+  evaluateInstrumentMarketAvailability,
+  getCachedManualMarketOverrides,
+} from './marketHolidayService';
+
 export interface PlaceOrderParams {
   userId: string;
   userName: string;
@@ -50,7 +55,7 @@ export interface PlaceOrderResult {
 }
 
 /**
- * Place a securities order with strict balance checks and atomic transaction execution.
+ * Place a securities order with strict balance checks, holiday availability check, and atomic transaction execution.
  * Does NOT corrupt or touch existing CGA wallet deposits, investments, or withdrawal collections.
  */
 export async function placeSecuritiesOrder(params: PlaceOrderParams): Promise<PlaceOrderResult> {
@@ -80,6 +85,27 @@ export async function placeSecuritiesOrder(params: PlaceOrderParams): Promise<Pl
   const effectivePrice = orderType === 'limit' && limitPrice ? limitPrice : price;
   if (effectivePrice <= 0) {
     return { success: false, error: 'Invalid price provided for order execution' };
+  }
+
+  // Market-holiday & special closure restriction check for immediate market executions
+  if (orderType === 'market') {
+    const marketAvailability = evaluateInstrumentMarketAvailability(
+      symbol,
+      new Date(),
+      getCachedManualMarketOverrides(),
+      assetType
+    );
+    if (
+      !marketAvailability.canExecute &&
+      (marketAvailability.sessionStatus === 'holiday_closed' ||
+        marketAvailability.sessionStatus === 'manual_override_closed' ||
+        marketAvailability.sessionStatus === 'half_day_closed')
+    ) {
+      return {
+        success: false,
+        error: `${marketAvailability.reason} Market execution is paused (${marketAvailability.nextSession}).`,
+      };
+    }
   }
 
   const fee = 0; // Institutional commission-free execution

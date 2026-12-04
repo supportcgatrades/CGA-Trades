@@ -47,6 +47,20 @@ export function validateSupportMessageText(rawText: unknown, maxLength = 8000): 
   return trimmed.length > maxLength ? trimmed.slice(0, maxLength) : trimmed;
 }
 
+export type SupportMessageType = 'text' | 'image';
+
+export interface SupportMessageAttachment {
+  storagePath: string;
+  url: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  uploadedAtMs: number;
+  uploadStatus: 'uploaded';
+  width?: number;
+  height?: number;
+}
+
 export interface BuildSupportMessageDocParams {
   ticketId: string;
   senderType: SupportMessageSenderType;
@@ -56,8 +70,52 @@ export interface BuildSupportMessageDocParams {
   senderUid?: string;
   guestSessionId?: string;
   topicCategory?: string;
+  messageType?: SupportMessageType;
+  attachment?: SupportMessageAttachment;
   metadata?: Record<string, any>;
   clientTimestamp?: number;
+}
+
+function sanitizeMessageAttachment(att?: SupportMessageAttachment): SupportMessageAttachment | undefined {
+  if (!att || typeof att !== 'object') return undefined;
+  const storagePath = typeof att.storagePath === 'string' ? att.storagePath.trim() : '';
+  const url = typeof att.url === 'string' ? att.url.trim() : '';
+  const fileName = typeof att.fileName === 'string' ? att.fileName.trim().slice(0, 180) : 'attachment';
+  const mimeType = typeof att.mimeType === 'string' ? att.mimeType.trim().toLowerCase() : '';
+  const fileSize = Number(att.fileSize || 0);
+
+  if (!storagePath || !url) {
+    throw new Error('Attachment requires valid storagePath and download URL.');
+  }
+  if (url.startsWith('data:') || storagePath.startsWith('data:')) {
+    throw new Error('Base64 data URIs cannot be stored in Firestore support messages.');
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+    throw new Error('Unsupported attachment MIME type.');
+  }
+  if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > 5 * 1024 * 1024) {
+    throw new Error('Attachment fileSize must be between 1 byte and 5 MB.');
+  }
+
+  const sanitized: SupportMessageAttachment = {
+    storagePath,
+    url,
+    fileName: fileName || 'image',
+    mimeType,
+    fileSize: Math.round(fileSize),
+    uploadedAtMs:
+      typeof att.uploadedAtMs === 'number' && Number.isFinite(att.uploadedAtMs)
+        ? att.uploadedAtMs
+        : Date.now(),
+    uploadStatus: 'uploaded',
+  };
+  if (typeof att.width === 'number' && Number.isFinite(att.width) && att.width > 0) {
+    sanitized.width = Math.round(att.width);
+  }
+  if (typeof att.height === 'number' && Number.isFinite(att.height) && att.height > 0) {
+    sanitized.height = Math.round(att.height);
+  }
+  return sanitized;
 }
 
 export function buildSupportMessageDoc(params: BuildSupportMessageDocParams): Record<string, any> {
@@ -66,7 +124,18 @@ export function buildSupportMessageDoc(params: BuildSupportMessageDocParams): Re
     throw new Error('Cannot write support message: ticketId is required.');
   }
 
-  const text = validateSupportMessageText(params.text);
+  const cleanAttachment = sanitizeMessageAttachment(params.attachment);
+  const messageType: SupportMessageType =
+    params.messageType === 'image' || cleanAttachment ? 'image' : 'text';
+
+  const rawText = typeof params.text === 'string' ? params.text.trim() : '';
+  const fallbackText =
+    !rawText && cleanAttachment ? `Sent image: ${cleanAttachment.fileName}` : params.text;
+  const text = validateSupportMessageText(fallbackText);
+  if (text.startsWith('data:image/')) {
+    throw new Error('Inline base64 image strings are not allowed in message text.');
+  }
+
   const senderName =
     typeof params.senderName === 'string' && params.senderName.trim()
       ? params.senderName.trim().slice(0, 120)
@@ -76,6 +145,7 @@ export function buildSupportMessageDoc(params: BuildSupportMessageDocParams): Re
     ticketId,
     senderType: params.senderType,
     senderName,
+    messageType,
     text,
     clientTimestamp:
       typeof params.clientTimestamp === 'number' && Number.isFinite(params.clientTimestamp)
@@ -83,6 +153,10 @@ export function buildSupportMessageDoc(params: BuildSupportMessageDocParams): Re
         : Date.now(),
     created_at: params.createdAtSentinel,
   };
+
+  if (cleanAttachment) {
+    baseDoc.attachment = cleanAttachment;
+  }
 
   if (typeof params.senderUid === 'string' && params.senderUid.trim()) {
     baseDoc.senderUid = params.senderUid.trim();

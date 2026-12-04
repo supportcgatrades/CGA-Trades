@@ -1,0 +1,971 @@
+# CGA TRADES — AUTOMATIC MARKET HOLIDAY DETECTION, SUPPORT CENTER REDESIGN, INVESTMENT REQUEST AUTOMATION AND ADVANCED LIVE CHAT MANAGEMENT
+
+## 1. IMPLEMENTATION OBJECTIVE
+
+I want to introduce another major upgrade to the existing CGA Trades application.
+
+This implementation covers four major areas:
+
+1. Automatic financial-market holiday detection and trading restrictions.
+2. Support Center redesign and WhatsApp removal.
+3. Automated investment-account request messages through live support.
+4. Advanced live-chat management, image uploads, automatic resolution, and administrator-only archives.
+
+These changes must extend the existing application without rebuilding it.
+
+### CRITICAL INSTRUCTIONS
+
+- Do not rebuild the application.
+- Do not replace existing infrastructure.
+- Do not break the trading bot.
+- Do not modify existing trading strategies.
+- Do not change ROI calculations.
+- Do not modify investment calculations.
+- Do not break the existing chatbot.
+- Do not create a duplicate customer-support messaging system.
+- Do not break existing Firestore functionality.
+- Do not remove existing customer conversations.
+- Do not modify unrelated application components.
+- Preserve existing authentication and administrator permissions.
+
+Before implementing anything, inspect the existing application architecture, trading engine, supported financial instruments, holiday-related configurations, Support Center, chatbot, Firestore messaging collections, customer-support control panel, and existing image-upload functionality.
+
+Reuse the existing infrastructure wherever possible.
+
+---
+
+# 2. AUTOMATIC FINANCIAL-MARKET HOLIDAY DETECTION
+
+This is an important addition to the trading bot ecosystem.
+
+I want the system to automatically recognize financial-market holidays and prevent trading in affected markets during those holidays.
+
+The objective is to ensure that the trading bot does not execute Forex, stock, commodity, or other affected financial-instrument trades when their respective markets are closed for holidays.
+
+Cryptocurrency trading should continue normally during these periods.
+
+## 2.1 Automatic holiday recognition
+
+Implement an automatic financial-market holiday detection system.
+
+The system should identify relevant holidays using the actual trading calendars associated with the instruments supported by CGA Trades.
+
+Do not rely exclusively on a generic national holiday calendar.
+
+Different financial markets have different operating calendars.
+
+For example:
+
+- Forex markets may be affected by major international holidays.
+- US stocks follow the applicable US exchange holiday calendar.
+- UK stocks follow the relevant UK exchange calendar.
+- Other stock markets follow their respective exchange calendars.
+- Commodities must follow the applicable market and exchange trading schedules.
+
+Identify the actual markets and instruments supported by the existing trading bot before implementing the calendar.
+
+## 2.2 Holiday detection sources
+
+Use a reliable and maintainable holiday-calendar mechanism.
+
+Where appropriate, use authoritative exchange holiday calendars or a dependable financial-market calendar service.
+
+If the application already has an internal calendar or market-schedule service, inspect and reuse it.
+
+Do not introduce an external AI service.
+
+If an external calendar data provider is necessary, isolate it from the trading execution engine and ensure that failure of the calendar provider cannot accidentally enable trading in a market that should be closed.
+
+Provide an administrator-editable fallback for manually declaring exceptional market closures.
+
+## 2.3 Automatic trading restrictions
+
+When a holiday is detected, automatically apply trading restrictions to affected instruments.
+
+Expected behavior:
+
+**Forex:** No new trading executions in affected Forex markets.
+
+**Stocks:** No new trading executions in stock markets that are closed.
+
+**Commodities:** No new trading executions in commodity markets affected by the holiday.
+
+**Other affected instruments:** Respect their respective market calendars and trading sessions.
+
+**Cryptocurrency:** Continue normal cryptocurrency trading because cryptocurrency markets operate independently of traditional exchange holiday schedules.
+
+Important: Do not automatically disable an entire asset class if only a particular exchange or instrument is affected.
+
+For example, a US stock-market holiday should not automatically disable an unrelated market that remains open.
+
+## 2.4 Holiday detection must not interfere with existing trading logic
+
+Implement the holiday restriction as a market-availability check within the existing trading execution flow.
+
+Before the bot executes a trade, it should verify:
+
+1. Whether the instrument is supported.
+2. Which market the instrument belongs to.
+3. Whether that market is currently open.
+4. Whether the applicable date is a recognized holiday.
+5. Whether a special trading-hours restriction applies.
+
+If the instrument is affected by a holiday, prevent the execution.
+
+If it is cryptocurrency, allow the existing cryptocurrency trading process to continue normally.
+
+Do not change trading signals, strategy calculations, ROI calculations, or profit-distribution mechanisms.
+
+Do not create a second trading engine.
+
+## 2.5 Holiday status and administrator visibility
+
+Provide an appropriate holiday-status interface within the existing administrator trading control panel.
+
+Administrators should be able to see:
+
+- Today's date.
+- Detected holidays.
+- Affected markets.
+- Affected instruments.
+- Markets remaining operational.
+- Cryptocurrency trading status.
+- Upcoming recognized holidays.
+- Calendar synchronization status.
+- Manually declared market closures.
+
+Where appropriate, allow authorized administrators to correct or supplement calendar information.
+
+All manual overrides must be auditable.
+
+## 2.6 Timezone and calendar accuracy
+
+Use the appropriate market timezone.
+
+Do not assume that all markets follow the user's local timezone.
+
+Account for:
+
+- Market-local dates.
+- Daylight-saving changes.
+- Exchange-specific holiday schedules.
+- Half-day trading sessions.
+- Special closures.
+- Different international trading calendars.
+
+The system must distinguish between a full-day holiday and a shortened trading session.
+
+Do not disable trading for an entire day when the relevant market is only scheduled to close early.
+
+## 2.7 Holiday testing
+
+Test:
+
+- A recognized US stock-market holiday.
+- A recognized UK market holiday.
+- An applicable Forex holiday.
+- An applicable commodity-market holiday.
+- A normal trading day.
+- A half-day trading session.
+- A cryptocurrency market operating during a traditional-market holiday.
+
+Verify that affected traditional markets are restricted while cryptocurrency trading continues.
+
+The holiday system must fail safely.
+
+---
+
+# 3. SUPPORT CENTER REDESIGN — REMOVE WHATSAPP COMPLETELY
+
+I want to update the existing Support Center page.
+
+There is currently a WhatsApp contact option displaying a WhatsApp number.
+
+I want this removed completely.
+
+## 3.1 Remove WhatsApp
+
+Remove the WhatsApp contact option from the Support Center.
+
+Remove:
+
+- WhatsApp icon.
+- WhatsApp number.
+- WhatsApp link.
+- WhatsApp button.
+- WhatsApp contact description.
+- Any related WhatsApp contact functionality displayed on the page.
+
+There should be no WhatsApp contact option remaining in the Support Center.
+
+Do not replace it with another external messaging application.
+
+## 3.2 Replace WhatsApp with LIVE CHAT
+
+In the exact position previously occupied by WhatsApp, introduce:
+
+**LIVE CHAT**
+
+Use the existing CGA Trades chatbot and customer-support messaging infrastructure.
+
+The Live Chat option must connect directly to the existing chatbot and live customer-support workflow.
+
+Do not create a separate chatbot.
+
+Do not create a separate messaging system.
+
+## 3.3 Support Center arrangement
+
+Reorganize the Support Center contact section in this order:
+
+1. LIVE CHAT
+2. First existing support email address.
+3. Second existing support email address.
+
+Live Chat must appear first at the top.
+
+The two existing email addresses must remain unchanged.
+
+Do not invent or replace email addresses.
+
+Maintain the existing Support Center design language while improving its visual organization.
+
+Make the interface clean, modern, responsive, and premium.
+
+## 3.4 Hide the floating chatbot launcher on the Support Center page
+
+This is mandatory.
+
+When a user visits the Support Center page:
+
+- Do not display the floating chatbot launcher.
+- Do not display a second chatbot entry point.
+- Do not allow the floating chatbot to overlap the Live Chat contact option.
+
+The Support Center's LIVE CHAT option must be the only chatbot entry point on that page.
+
+On all other pages, preserve the existing floating chatbot launcher and its current functionality.
+
+Ensure this is controlled through the existing routing or page-state architecture.
+
+Do not globally disable the chatbot.
+
+---
+
+# 4. AUTOMATED INVESTMENT ACCOUNT REQUEST THROUGH LIVE CHAT
+
+I want to improve the process users follow when requesting an investment account through the chatbot.
+
+Currently, when users click the request button, an automatic message is sent to customer support.
+
+I want that automatic message replaced with a structured, personalized investment-account request.
+
+## 4.1 Automatic message
+
+When a user selects the investment-account request option, automatically construct and send the following message:
+
+"Hi, my name is [ACCOUNT NAME].
+
+Username: [USERNAME]
+
+Country: [USER'S COUNTRY]
+
+User ID: [PUBLIC USER ID]
+
+Investment Plan: [SELECTED INVESTMENT PLAN]
+
+Investment Amount: [REQUESTED INVESTMENT AMOUNT]
+
+Kindly provide me with the official and dedicated bank details to settle this payment.
+
+Thank you."
+
+All placeholders must be populated automatically using the authenticated user's actual account information and the investment request details.
+
+Do not ask users to manually type information already available in their account.
+
+## 4.2 Required information sources
+
+Retrieve:
+
+- Account name from the authenticated user's profile.
+- Username from the actual account record.
+- Country from the user's registered account information.
+- Public user ID from the existing user profile.
+- Investment plan from the selected investment plan.
+- Investment amount from the user's actual submitted request.
+
+Do not expose internal database IDs, private identifiers, passwords, authentication tokens, or other sensitive information.
+
+Use the application's existing public user ID.
+
+## 4.3 Automatic message presentation
+
+The generated message should appear as a normal customer message in the existing live-support conversation.
+
+The administrator should immediately understand that this is an investment-account request.
+
+Where appropriate, introduce a small visual label such as:
+
+INVESTMENT ACCOUNT REQUEST
+
+Preserve the existing messaging design.
+
+Do not create a separate investment-request messaging system.
+
+## 4.4 Administrator response
+
+Once the request reaches customer support, the assigned support representative should be able to respond immediately.
+
+Provide an appropriate quick-reply option:
+
+"Kindly hold on for a moment while we prepare your dedicated payment details."
+
+The administrator must also be able to type a personalized response.
+
+The quick reply must not be sent automatically without the appropriate administrator action unless an existing approved automated-response mechanism is explicitly configured for this purpose.
+
+Preserve the existing agent assignment and real-time messaging functionality.
+
+---
+
+# 5. ENABLE PHOTO AND SCREENSHOT UPLOADS IN THE CHATBOT
+
+This is a major improvement to the existing customer-support chat interface.
+
+I want users to be able to send images directly inside their conversations.
+
+This is especially important when a user has received investment-account bank details, completed a payment, and needs to submit payment evidence.
+
+## 5.1 Customer image-upload functionality
+
+Add an image attachment option to the existing chatbot message composer.
+
+Users should be able to:
+
+- Take a photograph using their mobile camera.
+- Select an existing photograph.
+- Upload a screenshot.
+- Attach a payment receipt.
+- Submit a transaction slip.
+- Preview the selected image before sending.
+- Cancel an image attachment before sending.
+
+Support common image formats, including:
+
+- JPG.
+- JPEG.
+- PNG.
+- WebP.
+
+Ensure the upload interface works on mobile and desktop.
+
+On mobile devices, provide camera capture where supported by the browser and device.
+
+On desktop, allow users to select files from their device.
+
+## 5.2 Real-time image visibility
+
+When a customer sends an image:
+
+- The customer should immediately see the image in their conversation.
+- The assigned administrator should see the same image in real time.
+- The image should appear as an actual visual attachment, not merely as a filename or text reference.
+- The image should remain associated with the correct conversation and message.
+- The administrator should be able to open and inspect the image.
+
+Maintain the existing conversation layout.
+
+Display an upload indicator while the image is being processed.
+
+Show a clear failure message if the upload fails.
+
+Do not mark an image as successfully submitted until it has actually been stored and the message record has been confirmed.
+
+## 5.3 Image storage architecture
+
+IMPORTANT: Do not store large base64 image binaries directly inside Firestore documents.
+
+Use the existing Firebase Storage architecture, if available, to store compressed image files.
+
+Use Firestore to store the image metadata and references.
+
+For example, an image message record may contain:
+
+- Message ID.
+- Conversation ID.
+- Sender ID.
+- Sender role.
+- Message type: image.
+- Storage path.
+- Secure image reference or download URL.
+- Original filename.
+- MIME type.
+- File size.
+- Upload timestamp.
+- Upload status.
+
+This approach keeps the actual image in Firebase Storage while Firestore maintains the information needed to retrieve and display it.
+
+Do not use image compression that makes payment receipts or transaction references unreadable.
+
+Preserve sufficient image quality for administrators to inspect payment evidence.
+
+Apply secure access rules so customers can only access authorized conversation attachments and administrators can access conversations they are authorized to manage.
+
+Do not expose unrestricted public storage links.
+
+## 5.4 Chat message types
+
+The existing chat system should support:
+
+- Text messages.
+- Image messages.
+- Appropriate upload and delivery states.
+
+Preserve existing text messaging.
+
+Do not break the existing real-time Firestore listeners.
+
+---
+
+# 6. INVESTMENT PAYMENT CONFIRMATION WORKFLOW
+
+Connect image uploads to the existing investment-account request process.
+
+The intended customer journey is:
+
+1. User opens Live Chat.
+2. User selects the investment-account request option.
+3. System generates the personalized investment request message.
+4. Customer support receives the message.
+5. Administrator responds.
+6. Administrator provides the official dedicated bank details.
+7. User receives the payment instructions.
+8. User makes the payment.
+9. User returns to the same conversation.
+10. User uploads a payment slip or screenshot.
+11. Administrator sees the uploaded image immediately.
+12. Administrator inspects and processes the payment evidence.
+13. Administrator responds through the existing messaging interface.
+14. Once the request is fully handled, the administrator can resolve the conversation.
+
+Preserve the existing investment activation and payment-verification mechanisms.
+
+Uploading a receipt must NOT automatically activate an investment.
+
+Only the existing authorized payment-verification and investment-activation processes may confirm a successful investment.
+
+Do not bypass administrator approval or payment verification.
+
+---
+
+# 7. ADVANCED LIVE-CHAT RESOLUTION AND ADMINISTRATOR ARCHIVING
+
+I want to introduce a structured conversation-resolution workflow.
+
+The existing customer-support messaging system must remain intact, but resolved conversations should be managed more efficiently.
+
+## 7.1 Administrator resolution action
+
+Inside the existing customer-support control panel, provide an appropriate conversation-resolution action.
+
+The administrator should be able to mark a conversation as:
+
+- Active.
+- Awaiting customer response.
+- Awaiting administrator response.
+- Resolved.
+- Archived.
+
+Reuse existing status fields and workflow logic wherever possible.
+
+When the administrator resolves a conversation, do not immediately remove the conversation without giving the customer an opportunity to confirm whether further assistance is needed.
+
+## 7.2 Ask the customer before closing
+
+When an administrator initiates resolution, the chatbot should automatically send the customer this message:
+
+"Has your issue been resolved? Is there anything else we can assist you with?"
+
+Provide two clear responses:
+
+- YES, I NEED MORE ASSISTANCE.
+- NO, THANK YOU.
+
+The wording and button labels should be clean and professional.
+
+### If the customer selects YES
+
+Keep the conversation active.
+
+Allow the customer to explain the additional assistance required.
+
+Return the conversation to the appropriate support workflow.
+
+Preserve the existing conversation history.
+
+### If the customer selects NO
+
+Immediately proceed with conversation closure.
+
+The customer should receive a final confirmation message, such as:
+
+"Thank you for contacting CGA Trades Support. Your conversation has been resolved. We appreciate your time."
+
+After the confirmation:
+
+- Mark the conversation as resolved.
+- Close the customer messaging session.
+- Disable the customer's message composer.
+- Prevent additional messages in that resolved conversation.
+- Move the conversation into the administrator-only archive.
+
+Do not delete the conversation.
+
+## 7.3 Customer inactivity timeout
+
+Implement an automatic inactivity timeout of 20 minutes.
+
+If the customer remains inactive for 20 minutes during an eligible active support conversation, automatically initiate the closure process.
+
+Before closure, send an appropriate inactivity message:
+
+"We haven't received a response from you for a while. If you still need assistance, please respond before this conversation closes."
+
+Where appropriate, give the customer a reasonable opportunity to respond before final closure.
+
+If the customer remains inactive after the defined timeout:
+
+- Mark the conversation as resolved.
+- Close the messaging session.
+- Disable further message input in that conversation.
+- Move the conversation into the administrator-only archive.
+
+Use server-side timestamps and reliable scheduled or backend processing.
+
+Do not rely exclusively on a browser timer because the user may close their browser or lose connectivity.
+
+The inactivity calculation must use actual customer activity, not continuous administrator activity, unless the existing support workflow explicitly defines otherwise.
+
+Make the 20-minute inactivity rule configurable by authorized administrators if this can be added without unnecessary architectural changes.
+
+## 7.4 Important clarification about the resolution process
+
+The 20-minute inactivity timeout should apply to active customer conversations that are eligible for automatic closure.
+
+Do not automatically archive:
+
+- Conversations with unresolved payment verification.
+- Investment requests awaiting bank details.
+- Conversations awaiting administrator action.
+- Conversations containing pending support operations.
+
+Where a conversation requires administrator action, maintain its appropriate pending status rather than incorrectly closing it because the customer is waiting for support.
+
+An explicit administrator resolution should initiate the customer confirmation workflow.
+
+---
+
+# 8. ADMINISTRATOR-ONLY ARCHIVE SYSTEM
+
+Resolved conversations must be moved into an administrator-only archive.
+
+This archive is extremely important.
+
+## 8.1 Archive behavior
+
+When a conversation is successfully resolved:
+
+- Preserve the original messages.
+- Preserve image attachments.
+- Preserve timestamps.
+- Preserve the customer identity.
+- Preserve assigned-agent information.
+- Preserve investment-request details.
+- Preserve relevant resolution information.
+- Mark the conversation as archived.
+- Remove it from the customer's active chat interface.
+
+Do not physically delete conversations.
+
+Do not delete the underlying message records.
+
+Do not delete payment evidence.
+
+Use an archive status or the existing equivalent.
+
+## 8.2 Customer visibility
+
+Once a conversation has been archived:
+
+The customer must no longer see that conversation as an active chat.
+
+The customer must not be able to reopen or send additional messages to that particular resolved conversation.
+
+The customer's previous active conversation should disappear from their active support interface.
+
+However, do not automatically delete the customer's entire support account or unrelated conversations.
+
+If the customer needs support again, allow them to initiate a new conversation through the existing Live Chat entry point.
+
+## 8.3 Administrator archive access
+
+Only authorized administrators should be able to access the archive.
+
+Introduce an ARCHIVED CONVERSATIONS section inside the existing Cipher Customer Support Control Panel.
+
+Administrators should be able to:
+
+- View archived conversations.
+- Search archived conversations.
+- Filter by date.
+- Filter by customer.
+- Filter by assigned agent.
+- Filter by conversation type.
+- View full conversation history.
+- Open image attachments.
+- Inspect payment evidence.
+- See the resolution date.
+- See who resolved the conversation.
+- See why the conversation was resolved.
+
+Archived conversations must be read-only by default.
+
+If administrators need to reopen an archived conversation, provide an explicitly authorized reopen action that restores the appropriate support workflow.
+
+Reopening must not destroy or duplicate the existing conversation history.
+
+## 8.4 Security
+
+Customers must not be able to query or access the administrator archive.
+
+Enforce this through Firestore Security Rules and appropriate backend authorization.
+
+Do not rely solely on hiding archive links in the frontend.
+
+Only authorized administrators should have archive access.
+
+---
+
+# 9. CUSTOMER CHAT INTERFACE IMPROVEMENTS
+
+Maintain the existing CGA Trades chatbot design and brand identity.
+
+Upgrade the message composer to accommodate image uploads without making the interface crowded.
+
+The chat composer should include:
+
+- Text input.
+- Send button.
+- Image attachment icon.
+- Camera/file selection capability where supported.
+- Upload progress.
+- Image preview.
+- Appropriate error handling.
+
+Use the application's existing theme system.
+
+The chat interface must look excellent in both light and dark modes.
+
+Maintain the existing chatbot profile identity and dynamic support-agent identity functionality.
+
+When a human agent is assigned, preserve the existing dynamic agent name and profile-picture behavior.
+
+When no agent is assigned, preserve the existing CGA Trades chatbot identity.
+
+Do not modify the existing floating chatbot launcher except where the Support Center requires it to be hidden.
+
+---
+
+# 10. ADMINISTRATOR CONTROL PANEL ORGANIZATION
+
+Extend the existing control panel rather than creating a second support administration system.
+
+Organize the relevant features into a clean structure.
+
+The existing customer-support control panel should provide access to:
+
+1. Active Conversations.
+2. Pending Conversations.
+3. Awaiting Customer Response.
+4. Awaiting Administrator Response.
+5. Resolved Conversations.
+6. Archived Conversations.
+7. Image and Payment Attachments.
+8. Investment Account Requests.
+9. Assigned Agents.
+10. Conversation Resolution History.
+
+The administrator should be able to quickly identify:
+
+- New support requests.
+- Investment-account requests.
+- Customers waiting for bank details.
+- Customers who have submitted payment evidence.
+- Conversations requiring administrator attention.
+- Conversations awaiting customer responses.
+- Conversations ready for resolution.
+
+Use appropriate badges and status indicators.
+
+Maintain the existing CGA Trades administrative design language.
+
+---
+
+# 11. PERFORMANCE, SECURITY AND BACKWARD COMPATIBILITY
+
+All changes must work with the existing architecture.
+
+Requirements:
+
+- Reuse existing Firestore collections wherever appropriate.
+- Reuse existing authentication.
+- Reuse existing administrator roles.
+- Reuse existing support-agent assignments.
+- Reuse existing messaging listeners.
+- Reuse existing Firebase Storage functionality.
+- Avoid duplicate conversations.
+- Avoid duplicate messages.
+- Avoid duplicate image uploads.
+- Preserve existing message history.
+- Preserve all unresolved conversations.
+- Protect archived conversations.
+- Enforce secure image access.
+- Validate uploaded file types and sizes.
+- Use server-side timestamps.
+- Use reliable backend closure mechanisms.
+- Avoid race conditions during conversation closure.
+- Prevent messages from being sent after a conversation is closed.
+- Ensure the customer's interface and administrator interface remain synchronized.
+
+Do not weaken existing Firestore or Storage security rules.
+
+Do not allow customers to modify their own conversation status to resolved or archived.
+
+Only authorized administrators and approved backend workflows may perform those actions.
+
+Do not allow customers to modify administrator-assigned identities or payment-verification states.
+
+---
+
+# 12. MANDATORY TESTING
+
+Test every implementation before declaring it complete.
+
+### TEST A — Holiday detection
+
+Verify automatic recognition of applicable financial-market holidays.
+
+Verify that affected Forex, stock, and commodity instruments cannot execute new trades.
+
+Verify that cryptocurrency trading continues.
+
+Verify that normal trading resumes when the relevant market reopens.
+
+### TEST B — Market-specific calendars
+
+Test different market calendars and timezones.
+
+Verify that one market's holiday does not unnecessarily disable another market that remains open.
+
+Test half-day trading sessions.
+
+### TEST C — Support Center
+
+Open the Support Center.
+
+Verify that WhatsApp has been completely removed.
+
+Verify that LIVE CHAT appears first.
+
+Verify that the two original email addresses remain unchanged.
+
+Verify that the floating chatbot launcher is hidden on the Support Center page.
+
+Verify that Live Chat opens the existing chatbot.
+
+### TEST D — Investment request automation
+
+Initiate an investment-account request.
+
+Verify that the automatic message contains:
+
+- Account name.
+- Username.
+- Country.
+- Public user ID.
+- Investment plan.
+- Investment amount.
+
+Verify that all values belong to the authenticated user and actual request.
+
+Verify that the message reaches the correct support conversation.
+
+### TEST E — Administrator response
+
+Verify that the administrator can send the suggested holding response.
+
+Verify that normal personalized messages also work.
+
+### TEST F — Image uploads
+
+Test:
+
+- Camera capture.
+- Screenshot upload.
+- JPG.
+- PNG.
+- WebP.
+- Image preview.
+- Image sending.
+- Real-time customer display.
+- Real-time administrator display.
+- Image retrieval after refreshing the conversation.
+
+Verify that image files are stored in Firebase Storage and metadata is stored in Firestore.
+
+Verify that unauthorized users cannot access attachments.
+
+### TEST G — Payment evidence
+
+Complete a test investment-account request.
+
+Send payment details.
+
+Upload a sample payment slip.
+
+Verify that the administrator can inspect the actual image.
+
+Verify that uploading a receipt does not automatically activate an investment.
+
+### TEST H — Conversation resolution
+
+Resolve a test conversation.
+
+Verify that the customer receives the additional-assistance question.
+
+Select YES and verify that the conversation remains active.
+
+Repeat and select NO.
+
+Verify that the conversation closes and is archived.
+
+### TEST I — Inactivity timeout
+
+Simulate 20 minutes of customer inactivity.
+
+Verify that the automatic closure workflow works.
+
+Verify that pending investment-payment requests are not incorrectly archived.
+
+### TEST J — Administrator archive
+
+Verify that resolved conversations appear in the administrator archive.
+
+Verify that the customer cannot see archived conversations.
+
+Verify that administrators can inspect messages, attachments, and resolution details.
+
+Verify that archived conversations can be reopened by an authorized administrator without losing history.
+
+### TEST K — Existing functionality
+
+Verify that all existing features continue working:
+
+- Trading bot.
+- ROI engine.
+- Investment system.
+- Wallet system.
+- Deposit processing.
+- Withdrawal processing.
+- Internal transfers.
+- Existing chatbot.
+- Knowledge base.
+- Live-support queue.
+- Agent assignments.
+- Real-time messaging.
+- Existing conversations.
+- Administrator control panel.
+
+---
+
+# 13. FINAL TECHNICAL REPORT
+
+After implementation, provide a detailed technical report containing:
+
+1. Files inspected.
+2. Files modified.
+3. Files created.
+4. Existing trading services reused.
+5. Holiday-calendar implementation.
+6. Market-specific trading restrictions.
+7. How cryptocurrency trading remains operational.
+8. Support Center changes.
+9. WhatsApp removal.
+10. Investment-request message automation.
+11. Image-upload implementation.
+12. Firebase Storage integration.
+13. Firestore message metadata structure.
+14. Conversation-resolution workflow.
+15. Twenty-minute inactivity mechanism.
+16. Administrator-only archive implementation.
+17. Security-rule changes.
+18. Tests completed.
+19. Tests passed.
+20. Tests failed.
+21. Outstanding production requirements.
+
+Clearly distinguish between locally tested functionality and production-verified functionality.
+
+Do not claim that a feature works if it has not actually been tested.
+
+---
+
+# FINAL ACCEPTANCE REQUIREMENTS
+
+The implementation is only complete when:
+
+- Financial-market holidays are automatically detected.
+- Affected Forex markets are prevented from trading during applicable closures.
+- Affected stock markets are prevented from trading during applicable closures.
+- Affected commodity markets are prevented from trading during applicable closures.
+- Other instruments respect their applicable market calendars.
+- Cryptocurrency trading continues normally.
+- The existing trading bot strategy and ROI engine remain unchanged.
+- WhatsApp is completely removed from the Support Center.
+- LIVE CHAT appears first above the two existing email addresses.
+- The floating chatbot launcher is hidden only on the Support Center page.
+- Investment requests generate personalized automatic messages.
+- Administrators can respond through existing live support.
+- Customers can upload photographs and payment screenshots.
+- Images appear in real time on both customer and administrator interfaces.
+- Image binaries are stored appropriately outside Firestore.
+- Firestore stores image references and metadata.
+- Payment evidence can be reviewed by administrators.
+- Administrators can initiate conversation resolution.
+- Customers can request further assistance before closure.
+- A NO response closes the conversation.
+- Twenty minutes of eligible customer inactivity triggers automatic closure.
+- Resolved conversations move into an administrator-only archive.
+- Customers cannot see or message archived conversations.
+- Administrators retain access to the complete conversation history and attachments.
+- Existing support, investment, trading, and financial functionality remains intact.
+
+## FINAL DIRECTIVE
+
+Implement these changes carefully as an extension of the existing CGA Trades ecosystem.
+
+The overall experience must remain premium, sleek, responsive, secure, and consistent with the existing CGA Trades brand.
+
+**DO NOT BREAK EXISTING CODE.**
+
+**DO NOT BREAK EXISTING LOGIC.**
+
+**DO NOT MODIFY THE TRADING BOT STRATEGY OR ROI ENGINE.**
+
+**DO NOT DELETE EXISTING CUSTOMER CONVERSATIONS.**
+
+**DO NOT MODIFY UNRELATED FEATURES.**
+
+Inspect the existing architecture first, reuse existing infrastructure, implement only the requested changes, and thoroughly test everything before declaring completion.

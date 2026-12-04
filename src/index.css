@@ -1208,33 +1208,31 @@ html .cga-chatbot-banner-badge * {
 @keyframes cga-chatbot-window-enter {
   0% {
     opacity: 0;
-    transform: translateY(20px) scale(0.96);
+    transform: translateY(12px);
   }
   100% {
     opacity: 1;
-    transform: translateY(0px) scale(1);
+    transform: translateY(0px);
   }
 }
 
 @keyframes cga-chatbot-window-exit {
   0% {
     opacity: 1;
-    transform: translateY(0px) scale(1);
+    transform: translateY(0px);
   }
   100% {
     opacity: 0;
-    transform: translateY(24px) scale(0.95);
+    transform: translateY(14px);
   }
 }
 
 .cga-chatbot-window-enter {
-  animation: cga-chatbot-window-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  transform-origin: bottom right;
+  animation: cga-chatbot-window-enter 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .cga-chatbot-window-exit {
-  animation: cga-chatbot-window-exit 290ms cubic-bezier(0.4, 0, 1, 1) both;
-  transform-origin: bottom right;
+  animation: cga-chatbot-window-exit 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
   pointer-events: none;
 }
 

@@ -1,0 +1,1034 @@
+# CGA TRADES — PREMIUM CUSTOMER SUPPORT CONTROL PANEL AND REAL-TIME CHAT EXPERIENCE UPGRADE
+
+## CRITICAL IMPLEMENTATION INSTRUCTIONS
+
+I want you to upgrade the existing CGA Trades Customer Support system, particularly the Cipher Customer Support Control Panel and the customer-facing chatbot.
+
+This is a targeted improvement to the existing application.
+
+Do not rebuild the application.
+
+Do not replace the existing chatbot.
+
+Do not replace the existing Firestore messaging infrastructure.
+
+Do not remove existing customer conversations, support requests, knowledge-base functionality, agent assignments, or administrator controls.
+
+Your responsibility is to improve the existing customer-support interface, conversation management, real-time messaging, typing indicators, virtual assistant control, and message synchronization.
+
+The final result must be sleek, clean, responsive, premium, and professionally designed.
+
+**STRICT RULE: Do not break existing code, do not break existing logic, and do not modify anything unrelated to these requirements.**
+
+---
+
+# 1. REDESIGN THE CUSTOMER SUPPORT CONVERSATION LIST IN THE ADMIN PANEL
+
+Inside the existing Cipher Customer Support page in the administrator control panel, I want the customer conversations displayed in a clean horizontal list.
+
+The current presentation contains too much information and makes the interface look cluttered.
+
+I do not want long customer information cards or scattered conversation details.
+
+I want a minimalist horizontal conversation list.
+
+### 1.1 Required conversation list appearance
+
+Each conversation should occupy one clean horizontal row.
+
+The row should display ONLY:
+
+- The customer's name on the left.
+- The conversation status beside the customer's name.
+- The relevant action on the opposite side.
+
+Do not display unnecessary information such as long descriptions, multiple timestamps, message previews, excessive metadata, or other information that makes the list look crowded.
+
+### 1.2 Conversation status presentation
+
+There are four principal statuses.
+
+**A. Assigned**
+
+Display:
+
+Customer Name — Assigned
+
+**B. Open**
+
+Display:
+
+Customer Name — Open
+
+Place an Open action on the opposite side of the row.
+
+**C. Resolved**
+
+Display:
+
+Customer Name — Resolved
+
+**D. Queue**
+
+Display:
+
+Customer Name — Queue
+
+Use a consistent and professional visual treatment for the status labels.
+
+The statuses must reflect the actual Firestore conversation state.
+
+Do not hardcode status values.
+
+Do not confuse assigned conversations with conversations awaiting assignment.
+
+### 1.3 Horizontal layout
+
+The layout must:
+
+- Display the customer name on the left.
+- Display the conversation status next to the name.
+- Display the Open action on the far right where applicable.
+- Maintain consistent horizontal alignment.
+- Use clean spacing.
+- Have subtle row separators.
+- Support a large number of conversations.
+- Support scrolling and responsive behaviour.
+- Avoid unnecessary card nesting.
+- Avoid excessive shadows and decorative elements.
+
+On smaller screens, maintain a readable responsive layout without causing horizontal overflow.
+
+### 1.4 Conversation list interactions
+
+When an administrator clicks anywhere on a conversation row, the selected conversation should open in its own dedicated conversation interface.
+
+Do not expand the conversation beneath the existing list.
+
+Do not insert the conversation at the bottom of the customer-support dashboard.
+
+Do not allow multiple conversation interfaces to accumulate on the same page.
+
+The selected conversation must open as a separate dedicated view.
+
+---
+
+# 2. CREATE A DEDICATED FULL-SCREEN CONVERSATION INTERFACE
+
+This is one of the most important changes.
+
+Currently, when the administrator clicks a customer conversation, the messages appear at the bottom of the existing support page while other dashboard elements remain visible.
+
+I do not want that behaviour.
+
+When an administrator selects a customer conversation, open a dedicated conversation view that takes over the available main interface.
+
+It should visually resemble the existing customer-facing CGA chatbot.
+
+### 2.1 Dedicated conversation layout
+
+The conversation view should contain only three principal sections:
+
+**A. Conversation header**
+
+At the top:
+
+- Customer profile picture, if available.
+- Customer's actual name.
+- Relevant assigned-agent identity or conversation status where appropriate.
+- A back button to return to the conversation list.
+
+If the customer has uploaded a profile picture to their CGA account, retrieve and display that picture.
+
+If no profile picture exists, display the application's existing default profile avatar.
+
+Do not generate or invent profile pictures.
+
+**B. Conversation messages**
+
+The centre section should contain the complete conversation history.
+
+Display:
+
+- Customer messages.
+- Administrator messages.
+- Virtual assistant messages.
+- Relevant system notifications.
+- Existing timestamps.
+
+Use the same general messaging layout and visual language as the existing CGA chatbot.
+
+Messages must appear in the correct chronological order.
+
+Use appropriate sender alignment and distinguish between customer messages, administrator messages, and virtual assistant messages.
+
+**C. Message composer**
+
+At the bottom, display the existing message input and send control.
+
+The administrator must be able to:
+
+- Type messages.
+- Send messages.
+- Receive customer replies.
+- See typing indicators.
+- Continue existing conversations.
+
+### 2.2 Remove dashboard clutter
+
+When the conversation view is open:
+
+- Hide the customer conversation list.
+- Hide unrelated dashboard statistics.
+- Hide unnecessary navigation panels within the conversation workspace.
+- Hide other customer conversation previews.
+- Do not display the original support dashboard behind or beneath the chat.
+
+The conversation should occupy the available content area.
+
+The only principal visible elements should be the conversation header, conversation messages, and message composer.
+
+The administrator should feel as though they have opened a dedicated messaging application.
+
+### 2.3 Conversation navigation
+
+Provide a clean back control.
+
+When clicked:
+
+- Return to the previous customer conversation list.
+- Preserve the conversation's existing state.
+- Do not lose messages.
+- Do not reset the selected conversation's assignment.
+- Do not create a new conversation.
+
+Ensure browser navigation and the application's existing routing remain functional.
+
+---
+
+# 3. IMPLEMENT REAL-TIME MESSAGING IN BOTH DIRECTIONS
+
+The existing Firestore messaging architecture must support reliable real-time communication.
+
+Whenever a customer sends a message, the administrator must receive it without refreshing the page.
+
+Whenever an administrator sends a message, the customer must receive it without refreshing the chatbot.
+
+### 3.1 Customer-to-admin messaging
+
+When the customer submits a message:
+
+1. Save the message to the correct existing Firestore conversation.
+2. Update the administrator conversation view.
+3. Display the new message immediately.
+4. Preserve the correct sender identity.
+5. Preserve the message timestamp.
+6. Update the conversation's unread state where appropriate.
+
+### 3.2 Admin-to-customer messaging
+
+When the administrator submits a message:
+
+1. Save it to the correct existing Firestore conversation.
+2. Update the customer's chatbot immediately.
+3. Display the message in the conversation.
+4. Preserve the assigned-agent identity.
+5. Update the conversation state appropriately.
+
+### 3.3 Real-time synchronization requirements
+
+Use the existing Firestore real-time listeners wherever possible.
+
+Ensure:
+
+- No manual page refresh is required.
+- No manual chatbot reopening is required.
+- No periodic full-page reload is required.
+- No unnecessary polling is introduced.
+- Messages are not duplicated.
+- Messages are not displayed in the wrong conversation.
+- Messages remain in chronological order.
+- Existing conversation history is preserved.
+
+Use appropriate message identifiers and acknowledgement states to prevent duplicate rendering.
+
+---
+
+# 4. IMPLEMENT REAL-TIME TYPING INDICATORS FOR CUSTOMERS, ADMINS, AND ASSIGNED AGENTS
+
+I want both sides of every conversation to know when the other participant is typing.
+
+This should work for both virtual assistant conversations and human live-support conversations.
+
+### 4.1 Customer typing indicator in the administrator panel
+
+When a customer starts typing in the chatbot:
+
+The administrator should see a typing indicator inside the dedicated conversation interface.
+
+For example:
+
+"Customer Name is typing..."
+
+The indicator should appear naturally above the message composer or immediately beneath the latest message, using the existing chat design.
+
+When the customer stops typing or sends the message, the indicator should disappear.
+
+### 4.2 Administrator typing indicator in the customer chatbot
+
+When an administrator is manually composing a message:
+
+The customer should see a typing indicator.
+
+The typing indicator must display the actual assigned support representative's name.
+
+Examples:
+
+- Sarah is typing...
+- Julie is typing...
+- Cynthia is typing...
+
+Do not hardcode any name.
+
+Retrieve the name from the existing agent-assignment records.
+
+### 4.3 Assigned virtual assistant typing indicator
+
+When the virtual assistant is responsible for responding, the customer should see the assigned virtual assistant's identity.
+
+For example:
+
+Sarah is typing...
+
+If the assigned virtual assistant has another name, use that name.
+
+The administrator should also be able to see the appropriate typing state in the administrator conversation interface.
+
+### 4.4 Typing indicator behaviour
+
+Use the existing three-dot typing animation where possible.
+
+The animation should be smooth, subtle, and consistent with the existing CGA chatbot.
+
+Typing indicators must:
+
+- Appear only while the relevant participant is actively preparing a message.
+- Disappear when the message is sent.
+- Disappear when the participant stops typing.
+- Expire safely if a browser disconnects unexpectedly.
+- Never remain active indefinitely.
+- Be associated with the correct conversation.
+- Avoid unnecessary Firestore writes on every keystroke.
+
+Use debounced typing-state updates and an appropriate expiration mechanism.
+
+Do not expose internal typing metadata to unauthorized users.
+
+---
+
+# 5. IMPLEMENT A CUSTOMER SERVICE CONTROL BUTTON FOR VIRTUAL ASSISTANT TAKEOVER
+
+This feature is mandatory.
+
+I want an administrator-controlled button inside the dedicated conversation interface that allows the administrator to pause or resume the virtual assistant.
+
+The purpose is to let the assigned human support representative take direct control of a conversation without requiring the customer to do anything.
+
+### 5.1 Required control
+
+Add a clearly identifiable control in the administrator conversation header or an appropriate control area.
+
+Suggested label:
+
+**Virtual Assistant Control**
+
+Implement it as a proper toggle.
+
+It should have two states:
+
+- Virtual Assistant Active.
+- Virtual Assistant Paused.
+
+The administrator should be able to switch between these states.
+
+### 5.2 When the virtual assistant is active
+
+When the control is enabled:
+
+- The existing administrator-managed knowledge-base response mechanism continues working.
+- The virtual assistant can respond to customer questions.
+- The assigned virtual assistant identity remains associated with the conversation where applicable.
+- The existing human-support assignment remains intact.
+- The administrator can still observe the conversation.
+- The administrator can still manually intervene if the control is switched to paused.
+
+IMPORTANT:
+
+A customer can have a human support representative assigned while the virtual assistant remains active.
+
+Being assigned to a human agent must not automatically disable the virtual assistant.
+
+The customer must be able to continue receiving approved automated knowledge-base answers even after an agent has been assigned.
+
+### 5.3 When the administrator pauses the virtual assistant
+
+When the administrator switches the control to:
+
+**Virtual Assistant Paused**
+
+The system must immediately stop automated responses for that particular conversation.
+
+The assigned human support representative becomes responsible for sending responses.
+
+The administrator can now manually type and send messages.
+
+During this period:
+
+- Do not generate automated knowledge-base replies for that conversation.
+- Do not trigger automatic fallback responses.
+- Do not allow an automated response already being processed to appear after the takeover.
+- Continue saving messages normally.
+- Continue receiving customer messages in real time.
+- Continue displaying typing indicators.
+- Preserve all conversation history.
+
+### 5.4 IMPORTANT: The customer should not see the control transition
+
+The virtual assistant control is an internal administrator function.
+
+Do not display messages such as:
+
+"The administrator has taken control."
+
+"The virtual assistant has been disabled."
+
+"Your conversation is now being handled manually."
+
+Do not introduce a new customer-facing announcement when the administrator switches the control.
+
+The customer should simply continue using the same chatbot interface.
+
+The assigned support representative's name and typing indicator should remain consistent with the existing assignment.
+
+### 5.5 Resume virtual assistant
+
+When the administrator switches the control back to:
+
+**Virtual Assistant Active**
+
+The automated knowledge-base response mechanism should resume for that conversation.
+
+The system must respect the current conversation state and must not generate duplicate replies to messages that have already been answered manually.
+
+### 5.6 Scope of the control
+
+The pause/resume state must be conversation-specific.
+
+Pausing the virtual assistant in one customer's conversation must not pause it for other customers.
+
+Use the existing Firestore conversation document or an appropriate existing state-management structure.
+
+Ensure the control state persists across page refreshes and administrator sessions.
+
+Only authorized administrators or assigned personnel with the appropriate existing permissions may operate this control.
+
+---
+
+# 6. IMPLEMENT HUMAN-LIKE TYPING BEHAVIOUR FOR VIRTUAL ASSISTANT RESPONSES
+
+At present, automated chatbot messages can appear too quickly and look mechanical.
+
+I want the virtual assistant to exhibit a more natural messaging experience.
+
+When the virtual assistant is preparing a response, the customer should see a typing indicator before the actual message appears.
+
+### 6.1 Required typing delay
+
+The virtual assistant should display its typing indicator for approximately 5–15 seconds before delivering its response.
+
+The delay should depend on the length and complexity of the approved answer.
+
+Use a sensible delay-selection mechanism.
+
+For example:
+
+- Short answers: approximately 5 seconds.
+- Medium answers: approximately 7–10 seconds.
+- Longer answers: approximately 10–15 seconds.
+
+Do not use one identical fixed delay for every response.
+
+Do not exceed the 15-second maximum.
+
+### 6.2 Typing identity
+
+The typing indicator must display the actual assigned virtual assistant's name.
+
+Examples:
+
+"Sarah is typing..."
+
+"Julie is typing..."
+
+"Cynthia is typing..."
+
+The name must be dynamically retrieved from the assigned virtual assistant configuration.
+
+### 6.3 Message delivery
+
+Once the typing period ends:
+
+1. Remove the typing indicator.
+2. Deliver the complete approved Firestore answer.
+3. Save the response in the existing conversation.
+4. Display the message in the chatbot.
+5. Synchronize the response with the administrator conversation interface.
+
+The answer must remain exactly the approved answer stored in the knowledge base.
+
+Do not rewrite it.
+
+Do not generate new information.
+
+Do not alter financial or company-policy information.
+
+### 6.4 Important separation between typing delay and message delivery
+
+This artificial typing delay applies to virtual assistant response presentation.
+
+It must not delay the actual delivery of messages already sent by human administrators.
+
+Human administrator messages should be synchronized and displayed immediately after being committed to the existing messaging infrastructure.
+
+The 5–15-second typing period must not become a network delay or a reason to hold customer messages in a server queue.
+
+If the customer sends another message while the virtual assistant is preparing a response, handle the pending response safely.
+
+Avoid duplicate or outdated responses.
+
+If the administrator pauses the virtual assistant while a response is pending, cancel that pending automated response.
+
+The system must not deliver a stale automated answer after the administrator has taken control.
+
+---
+
+# 7. FIX THE CUSTOMER-FACING CHATBOT ZOOM AND HEADER CROPPING ISSUE
+
+There is an existing visual bug in the customer-facing chatbot.
+
+When a customer opens the chatbot, closes it, navigates away, returns, or reopens it after an existing conversation, parts of the chatbot become zoomed or incorrectly positioned.
+
+In particular, the upper header containing the customer-support or assistant name becomes enlarged or cropped.
+
+Some parts of the header are cut off.
+
+This must be fixed.
+
+### 7.1 Required correction
+
+The chatbot must maintain a consistent scale and layout.
+
+Ensure:
+
+- The header is never zoomed.
+- The assistant's name is fully visible.
+- Profile pictures are not cropped incorrectly.
+- Header controls remain accessible.
+- The message area fits correctly.
+- The input field remains visible.
+- The conversation does not overflow its container.
+- The chatbot does not inherit unintended scaling from its parent elements.
+- The interface returns to its correct dimensions whenever reopened.
+
+### 7.2 Inspect likely layout causes
+
+Inspect the existing CSS and component layout for:
+
+- Incorrect transform scaling.
+- Browser zoom-related assumptions.
+- Nested transforms.
+- Incorrect viewport calculations.
+- Incorrect width and height constraints.
+- Flexbox overflow.
+- Grid sizing problems.
+- Incorrect fixed or absolute positioning.
+- Incorrect scroll-container behaviour.
+- Repeated style application after component remounts.
+- Mobile viewport and safe-area issues.
+
+Do not apply arbitrary scaling corrections without identifying the actual cause.
+
+### 7.3 Preserve chatbot dimensions
+
+The chatbot should maintain its intended dimensions and responsive behaviour.
+
+Opening and closing the chatbot must not alter its scale.
+
+Reopening a conversation must not create an enlarged header.
+
+The entire interface should remain clean and correctly proportioned.
+
+---
+
+# 8. IMPLEMENT RELIABLE OFFLINE MESSAGE DELIVERY AND AUTOMATIC RECONNECTION
+
+This requirement is particularly important.
+
+Sometimes a customer or administrator may temporarily lose internet connectivity while a conversation is active.
+
+When connectivity returns, pending messages must synchronize automatically.
+
+The user must not need to refresh the browser or reopen the chatbot.
+
+### 8.1 Offline message handling
+
+When a user sends a message while temporarily offline:
+
+- Preserve the message locally using the application's appropriate existing persistence mechanism.
+- Mark it as pending.
+- Do not falsely mark it as delivered.
+- Preserve the original message content.
+- Preserve the conversation identifier.
+- Preserve the sender identity.
+- Preserve the original creation time where possible.
+
+Use Firestore's supported offline persistence and pending-write mechanisms where applicable.
+
+If the existing application already implements an offline message queue, reuse it.
+
+Do not create competing offline message queues.
+
+### 8.2 Automatic reconnection
+
+When internet connectivity is restored:
+
+1. Detect that the application is online again.
+2. Resume Firestore synchronization.
+3. Submit pending messages that have not already been committed.
+4. Receive pending messages from the other participant.
+5. Update message delivery states.
+6. Synchronize the conversation view.
+7. Display the messages automatically.
+
+No page refresh should be required.
+
+No manual retry button should be required for normal reconnection recovery.
+
+### 8.3 Duplicate prevention
+
+Implement reliable message identifiers and idempotent writes.
+
+A message that has already been committed must not be submitted again as a new message.
+
+Prevent duplicate messages caused by:
+
+- Reconnection.
+- Page refresh.
+- Firestore listener reconnection.
+- Multiple event listeners.
+- Repeated send actions.
+- Pending-write retries.
+
+### 8.4 Delivery status
+
+Where appropriate, use clear internal message states such as:
+
+- Sending.
+- Pending.
+- Sent.
+- Delivered.
+- Failed.
+
+Only display delivery states that can be accurately established.
+
+Do not claim that a message has been delivered to the recipient merely because it has been written locally.
+
+### 8.5 Real-time recovery
+
+Ensure the administrator and customer interfaces both recover automatically after connectivity returns.
+
+The existing conversation must resume from the last synchronized state.
+
+Preserve message ordering and conversation history.
+
+Do not reload the entire application to restore messaging.
+
+---
+
+# 9. ENSURE THE SYSTEM SUPPORTS ASSIGNED HUMAN AGENTS AND VIRTUAL ASSISTANTS SIMULTANEOUSLY
+
+The existing support architecture allows customers to request live support and receive an assigned representative.
+
+Preserve this mechanism.
+
+The system must now support the following scenario:
+
+1. A customer starts chatting with the virtual assistant.
+2. The customer requests live customer support.
+3. The request enters the existing support queue.
+4. An administrator approves the request.
+5. The administrator assigns an actual support representative.
+6. The customer sees the assigned agent's identity.
+7. The customer can continue receiving approved automated knowledge-base responses.
+8. The administrator can monitor the conversation.
+9. If the administrator wants to take over manually, they pause the virtual assistant.
+10. The administrator then sends messages directly.
+11. When the administrator resumes the virtual assistant, automated responses become available again.
+
+Do not automatically deactivate the virtual assistant merely because a human support agent has been assigned.
+
+The administrator must explicitly control when automated responses are paused or resumed.
+
+Keep the existing queue, assignment, approval, and greeting workflows intact.
+
+---
+
+# 10. ADMINISTRATOR CONVERSATION INTERFACE DESIGN REQUIREMENTS
+
+The entire administrator conversation experience must feel like a premium messaging application.
+
+Use the existing CGA Trades application theme and design tokens.
+
+### Visual requirements
+
+- Clean conversation header.
+- Customer profile image.
+- Customer name.
+- Clear assignment status.
+- Dedicated message area.
+- Properly aligned message bubbles.
+- Smooth message arrival.
+- Subtle message timestamps.
+- Typing indicators.
+- Fixed or appropriately anchored message composer.
+- Smooth scrolling.
+- Consistent spacing.
+- Responsive layout.
+
+Avoid:
+
+- Overcrowded information.
+- Excessive dashboard cards.
+- Unnecessary borders.
+- Oversized headings.
+- Random colours.
+- Excessive shadows.
+- Unnecessary animations.
+- Cluttered controls.
+
+The result must be professional, minimal, and premium.
+
+The administrator should be able to focus entirely on the customer conversation.
+
+---
+
+# 11. FIRESTORE AND BACKEND REQUIREMENTS
+
+Before modifying the database architecture, inspect the existing Firestore collections, message structures, conversation documents, agent assignments, and security rules.
+
+Reuse the existing infrastructure.
+
+Do not introduce duplicate collections or parallel messaging systems unnecessarily.
+
+Implement any additional fields using a backward-compatible approach.
+
+Where necessary, support conversation-specific fields for:
+
+- Virtual assistant active/paused state.
+- Typing identity.
+- Typing expiration.
+- Message delivery state.
+- Message synchronization state.
+- Existing assigned-agent identity.
+
+Use the existing naming conventions where possible.
+
+### Security
+
+Ensure:
+
+- Customers can only access their authorized conversations.
+- Administrators retain their existing permissions.
+- Assigned agents can access their authorized conversations.
+- Customers cannot pause or resume the virtual assistant.
+- Unauthorized users cannot change agent assignments.
+- Unauthorized users cannot manipulate typing identities.
+- Existing authentication remains intact.
+- Firestore security rules are not weakened.
+
+Do not trust frontend-only controls for administrator permissions.
+
+Validate privileged operations using the existing trusted backend and authorization architecture.
+
+---
+
+# 12. STRICT IMPLEMENTATION SCOPE
+
+This is a targeted upgrade.
+
+Only modify the components and services required for the following:
+
+1. Horizontal customer conversation list.
+2. Dedicated full-screen administrator conversation view.
+3. Real-time messaging.
+4. Bidirectional typing indicators.
+5. Conversation-specific virtual assistant control.
+6. Human-like virtual assistant typing delays.
+7. Customer chatbot header and zoom correction.
+8. Offline message persistence and automatic synchronization.
+
+Do not modify unrelated application pages.
+
+Do not rebuild the chatbot.
+
+Do not redesign the entire admin panel.
+
+Do not remove existing support functionality.
+
+Do not modify payment systems.
+
+Do not modify investment functionality.
+
+Do not modify account registration.
+
+Do not modify user authentication unnecessarily.
+
+Do not change the existing knowledge-base content.
+
+Do not modify existing welcome-question management.
+
+Do not introduce external AI-generation APIs.
+
+Do not remove existing Firestore conversations.
+
+Do not delete shared components without checking their dependencies.
+
+Preserve all previously implemented CGA chatbot and administrator features.
+
+---
+
+# 13. MANDATORY TESTING
+
+Do not declare this implementation complete merely because the application builds.
+
+Test every major workflow.
+
+### TEST A: Customer conversation list
+
+Verify that:
+
+- Conversations display horizontally.
+- Only the customer name and status are shown.
+- Assigned conversations show Assigned.
+- Unopened conversations show Open and the Open action on the opposite side.
+- Resolved conversations show Resolved.
+- Queued conversations show Queue.
+- The interface is not cluttered.
+
+### TEST B: Dedicated conversation view
+
+Click a customer conversation.
+
+Verify that:
+
+- The selected conversation opens in its own dedicated view.
+- The customer name appears at the top.
+- The customer's actual profile picture appears when available.
+- The full conversation history is visible.
+- The message composer is accessible.
+- Other dashboard elements are no longer cluttering the conversation interface.
+- The back button returns to the conversation list.
+
+### TEST C: Real-time messaging
+
+Send a message from the customer.
+
+Verify that the administrator receives it without refreshing.
+
+Send a message from the administrator.
+
+Verify that the customer receives it without refreshing.
+
+Test multiple messages in succession.
+
+Confirm correct ordering and no duplicates.
+
+### TEST D: Typing indicators
+
+Test all of the following:
+
+- Customer typing in the administrator panel.
+- Administrator typing in the customer chatbot.
+- Assigned human agent typing.
+- Assigned virtual assistant typing.
+
+Confirm that the correct person's name is displayed.
+
+Confirm that typing indicators disappear when appropriate.
+
+### TEST E: Virtual assistant control
+
+Assign a human agent to a customer.
+
+Confirm that the virtual assistant continues providing approved answers.
+
+Pause the virtual assistant from the administrator panel.
+
+Send another customer question.
+
+Confirm that no automated answer is delivered.
+
+Send an administrator response.
+
+Confirm that it appears immediately.
+
+Resume the virtual assistant.
+
+Confirm that automated responses work again.
+
+Verify that pausing one conversation does not affect other customers.
+
+### TEST F: Human-like automated responses
+
+Submit short, medium, and long questions.
+
+Confirm that the virtual assistant:
+
+- Displays the correct assigned identity.
+- Shows the typing indicator.
+- Uses a response delay between 5 and 15 seconds.
+- Delivers the exact approved knowledge-base answer.
+- Does not deliver duplicate responses.
+
+Pause the virtual assistant while a response is pending.
+
+Confirm that the pending automated response is cancelled safely.
+
+### TEST G: Chatbot zoom correction
+
+Open the chatbot.
+
+Close it.
+
+Reopen it.
+
+Navigate between application pages.
+
+Return to the chatbot.
+
+Verify that:
+
+- The header is not enlarged.
+- The assistant name is fully visible.
+- The profile picture is correctly positioned.
+- No content is cropped.
+- The chatbot dimensions remain consistent.
+
+### TEST H: Offline messaging
+
+Send a message while offline.
+
+Confirm that it is marked pending.
+
+Restore the internet connection.
+
+Confirm that the message is automatically synchronized.
+
+Repeat from the administrator side.
+
+Verify that both parties receive pending messages without refreshing.
+
+Confirm that no duplicates are created.
+
+### TEST I: Existing functionality
+
+Verify that the following remain intact:
+
+- Knowledge-base responses.
+- Unanswered Questions.
+- Manual Question & Answer management.
+- Dynamic welcome questions.
+- Live-support queue.
+- Administrator approval.
+- Agent assignment.
+- Agent greeting.
+- Existing conversation history.
+- User authentication.
+- Firestore security.
+
+### TEST J: Production testing
+
+Test the deployed application, not just local development.
+
+Distinguish between local tests, preview tests, and actual production verification.
+
+---
+
+# 14. FINAL TECHNICAL REPORT
+
+After implementation, provide:
+
+1. Files inspected.
+2. Files modified.
+3. Files created.
+4. How the horizontal conversation list works.
+5. How the dedicated conversation interface works.
+6. How real-time messaging is synchronized.
+7. How bidirectional typing indicators work.
+8. How the virtual assistant control works.
+9. How the assistant pause/resume mechanism works.
+10. How the 5–15-second typing behaviour works.
+11. How the chatbot zoom and cropping issue was corrected.
+12. How offline messages are preserved and synchronized.
+13. How duplicate messages are prevented.
+14. How Firestore security was preserved.
+15. Which tests passed.
+16. Which tests failed.
+17. Whether actual production testing was completed.
+
+Clearly distinguish between verified functionality and functionality that still requires production testing.
+
+---
+
+# FINAL ACCEPTANCE REQUIREMENTS
+
+The implementation is complete only when:
+
+- The administrator sees a clean horizontal list of customer conversations.
+- Each row displays the customer name and relevant status.
+- Clicking a conversation opens a dedicated chat interface.
+- The conversation view resembles the existing CGA chatbot.
+- The customer name and profile picture appear correctly.
+- The administrator receives customer messages in real time.
+- Customers receive administrator messages in real time.
+- Both sides can see the correct typing indicators.
+- Assigned agent names appear correctly in typing indicators.
+- Administrators can pause and resume automated responses for individual conversations.
+- Human agent assignment does not automatically disable the virtual assistant.
+- Automated responses display an appropriate 5–15-second typing period.
+- Human administrator messages are delivered immediately.
+- The customer chatbot no longer experiences the zoomed or cropped header issue.
+- Offline messages synchronize automatically after reconnection.
+- Duplicate messages are prevented.
+- Existing conversations and support functionality remain intact.
+- The complete implementation works without requiring manual page refreshes.
+
+**FINAL INSTRUCTION:**
+
+I want a complete, premium, real-time customer-support messaging experience inside CGA Trades.
+
+The administrator must have a clean, dedicated workspace for every customer conversation.
+
+The customer and administrator must communicate instantly.
+
+The administrator must have complete control over whether the virtual assistant continues responding or pauses for manual human intervention.
+
+The customer must experience a seamless conversation without being exposed to internal control changes.
+
+Offline messages must recover automatically.
+
+The chatbot must remain correctly sized and visually polished.
+
+Implement carefully, reuse existing infrastructure, test every workflow, and preserve everything outside this implementation.
+
+DO NOT BREAK EXISTING CODE. DO NOT BREAK EXISTING LOGIC. DO NOT TOUCH UNRELATED FEATURES.

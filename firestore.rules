@@ -77,7 +77,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'title', 'answer', 'category', 'isActive', 'createdAt', 'updatedAt']) &&
              data.keys().hasOnly([
                'id', 'title', 'alternativeQuestions', 'answer', 'category', 'keywords',
-               'isActive', 'publicationStatus', 'triggersLiveSupport', 'dynamicContextType', 'sortOrder',
+               'isActive', 'publicationStatus', 'triggersLiveSupport', 'dynamicContextType',
+               'followUpEntryIds', 'followUpQuestions', 'sortOrder',
                'createdByName', 'updatedByName', 'createdAt', 'updatedAt'
              ]) &&
              data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
@@ -92,6 +93,8 @@ service cloud.firestore {
              )) &&
              (!data.keys().hasAny(['alternativeQuestions']) || (data.alternativeQuestions is list && data.alternativeQuestions.size() <= 40 && (data.alternativeQuestions.size() == 0 || data.alternativeQuestions[0] is string))) &&
              (!data.keys().hasAny(['keywords']) || (data.keywords is list && data.keywords.size() <= 50 && (data.keywords.size() == 0 || data.keywords[0] is string))) &&
+             (!data.keys().hasAny(['followUpEntryIds']) || (data.followUpEntryIds is list && data.followUpEntryIds.size() <= 12 && (data.followUpEntryIds.size() == 0 || data.followUpEntryIds[0] is string))) &&
+             (!data.keys().hasAny(['followUpQuestions']) || (data.followUpQuestions is list && data.followUpQuestions.size() <= 12 && (data.followUpQuestions.size() == 0 || data.followUpQuestions[0] is string))) &&
              (!data.keys().hasAny(['triggersLiveSupport']) || data.triggersLiveSupport is bool) &&
              (!data.keys().hasAny(['dynamicContextType']) || (
                data.dynamicContextType is string &&
@@ -99,6 +102,40 @@ service cloud.firestore {
              )) &&
              (!data.keys().hasAny(['sortOrder']) || data.sortOrder is number) &&
              (!data.keys().hasAny(['createdByName']) || (data.createdByName is string && data.createdByName.size() <= 120)) &&
+             (!data.keys().hasAny(['updatedByName']) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidKbCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'isActive', 'displayOrder', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'name', 'description', 'displayOrder', 'isActive',
+               'updatedByName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+             data.name is string && data.name.trim().size() >= 1 && data.name.size() <= 120 &&
+             (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 500)) &&
+             data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 10000 &&
+             data.isActive is bool &&
+             (!data.keys().hasAny(['updatedByName']) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidSupportAgent(data) {
+      return data.keys().hasAll(['id', 'displayName', 'isActive', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'displayName', 'gender', 'roleTitle', 'photoUrl', 'storagePath',
+               'isActive', 'updatedByName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+             data.displayName is string && data.displayName.trim().size() >= 1 && data.displayName.size() <= 80 &&
+             (!data.keys().hasAny(['gender']) || data.gender in ['female', 'male', 'neutral']) &&
+             (!data.keys().hasAny(['roleTitle']) || (data.roleTitle is string && data.roleTitle.size() <= 120)) &&
+             (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 2048)) &&
+             (!data.keys().hasAny(['storagePath']) || (data.storagePath is string && data.storagePath.size() <= 512)) &&
+             data.isActive is bool &&
              (!data.keys().hasAny(['updatedByName']) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
@@ -297,16 +334,90 @@ service cloud.firestore {
       allow delete: if isCipher();
     }
 
+    function isValidSupportAttachment(data) {
+      return !data.keys().hasAny(['attachment']) || (
+        data.attachment is map &&
+        data.attachment.keys().hasAll([
+          'storagePath',
+          'url',
+          'fileName',
+          'mimeType',
+          'fileSize',
+          'uploadedAtMs',
+          'uploadStatus'
+        ]) &&
+        data.attachment.keys().hasOnly([
+          'storagePath',
+          'url',
+          'fileName',
+          'mimeType',
+          'fileSize',
+          'uploadedAtMs',
+          'uploadStatus',
+          'width',
+          'height'
+        ]) &&
+        data.attachment.storagePath is string &&
+        data.attachment.storagePath.size() >= 10 &&
+        data.attachment.storagePath.size() <= 512 &&
+        data.attachment.storagePath.matches('^support_attachments/.*') &&
+        data.attachment.url is string &&
+        data.attachment.url.size() >= 10 &&
+        data.attachment.url.size() <= 2048 &&
+        data.attachment.url.matches('^https://.*') &&
+        data.attachment.fileName is string &&
+        data.attachment.fileName.size() >= 1 &&
+        data.attachment.fileName.size() <= 180 &&
+        data.attachment.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        data.attachment.fileSize is number &&
+        data.attachment.fileSize > 0 &&
+        data.attachment.fileSize <= 5242880 &&
+        data.attachment.uploadedAtMs is number &&
+        data.attachment.uploadStatus == 'uploaded' &&
+        (!data.attachment.keys().hasAny(['width']) || (data.attachment.width is number && data.attachment.width > 0)) &&
+        (!data.attachment.keys().hasAny(['height']) || (data.attachment.height is number && data.attachment.height > 0))
+      );
+    }
+
+    function isTicketArchived(ticketData) {
+      return ticketData.get('status', '') == 'archived' ||
+             ticketData.get('isArchived', false) == true;
+    }
+
     match /support_tickets/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isCipher() || (
+        isSignedIn() &&
+        resource.data.userId == request.auth.uid &&
+        !isTicketArchived(resource.data)
+      );
+      allow list: if isCipher() || (
+        isSignedIn() &&
+        resource.data.userId == request.auth.uid &&
+        resource.data.status in ['open', 'pending', 'queued', 'assigned', 'resolved', 'reopened', 'in-progress', 'closed']
+      );
       allow create: if isValidId(id) && (
         (
           isSignedIn() &&
           incoming().userId == request.auth.uid &&
           incoming().status in ['open', 'queued'] &&
           incoming().get('handlingMode', 'ai') in ['ai', 'queued'] &&
-          !incoming().keys().hasAny(['assignedAgentUid', 'assignedAgentName'])
+          incoming().get('isArchived', false) == false &&
+          !incoming().keys().hasAny([
+            'assignedAgentUid',
+            'assignedAgentId',
+            'assignedAgentName',
+            'assignedAgentPhotoUrl',
+            'virtualAssistantPaused',
+            'agentTypingName',
+            'agentTypingUntilMs',
+            'awaitingPaymentVerification',
+            'bankDetailsProvidedAtMs',
+            'resolutionPromptPending',
+            'resolvedAt',
+            'resolvedAtMs',
+            'archivedAt',
+            'archivedAtMs'
+          ])
         ) ||
         (
           incoming().get('isGuest', false) == true &&
@@ -320,7 +431,24 @@ service cloud.firestore {
           incoming().guestSessionId.size() >= 6 && incoming().guestSessionId.size() <= 128 &&
           incoming().status == 'queued' &&
           incoming().handlingMode == 'queued' &&
-          incoming().message is string && incoming().message.size() <= 4000
+          incoming().get('isArchived', false) == false &&
+          incoming().message is string && incoming().message.size() <= 4000 &&
+          !incoming().keys().hasAny([
+            'assignedAgentUid',
+            'assignedAgentId',
+            'assignedAgentName',
+            'assignedAgentPhotoUrl',
+            'virtualAssistantPaused',
+            'agentTypingName',
+            'agentTypingUntilMs',
+            'awaitingPaymentVerification',
+            'bankDetailsProvidedAtMs',
+            'resolutionPromptPending',
+            'resolvedAt',
+            'resolvedAtMs',
+            'archivedAt',
+            'archivedAtMs'
+          ])
         )
       );
       allow update: if isCipher() || (
@@ -328,6 +456,7 @@ service cloud.firestore {
         resource.data.userId == request.auth.uid &&
         incoming().userId == resource.data.userId &&
         existing().status != 'closed' &&
+        !isTicketArchived(existing()) &&
         (
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -338,16 +467,37 @@ service cloud.firestore {
               'lastSenderType',
               'unreadForAdmin',
               'unreadForUser',
+              'customerTypingUntilMs',
+              'vaTypingUntilMs',
               'paymentContext',
               'bankTransferRequest',
               'category',
               'closeAfterMs',
+              'resolvedAt',
+              'resolvedAtMs',
+              'resolutionPromptPending',
+              'hasAttachments',
+              'lastCustomerActivityAtMs',
+              'inactivityWarningSentAtMs',
+              'inactivityWarningSentForActivityMs',
               'updated_at'
             ]) &&
+            (!incoming().keys().hasAny(['customerTypingUntilMs']) || (incoming().customerTypingUntilMs is number && incoming().customerTypingUntilMs >= 0)) &&
+            (!incoming().keys().hasAny(['vaTypingUntilMs']) || (incoming().vaTypingUntilMs is number && incoming().vaTypingUntilMs >= 0)) &&
+            (!incoming().keys().hasAny(['lastCustomerActivityAtMs']) || (incoming().lastCustomerActivityAtMs is number && incoming().lastCustomerActivityAtMs >= 0)) &&
             (
               (
                 incoming().status in ['open', 'queued', 'reopened'] &&
                 incoming().get('handlingMode', existing().get('handlingMode', 'ai')) in ['ai', 'queued']
+              ) ||
+              (
+                existing().get('resolutionPromptPending', false) == true &&
+                incoming().get('resolutionPromptPending', true) == false &&
+                incoming().status in ['open', 'assigned', 'reopened'] &&
+                (
+                  incoming().get('handlingMode', existing().get('handlingMode', 'ai')) in ['ai', 'queued'] ||
+                  incoming().get('handlingMode', '') == existing().get('handlingMode', '')
+                )
               ) ||
               (
                 incoming().status == existing().status &&
@@ -356,15 +506,49 @@ service cloud.firestore {
             )
           ) ||
           (
+            existing().get('resolutionPromptPending', false) == true &&
+            incoming().status == 'archived' &&
+            incoming().get('isArchived', false) == true &&
+            incoming().get('resolutionPromptPending', true) == false &&
+            incoming().get('resolutionReason', '') == 'customer_confirmed_resolved' &&
+            incoming().get('archivedByRole', '') == 'customer' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'isArchived',
+              'resolutionPromptPending',
+              'resolutionReason',
+              'archivedAt',
+              'archivedAtMs',
+              'archivedByRole',
+              'archivedByName',
+              'lastMessage',
+              'lastSenderType',
+              'unreadForUser',
+              'updated_at'
+            ])
+          ) ||
+          (
             existing().status == 'resolved' &&
             existing().get('resolvedAtMs', 0) is int &&
             existing().get('resolvedAtMs', 0) > 0 &&
             existing().get('closeAfterMs', 0) is int &&
             existing().get('closeAfterMs', 0) >= existing().get('resolvedAtMs', 0) + 3600000 &&
             request.time.toMillis() >= existing().get('closeAfterMs', 0) &&
-            incoming().status == 'closed' &&
-            incoming().get('autoClosedAtMs', 0) is int &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'autoClosedAt', 'autoClosedAtMs', 'updated_at'])
+            incoming().status == 'archived' &&
+            incoming().get('isArchived', false) == true &&
+            incoming().get('resolutionReason', '') == 'post_resolution_timeout' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'isArchived',
+              'archivedAt',
+              'archivedAtMs',
+              'archivedByRole',
+              'archivedByName',
+              'resolutionReason',
+              'autoClosedAt',
+              'autoClosedAtMs',
+              'updated_at'
+            ])
           )
         )
       );
@@ -375,23 +559,29 @@ service cloud.firestore {
           isCipher() ||
           (
             isSignedIn() &&
-            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid
+            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
+            !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data)
           )
         );
         allow list: if isValidId(id) && (
           isCipher() ||
           (
             isSignedIn() &&
-            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid
+            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
+            !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data)
           )
         );
         allow create: if isValidId(id) && isValidId(messageId) &&
           incoming().ticketId == id &&
           incoming().text is string && incoming().text.trim().size() >= 1 && incoming().text.size() <= 8000 &&
+          incoming().get('messageType', 'text') in ['text', 'image'] &&
+          isValidSupportAttachment(incoming()) &&
           (
             isCipher() ||
             (
               get(/databases/$(database)/documents/support_tickets/$(id)).data.status != 'closed' &&
+              !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
+              (!incoming().keys().hasAny(['attachment']) || incoming().senderType == 'user') &&
               (
                 (
                   isSignedIn() &&
@@ -507,9 +697,49 @@ service cloud.firestore {
       allow delete: if isCipher();
     }
 
+    match /support_kb_categories/{catId} {
+      allow get: if isCipher() || (resource != null && resource.data.isActive == true);
+      allow list: if isCipher() || resource.data.isActive == true;
+      allow create: if isCipher() &&
+                    isValidId(catId) &&
+                    isValidKbCategory(incoming()) &&
+                    incoming().id == catId &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      allow update: if isCipher() &&
+                    isValidId(catId) &&
+                    isValidKbCategory(incoming()) &&
+                    incoming().id == existing().id &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().updatedAt == request.time;
+      allow delete: if isCipher();
+    }
+
+    match /support_agents/{agentId} {
+      allow get: if isCipher() || (resource != null && resource.data.isActive == true);
+      allow list: if isCipher() || resource.data.isActive == true;
+      allow create: if isCipher() &&
+                    isValidId(agentId) &&
+                    isValidSupportAgent(incoming()) &&
+                    incoming().id == agentId &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      allow update: if isCipher() &&
+                    isValidId(agentId) &&
+                    isValidSupportAgent(incoming()) &&
+                    incoming().id == existing().id &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().updatedAt == request.time;
+      allow delete: if isCipher();
+    }
+
     match /settings/{settingId} {
       allow read: if true;
       allow write: if isCipher();
+    }
+
+    match /market_holiday_audit_logs/{id} {
+      allow read, write: if isCipher();
     }
 
     match /ui_versions/{id} {

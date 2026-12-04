@@ -281,7 +281,7 @@ export function buildBankTransferRequestMessage(
     profile?.full_name ||
     profile?.fullName ||
     user?.displayName ||
-    ''
+    'Valued Client'
   ).trim();
 
   const rawUsername = String(
@@ -291,20 +291,20 @@ export function buildBankTransferRequestMessage(
     ''
   ).trim().replace(/^@+/, '');
 
+  const formattedUsername = rawUsername ? `@${rawUsername}` : 'Not Assigned';
+
   const publicUserId = String(
     details?.publicUserId ||
     profile?.public_id ||
     profile?.publicId ||
-    profile?.user_id ||
-    user?.uid ||
     ''
-  ).trim();
+  ).trim() || 'Pending Assignment';
 
   const country = String(
     details?.country ||
     getAccountCountryName(profile) ||
-    ''
-  ).trim();
+    'Not Specified'
+  ).trim() || 'Not Specified';
 
   const investmentPlan = String(
     details?.planName
@@ -316,15 +316,14 @@ export function buildBankTransferRequestMessage(
 
   return [
     `Hi, my name is ${fullName}.`,
-    `Username: @${rawUsername}`,
+    `Username: ${formattedUsername}`,
     `Country: ${country}`,
     `User ID: ${publicUserId}`,
     `Investment Plan: ${investmentPlan}`,
     `Investment Amount: $${formattedAmount}`,
-    '',
     `Kindly provide me with the official and dedicated bank details to settle this payment.`,
     `Thank you.`
-  ].join('\n');
+  ].join('\n\n');
 }
 
 export function getWhatsAppBankTransferUrl(

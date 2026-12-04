@@ -728,11 +728,21 @@ async function startServer() {
         return res.status(401).json({ error: "Unauthorized: Invalid token" });
       }
 
-      const result = await reconcileResolvedSupportTicketsWithToken({
-        idToken: token,
-        uid: decoded.uid,
-        email: decoded.email || undefined,
-      });
+      let result: any = null;
+      if (adminDb) {
+        try {
+          result = await reconcileResolvedSupportTicketsViaAdminDb(adminDb);
+        } catch (adminErr: any) {
+          console.warn('AdminDB reconcile fallback to token:', adminErr?.message || adminErr);
+        }
+      }
+      if (!result) {
+        result = await reconcileResolvedSupportTicketsWithToken({
+          idToken: token,
+          uid: decoded.uid,
+          email: decoded.email || undefined,
+        });
+      }
 
       return res.json({ ok: true, ...result });
     } catch (err: any) {

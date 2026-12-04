@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Mail, 
-  Phone, 
   MessageSquare, 
   Send, 
   CheckCircle2, 
@@ -10,7 +9,6 @@ import {
   X,
   Bot,
   User,
-  ExternalLink,
   ChevronRight,
   ShieldCheck,
   Zap,
@@ -31,17 +29,17 @@ import {
   FolderOpen
 } from 'lucide-react';
 import { useAuth, handleFirestoreError, OperationType } from '../contexts/AuthContext';
+import { useChatbot } from '../contexts/ChatbotContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { cn } from '../lib/utils';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../lib/firebase';
 import { collection, addDoc, serverTimestamp, query, where, onSnapshot } from 'firebase/firestore';
-import { WhatsAppIcon, CGA_WHATSAPP_SUPPORT_URL, CGA_WHATSAPP_SUPPORT_DISPLAY } from './WhatsAppCommunitySlider';
-import ChatbotLauncher from './Chatbot/ChatbotLauncher';
 
 export default function Support() {
   const { profile, user } = useAuth();
+  const { openChat } = useChatbot();
   const { t } = useLanguage();
   const navigate = useNavigate();
   
@@ -129,26 +127,28 @@ export default function Support() {
       setTicketForm(prev => ({
         ...prev,
         username: user.displayName || '',
-        userId: user.uid,
+        userId: '',
         email: user.email || ''
       }));
     }
   }, [profile, user]);
 
-  // Fetch ticket history
+  // Fetch non-archived ticket history (excludes admin-only archived conversations per security rules)
   useEffect(() => {
     if (!user?.uid) return;
     const path = 'support_tickets';
-    // Query without composite index by sorting client-side
     const q = query(
       collection(db, path),
-      where('userId', '==', user.uid)
+      where('userId', '==', user.uid),
+      where('status', 'in', ['open', 'pending', 'queued', 'assigned', 'resolved', 'reopened', 'in-progress', 'closed'])
     );
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      const docs = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
+      const docs = snapshot.docs
+        .map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }))
+        .filter((ticket: any) => ticket.status !== 'archived' && ticket.isArchived !== true);
       // Sort client-side by created_at desc safely
       docs.sort((a: any, b: any) => {
         const timeA = a.created_at?.seconds || 0;
@@ -159,6 +159,7 @@ export default function Support() {
       setIsLoadingTickets(false);
     }, (error) => {
       console.error("Error fetching tickets:", error);
+      setIsLoadingTickets(false);
     });
     return () => unsubscribe();
   }, [user]);
@@ -385,29 +386,44 @@ export default function Support() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-8 pb-24">
-        {/* SECTION 1: ALL SUPPORT CHANNELS & EMAILS AT THE TOP */}
+        {/* SECTION 1: LIVE CHAT FIRST & OFFICIAL SUPPORT EMAILS */}
         <section className="space-y-4 pt-2">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* 1. Email: capitalgrowthalliance@gmail.com */}
+            {/* 1. LIVE CHAT (Direct Chatbot & Support Entry Point) */}
+            <button
+              type="button"
+              onClick={() => openChat()}
+              className="bg-white dark:bg-[#0c1017] border border-emerald-500/30 dark:border-emerald-500/30 p-5 rounded-2xl flex items-center justify-between group hover:border-[#009e42] hover:bg-emerald-50/40 dark:hover:bg-[#121824] shadow-sm hover:shadow-md transition-all backdrop-blur-sm text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#009e42]/10 dark:bg-[#009e42]/20 text-[#009e42] group-hover:scale-110 transition-transform">
+                  <MessageSquare size={18} className="shrink-0" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold text-[#009e42] uppercase tracking-widest leading-none mb-1">
+                    Instant Support Desk
+                  </p>
+                  <p className="text-xs font-black text-slate-900 dark:text-white tracking-tight uppercase">
+                    LIVE CHAT
+                  </p>
+                </div>
+              </div>
+              <div className="px-2.5 py-1.5 bg-[#009e42] group-hover:bg-[#02d147] text-white rounded-xl transition-all flex items-center gap-1 text-[10px] font-black uppercase tracking-wider shrink-0 ml-2 shadow-sm">
+                <span>Open</span>
+                <ChevronRight size={13} />
+              </div>
+            </button>
+
+            {/* 2. Email: capitalgrowthalliance@gmail.com */}
             <EmailCard 
               label="Operations Support" 
               email="capitalgrowthalliance@gmail.com" 
             />
 
-            {/* 2. Email: support.cgatrades@gmail.com */}
+            {/* 3. Email: support.cgatrades@gmail.com */}
             <EmailCard 
               label="Executive Support Desk" 
               email="support.cgatrades@gmail.com" 
-            />
-
-            {/* 3. WhatsApp Support */}
-            <ContactCard 
-              icon={<WhatsAppIcon className="w-5 h-5 flex-shrink-0" />}
-              label="WhatsApp Support" 
-              value={CGA_WHATSAPP_SUPPORT_DISPLAY} 
-              href={CGA_WHATSAPP_SUPPORT_URL}
-              brandColor="text-[#25D366]"
-              bgColor="bg-[#25D366]/10"
             />
           </div>
         </section>
@@ -724,10 +740,6 @@ export default function Support() {
         </div>
       </div>
 
-      {/* Unified CGA AI Support Launcher */}
-      <div className="fixed right-4 bottom-[calc(88px+env(safe-area-inset-bottom,0px))] md:right-8 md:bottom-8 z-[450] pointer-events-auto">
-        <ChatbotLauncher />
-      </div>
 
       {/* Google Drive Mock Modal */}
       <AnimatePresence>
@@ -1028,7 +1040,7 @@ export default function Support() {
                     onClick={() => {
                       setSelectedTicket(ticket);
                     }}
-                    className="w-full text-left p-6 border border-white/5 bg-white/[0.02] hover:bg-white/[0.05] hover:border-[#009e42]/20 rounded-2xl transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer group"
+                    className="w-full text-left p-6 border border-slate-200 dark:border-white/5 bg-white dark:bg-white/[0.02] hover:bg-slate-50 dark:hover:bg-white/[0.05] hover:border-[#009e42]/30 rounded-2xl transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer group shadow-sm dark:shadow-none"
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2">
@@ -1040,7 +1052,7 @@ export default function Support() {
                           {dateStr}
                         </span>
                       </div>
-                      <h4 className="text-base font-bold text-white group-hover:text-[#009e42] transition-colors">
+                      <h4 className="text-base font-bold text-slate-900 dark:text-white group-hover:text-[#009e42] transition-colors">
                         {ticket.subject || "Platform Ticket"}
                       </h4>
                     </div>
@@ -1069,27 +1081,7 @@ export default function Support() {
   );
 }
 
-function ContactCard({ icon, label, value, href, brandColor = "text-blue-500", bgColor = "bg-blue-500/10" }: { icon: React.ReactNode, label: string, value: string, href: string, brandColor?: string, bgColor?: string }) {
-  return (
-    <a 
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="bg-white dark:bg-[#0c1017] border border-slate-200 dark:border-white/10 p-5 rounded-2xl flex items-center justify-between group hover:border-[#009e42]/40 hover:bg-slate-50 dark:hover:bg-[#121824] shadow-sm hover:shadow-md transition-all backdrop-blur-sm"
-    >
-      <div className="flex items-center gap-3.5 min-w-0">
-        <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform", bgColor, brandColor)}>
-          {icon}
-        </div>
-        <div className="min-w-0 truncate">
-          <p className="text-[9px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-none mb-1">{label}</p>
-          <p className="text-xs font-black text-slate-900 dark:text-white tracking-tight truncate">{value}</p>
-        </div>
-      </div>
-      <ExternalLink size={14} className="text-slate-400 dark:text-slate-300 group-hover:text-emerald-500 transition-colors shrink-0 ml-2" />
-    </a>
-  );
-}
+
 
 function EmailCard({ email, label }: { email: string; label: string }) {
   const [copied, setCopied] = useState(false);
