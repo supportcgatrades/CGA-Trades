@@ -64,6 +64,7 @@ import MarketTicker from './MarketTicker';
 import Footer from './Footer';
 import ChatbotLauncher from './Chatbot/ChatbotLauncher';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
+import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
 
 // --- SUB-COMPONENTS ---
 // ... (SidebarItem, SidebarSubItem, BottomNavItem remain same)
@@ -164,6 +165,12 @@ interface NavItemProps {
 }
 
 function BottomNavItem({ icon, label, active, onClick, isProfile, profilePhoto, isDark = true }: NavItemProps) {
+  const [photoFailed, setPhotoFailed] = useState(false);
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [profilePhoto]);
+
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     onClick?.();
@@ -183,7 +190,7 @@ function BottomNavItem({ icon, label, active, onClick, isProfile, profilePhoto, 
           active ? "scale-105" : "scale-100"
         )}
       >
-        {isProfile && profilePhoto ? (
+        {isProfile && profilePhoto && !photoFailed ? (
           <div
             className={cn(
               "w-5 h-5 rounded-full overflow-hidden border transition-all duration-200 relative flex-shrink-0 pointer-events-none",
@@ -197,6 +204,8 @@ function BottomNavItem({ icon, label, active, onClick, isProfile, profilePhoto, 
             <img
               src={profilePhoto}
               alt={label}
+              referrerPolicy="no-referrer"
+              onError={() => setPhotoFailed(true)}
               className="w-full h-full object-cover animate-none pointer-events-none select-none"
               draggable={false}
             />
@@ -276,6 +285,14 @@ export default function Layout() {
   const location = useLocation();
   const [isSpinMineOpen, setIsSpinMineOpen] = useState(false);
   const [isMobileNavExpanded, setIsMobileNavExpanded] = useState(false);
+
+  const resolvedProfilePhoto = resolveUserProfilePhoto(profile, user);
+  const defaultProfileAvatar = getDefaultUserAvatar(profile, user);
+  const [navAvatarError, setNavAvatarError] = useState(false);
+
+  useEffect(() => {
+    setNavAvatarError(false);
+  }, [resolvedProfilePhoto]);
 
   const [premiumSuccessData, setPremiumSuccessData] = useState<{
     amount: number;
@@ -1013,7 +1030,7 @@ export default function Layout() {
     >
       {/* --- TOP NAVBAR --- */}
       <nav className={cn(
-        "sticky top-0 left-0 right-0 w-full z-[100] flex items-center px-6 backdrop-blur-2xl transition-all duration-500 border-b",
+        "sticky top-0 left-0 right-0 w-full z-[100] flex items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 backdrop-blur-2xl transition-all duration-500 border-b",
         isDark 
           ? "border-white/10 bg-black/90 text-white shadow-[0_8px_32px_rgba(0,0,0,0.4)]" 
           : "border-slate-200 bg-white/95 text-slate-900 shadow-[0_8px_32px_rgba(0,0,0,0.05)]",
@@ -1023,13 +1040,13 @@ export default function Layout() {
         isDistractionFree && "hidden lg:hidden"
       )}>
         {/* Left: Back Button or Menu */}
-        <div className="flex items-center gap-4 lg:gap-6 flex-1 lg:flex-none">
+        <div className="flex items-center gap-2.5 sm:gap-4 lg:gap-6 flex-1 lg:flex-none min-w-0">
           {isMobile && location.pathname === '/token' ? (
             <motion.button 
               whileHover={{ x: -2 }}
               onClick={() => navigate('/home')}
               className={cn(
-                "p-2 rounded-xl transition-all flex items-center gap-2 group",
+                "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-2 group shrink-0",
                 isDark 
                   ? "hover:bg-white/5 text-aura-muted hover:text-white" 
                   : "hover:bg-slate-100 text-slate-600 hover:text-slate-900"
@@ -1042,7 +1059,7 @@ export default function Layout() {
               whileHover={{ x: -2 }}
               onClick={() => navigate(-1)}
               className={cn(
-                "p-2 rounded-xl transition-all flex items-center gap-2 group",
+                "p-1.5 sm:p-2 rounded-xl transition-all flex items-center gap-2 group shrink-0",
                 isDark 
                   ? "hover:bg-white/5 text-aura-muted hover:text-white" 
                   : "hover:bg-slate-100 text-slate-600 hover:text-slate-900"
@@ -1054,34 +1071,34 @@ export default function Layout() {
             <button
               onClick={() => setIsSidebarOpen(true)}
               className={cn(
-                "p-2 rounded-xl transition-colors lg:hidden flex flex-col justify-center gap-[5px] w-10 h-10 items-center cursor-pointer",
+                "p-1.5 rounded-xl transition-colors lg:hidden flex flex-col justify-center gap-[4.5px] w-8 h-8 sm:w-9 sm:h-9 items-center cursor-pointer shrink-0",
                 isDark
                   ? "hover:bg-white/10 text-white"
                   : "hover:bg-slate-100 text-slate-900"
               )}
               aria-label="Open menu"
             >
-              <div className={cn("w-5 h-[2.2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
-              <div className={cn("w-5 h-[2.2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
-              <div className={cn("w-5 h-[2.2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
+              <div className={cn("w-[18px] h-[2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
+              <div className={cn("w-[18px] h-[2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
+              <div className={cn("w-[18px] h-[2px] rounded-full transition-colors", isDark ? "bg-white" : "bg-slate-800")} />
             </button>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center shrink-0">
             <Link
               to="/home"
               className={cn(
-                "flex items-center gap-2 transition-all duration-500",
+                "flex items-center gap-2 transition-all duration-500 shrink-0",
                 isScrolled ? "scale-95" : "scale-100"
               )}
             >
-              <div className="relative group flex items-center">
-                <img src="https://i.imgur.com/nRbbYnS.png" alt="CGA Logo" className="h-7 md:h-7 lg:h-8 w-auto object-contain brightness-110" />
+              <div className="relative group flex items-center shrink-0">
+                <img src="https://i.imgur.com/nRbbYnS.png" alt="CGA Logo" className="h-8 sm:h-9 lg:h-8 w-auto object-contain shrink-0 brightness-110" />
                 <div className="absolute inset-0 bg-aura-lime/20 blur-xl rounded-full opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
               </div>
               <span
                 className={cn(
-                  "text-lg sm:text-xl font-bold tracking-tight leading-none",
+                  "hidden lg:inline text-lg sm:text-xl font-bold tracking-tight leading-none",
                   isDark ? "text-white" : "text-slate-900"
                 )}
               >
@@ -1263,7 +1280,7 @@ export default function Layout() {
         </div>
 
         {/* Right: Actions */}
-        <div className="flex items-center justify-end gap-2 md:gap-3">
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2 md:gap-3 shrink-0">
           {/* Theme, Language, Telegram, and Support: Only rendered in CGA Beta */}
           {isBeta && (
             <>
@@ -1271,7 +1288,7 @@ export default function Layout() {
               <button 
                 onClick={toggleTheme}
                 className={cn(
-                  "w-9 h-9 flex items-center justify-center rounded-xl transition-all shadow-[0_4px_12px_rgba(0,0,0,0.15)] active:scale-95",
+                  "w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 flex items-center justify-center rounded-lg lg:rounded-xl transition-all shadow-[0_2px_8px_rgba(0,0,0,0.12)] active:scale-95 shrink-0",
                   isDark 
                     ? "bg-white/[0.04] border border-white/5 text-amber-300 hover:text-amber-200 hover:bg-white/[0.08] hover:border-white/10" 
                     : "bg-slate-100 border border-slate-200 text-amber-600 hover:text-amber-500 hover:bg-slate-200"
@@ -1280,17 +1297,23 @@ export default function Layout() {
                 aria-label={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
               >
                 {effectiveTheme === 'dark' ? (
-                  <Moon size={18} className="transition-transform duration-300 hover:scale-110" />
+                  <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-[18px] lg:h-[18px] transition-transform duration-300 hover:scale-110" />
                 ) : (
-                  <Sun size={18} className="transition-transform duration-300 hover:scale-110" />
+                  <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 lg:w-[18px] lg:h-[18px] transition-transform duration-300 hover:scale-110" />
                 )}
               </button>
 
-              <div className="relative" ref={languageRef}>
+              <div className="relative shrink-0" ref={languageRef}>
                 <button 
                   onClick={() => setIsLanguageOpen(!isLanguageOpen)}
-                  className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/[0.04] border border-white/5 text-lg hover:bg-white/[0.08] hover:border-white/10 transition-all shadow-[0_4px_12px_rgba(0,0,0,0.15)] active:scale-95 text-xl"
+                  className={cn(
+                    "w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 flex items-center justify-center rounded-lg lg:rounded-xl text-sm sm:text-base lg:text-xl transition-all shadow-[0_2px_8px_rgba(0,0,0,0.12)] active:scale-95",
+                    isDark
+                      ? "bg-white/[0.04] border border-white/5 hover:bg-white/[0.08] hover:border-white/10"
+                      : "bg-slate-100 border border-slate-200 hover:bg-slate-200"
+                  )}
                   title="Select Language"
+                  aria-label="Select Language"
                 >
                   {LANGUAGES.find(l => l.code === language)?.flag || '🇺🇸'}
                 </button>
@@ -1337,19 +1360,20 @@ export default function Layout() {
 
               <button 
                 onClick={() => handleNavigation('/help')}
-                className="p-2 text-aura-muted hover:text-aura-lime transition-colors"
+                className="p-1.5 lg:p-2 text-aura-muted hover:text-aura-lime transition-colors shrink-0"
                 title="Support"
+                aria-label="Support"
               >
-                <Headset size={20} />
+                <Headset className="w-[18px] h-[18px] lg:w-5 lg:h-5" />
               </button>
             </>
           )}
 
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               onClick={() => handleNavigation('/notifications')}
               className={cn(
-                "p-2 relative transition-colors cursor-pointer",
+                "p-1.5 lg:p-2 relative transition-colors cursor-pointer",
                 isDark ? "text-aura-muted hover:text-aura-lime" : "text-slate-700 hover:text-[#009e42]"
               )}
               aria-label="Notifications"
@@ -1364,26 +1388,41 @@ export default function Layout() {
                   }
                 } : {}}
               >
-                <Bell size={21} />
+                <Bell className="w-[19px] h-[19px] lg:w-[21px] lg:h-[21px]" />
               </motion.div>
               {unreadCount > 0 && (
                 <span className={cn(
-                  "absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full border animate-pulse",
+                  "absolute top-1 right-1 lg:top-1.5 lg:right-1.5 w-2 h-2 lg:w-2.5 lg:h-2.5 bg-red-500 rounded-full border animate-pulse",
                   isDark ? "border-aura-black" : "border-white"
                 )} />
               )}
             </button>
           </div>
 
-          {/* Mobile Circular Green Profile Button (Matches Reference Image 2) */}
+          {/* Mobile Circular Profile Avatar Button (Synced in real-time with user profile image) */}
           <button
             type="button"
             onClick={() => handleNavigation('/profile')}
-            className="lg:hidden w-9 h-9 rounded-full bg-[#009e42] hover:bg-[#02b84d] active:scale-95 flex items-center justify-center shadow-sm shadow-[#009e42]/25 transition-all cursor-pointer shrink-0"
+            className={cn(
+              "lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden active:scale-95 flex items-center justify-center shadow-sm shadow-[#009e42]/25 transition-all cursor-pointer shrink-0",
+              resolvedProfilePhoto && !navAvatarError
+                ? "border-2 border-[#009e42] bg-slate-900/10 dark:bg-white/5"
+                : "bg-[#009e42] hover:bg-[#02b84d]"
+            )}
             aria-label="Profile"
             title="Profile"
           >
-            <User size={18} className="text-[#ffffff]" />
+            {resolvedProfilePhoto && !navAvatarError ? (
+              <img
+                src={resolvedProfilePhoto}
+                alt={profile?.name || "Profile"}
+                referrerPolicy="no-referrer"
+                onError={() => setNavAvatarError(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <User size={16} className="text-[#ffffff]" />
+            )}
           </button>
 
           <div className="relative hidden lg:block" ref={profileRef}>
@@ -1392,8 +1431,10 @@ export default function Layout() {
               className="w-10 h-10 rounded-full overflow-hidden border-2 border-aura-lime cursor-pointer hover:scale-105 transition-all duration-300 ring-2 ring-transparent hover:ring-aura-lime/20"
             >
               <img 
-                src={profile?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile?.username || 'nexus'}`} 
+                src={(!navAvatarError && resolvedProfilePhoto) || defaultProfileAvatar} 
                 alt="Profile" 
+                referrerPolicy="no-referrer"
+                onError={() => setNavAvatarError(true)}
                 className="w-full h-full object-cover" 
               />
             </button>
@@ -1477,8 +1518,8 @@ export default function Layout() {
       <main className={cn(
         "flex-1 w-full transition-all duration-500",
         isFullBleedPage 
-          ? "py-0 pb-24 lg:pb-8" 
-          : (isDistractionFree ? "lg:max-w-7xl lg:mx-auto px-4 lg:px-8 py-4 pb-4" : "lg:max-w-7xl lg:mx-auto px-3 sm:px-4 lg:px-8 pt-1 md:pt-8 pb-24 lg:pb-8")
+          ? "py-0 pb-36 lg:pb-8" 
+          : (isDistractionFree ? "lg:max-w-7xl lg:mx-auto px-4 lg:px-8 py-4 pb-4" : "lg:max-w-7xl lg:mx-auto px-3 sm:px-4 lg:px-8 pt-0.5 md:pt-8 pb-36 lg:pb-10")
       )}>
         <Outlet />
       </main>
@@ -1581,7 +1622,7 @@ export default function Layout() {
                   <BottomNavItem
                     icon={<User />}
                     isProfile={true}
-                    profilePhoto={profile?.photoURL || undefined}
+                    profilePhoto={resolvedProfilePhoto || undefined}
                     label={t('me')}
                     active={activeTabKey === 'profile'}
                     onClick={() => handleNavigation('/profile')}
@@ -1667,7 +1708,7 @@ export default function Layout() {
       <VerificationSuccessModal
         isOpen={isVerificationSuccessOpen}
         onClose={closeVerificationSuccess}
-        avatarUrl={verificationSuccessAvatar || profile?.photoURL || user?.photoURL}
+        avatarUrl={verificationSuccessAvatar || resolvedProfilePhoto}
       />
 
       {/* Global Dynamic Adverts Overlay System */}
@@ -2728,7 +2769,7 @@ export default function Layout() {
               <ChatbotLauncher />
             </motion.div>
 
-            {/* Mobile Bottom Right: Floating CGA AI Support Launcher comfortably above bottom navigation */}
+            {/* Mobile Bottom Right: Floating CGA AI Support Launcher in its own clear bottom lane above bottom navigation */}
             <motion.div 
               key="mobile-chatbot-container"
               id="whatsapp-floating-btn"
@@ -2736,7 +2777,7 @@ export default function Layout() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.15 }}
-              className="md:hidden fixed right-4 bottom-[calc(88px+env(safe-area-inset-bottom,0px))] z-[450] pointer-events-auto"
+              className="md:hidden fixed right-4 bottom-[calc(80px+env(safe-area-inset-bottom,0px))] z-[450] pointer-events-auto"
             >
               <ChatbotLauncher />
             </motion.div>

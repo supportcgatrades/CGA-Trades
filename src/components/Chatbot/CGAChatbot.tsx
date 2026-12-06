@@ -13,7 +13,6 @@ import {
   AlertCircle,
   RefreshCw,
   Lock,
-  Clock,
   WifiOff,
   Sparkles,
   Image as ImageIcon,
@@ -27,11 +26,15 @@ import {
   useChatbot,
   SupportChatMessage,
   isTicketClosedOrExpired,
+  isTicketDeleted,
   buildCombinedQueueNotificationText,
 } from '../../contexts/ChatbotContext';
 import { validateSupportImageFile } from '../../services/supportImageService';
 import { useTheme } from '../../contexts/ThemeContext';
-import { UNMATCHED_FALLBACK_MESSAGE } from '../../data/supportKnowledgeDefaults';
+import {
+  resolveAgentPhotoSrc,
+  UNMATCHED_FALLBACK_MESSAGE,
+} from '../../data/supportKnowledgeDefaults';
 import {
   computeSuggestedFollowUps,
   detectHumanAgentIntent,
@@ -341,6 +344,8 @@ export default function CGAChatbot() {
   });
 
   const completedSessionKeyRef = useRef<string | null>(null);
+  const transcriptScrollRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -466,7 +471,11 @@ export default function CGAChatbot() {
   ]);
 
   useEffect(() => {
-    if (isOpen && !showHistoryView) {
+    shouldAutoScrollRef.current = true;
+  }, [activeTicket?.id, showHistoryView]);
+
+  useEffect(() => {
+    if (isOpen && !showHistoryView && shouldAutoScrollRef.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [
@@ -481,6 +490,7 @@ export default function CGAChatbot() {
     welcomeStage,
     typedCharCount,
     chatError,
+    viewportBox.height,
   ]);
 
   useEffect(() => {
@@ -516,13 +526,17 @@ export default function CGAChatbot() {
     };
   }, [showOnboardingWelcomeBanner, isOpen, dismissOnboardingWelcomeBanner]);
 
+  const isDeletedTicket = useMemo(
+    () => isTicketDeleted(activeTicket),
+    [activeTicket]
+  );
   const isTicketClosed = useMemo(
     () => isTicketClosedOrExpired(activeTicket),
     [activeTicket]
   );
   const isTicketResolvedOnly =
     Boolean(activeTicket) && activeTicket?.status === 'resolved' && !isTicketClosed;
-  const isInputLocked = isWaitingForAgent || isTicketClosed;
+  const isInputLocked = isWaitingForAgent || isTicketClosed || isDeletedTicket;
 
   useEffect(() => {
     return () => {
@@ -576,6 +590,7 @@ export default function CGAChatbot() {
     notifyCustomerTyping(false);
 
     if (selectedImageFile) {
+      shouldAutoScrollRef.current = true;
       const caption = input.trim();
       const uploaded = await sendImageAttachment(selectedImageFile, caption);
       if (uploaded) {
@@ -587,6 +602,7 @@ export default function CGAChatbot() {
 
     const text = input.trim();
     if (!text) return;
+    shouldAutoScrollRef.current = true;
     setInput('');
     await sendMessage(text);
   };
@@ -600,6 +616,7 @@ export default function CGAChatbot() {
     ) {
       return;
     }
+    shouldAutoScrollRef.current = true;
     setSuggestionSubmittedForKey(currentSessionKey);
     await sendMessage(q);
   };
@@ -624,13 +641,25 @@ export default function CGAChatbot() {
       ? streamingMessage.text
       : null;
 
+  const hasAssignedAgentAvatar = Boolean(
+    !showHistoryView &&
+      !isDeletedTicket &&
+      (queueStatus.isAssigned ||
+        queueStatus.assignedAgentPhotoUrl ||
+        queueStatus.assignedAgentName)
+  );
+
   const headerTitle = showHistoryView
     ? 'Chat History'
-    : queueStatus.isAssigned && queueStatus.assignedAgentName
+    : isDeletedTicket
+    ? 'CGA Support'
+    : hasAssignedAgentAvatar && queueStatus.assignedAgentName
     ? queueStatus.assignedAgentName
     : 'CGA AI Support';
 
-  const headerSubtitle = queueStatus.isAssigned
+  const headerSubtitle = isDeletedTicket
+    ? 'Read-Only View'
+    : hasAssignedAgentAvatar
     ? queueStatus.assignedAgentRole ||
       (queueStatus.assignedAgentName
         ? `Live Support • ${queueStatus.assignedAgentName}`
@@ -691,8 +720,8 @@ export default function CGAChatbot() {
                 <circle cx="14.8" cy="11" r="1" fill="#ffffff" />
               </svg>
             </span>
-            <p className="text-xs sm:text-[13px] font-medium leading-snug text-slate-800 dark:text-slate-100">
-              Hi! You&apos;re welcome to CGA Trades. Ask me anything. I&apos;m here to assist you.
+            <p className="cga-intro-text-slide text-xs sm:text-[13px] font-medium leading-snug text-slate-800 dark:text-slate-100">
+              Chat with us for guidance.
             </p>
           </div>
         </div>
@@ -742,7 +771,7 @@ export default function CGAChatbot() {
             <ChatbotIdentityAvatar
               isDark={isDark}
               isOnline={isOnline}
-              isAssigned={!showHistoryView && queueStatus.isAssigned}
+              isAssigned={hasAssignedAgentAvatar}
               agentName={queueStatus.assignedAgentName}
               agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
               size="header"
@@ -762,7 +791,7 @@ export default function CGAChatbot() {
                 data-testid="support-header-status"
                 className={cn(
                   'text-[11px] font-semibold truncate',
-                  queueStatus.isAssigned
+                  hasAssignedAgentAvatar
                     ? isDark
                       ? 'text-blue-300'
                       : 'text-blue-600'
@@ -882,6 +911,7 @@ export default function CGAChatbot() {
 
             {ticketHistory.map((ticket) => {
               const isActive = ticket.id === activeTicket?.id;
+              const deletedState = isTicketDeleted(ticket);
               const closedState = isTicketClosedOrExpired(ticket);
               const displayStatus = closedState ? 'closed' : ticket.status;
               const dateLabel = formatTicketDate(ticket.updated_at || ticket.created_at);
@@ -895,40 +925,53 @@ export default function CGAChatbot() {
                   }}
                   className={cn(
                     'w-full text-left p-4 rounded-2xl border transition-all cursor-pointer space-y-1.5',
-                    isActive
+                    deletedState
+                      ? isActive
+                        ? 'opacity-65 bg-slate-200/70 dark:bg-white/[0.04] border-slate-300 dark:border-white/15'
+                        : 'opacity-55 bg-slate-100/80 dark:bg-white/[0.015] border-slate-200/70 dark:border-white/5 text-slate-400 dark:text-slate-500'
+                      : isActive
                       ? 'bg-[#009e42]/10 border-[#009e42]/50'
                       : 'bg-white dark:bg-white/[0.03] border-slate-200 dark:border-white/10 hover:border-[#009e42]/30'
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                      {ticket.subject || 'CGA Support Conversation'}
-                    </span>
                     <span
                       className={cn(
-                        'text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full shrink-0',
-                        displayStatus === 'closed'
-                          ? 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                          : displayStatus === 'resolved'
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : displayStatus === 'assigned'
-                          ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                          : displayStatus === 'queued'
-                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                          : 'bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-slate-300'
+                        'text-sm font-bold truncate',
+                        deletedState
+                          ? 'text-slate-500 dark:text-slate-400'
+                          : 'text-slate-900 dark:text-white'
                       )}
                     >
-                      {displayStatus}
+                      {ticket.subject || 'CGA Support Conversation'}
                     </span>
+                    {!deletedState && (
+                      <span
+                        className={cn(
+                          'text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full shrink-0',
+                          displayStatus === 'closed'
+                            ? 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                            : displayStatus === 'resolved'
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : displayStatus === 'assigned'
+                            ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                            : displayStatus === 'queued'
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            : 'bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-slate-300'
+                        )}
+                      >
+                        {displayStatus}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
-                    {ticket.lastMessage || ticket.message}
+                    {deletedState ? ' ' : ticket.lastMessage || ticket.message}
                   </p>
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     {dateLabel && (
                       <span className="text-[10px] text-slate-400">{dateLabel}</span>
                     )}
-                    {ticket.unreadForUser && (
+                    {!deletedState && ticket.unreadForUser && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#009e42]">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#009e42]" /> New agent reply
                       </span>
@@ -940,10 +983,26 @@ export default function CGAChatbot() {
           </div>
         ) : (
           <div
+            ref={transcriptScrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            }}
             data-testid="chat-transcript-container"
-            className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-3.5 bg-slate-50/70 dark:bg-[#070a0f]"
+            className={cn(
+              'flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-3.5',
+              isDeletedTicket
+                ? 'bg-slate-200/65 dark:bg-[#05070b] opacity-75 select-none'
+                : 'bg-slate-50/70 dark:bg-[#070a0f]'
+            )}
           >
-            {isLoading && messages.length === 0 ? (
+            {isDeletedTicket ? (
+              <div
+                data-testid="soft-deleted-blank-view"
+                className="h-full min-h-[180px] w-full rounded-2xl bg-slate-200/45 dark:bg-white/[0.02] border border-slate-200/60 dark:border-white/5"
+                aria-hidden="true"
+              />
+            ) : isLoading && messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
                 <Loader2 size={24} className="animate-spin text-[#009e42]" />
                 <span className="text-xs font-semibold">Loading conversation...</span>
@@ -1135,12 +1194,10 @@ export default function CGAChatbot() {
                               isDark={isDark}
                               isAssigned={true}
                               agentName={publicSenderName}
-                              agentPhotoUrl={
-                                adminAvatarProfile?.photoUrl ||
-                                (queueStatus.assignedAgentName === publicSenderName
-                                  ? queueStatus.assignedAgentPhotoUrl
-                                  : undefined)
-                              }
+                              agentPhotoUrl={resolveAgentPhotoSrc(
+                                adminAvatarProfile,
+                                queueStatus.assignedAgentPhotoUrl
+                              )}
                               size="sm"
                             />
                             <span className="text-blue-600 dark:text-blue-400">
@@ -1149,20 +1206,17 @@ export default function CGAChatbot() {
                           </>
                         ) : (
                           <>
-                            <ChatbotIdentityAvatar isDark={isDark} size="sm" />
+                            <ChatbotIdentityAvatar
+                              isDark={isDark}
+                              isAssigned={hasAssignedAgentAvatar && Boolean(queueStatus.assignedAgentPhotoUrl)}
+                              agentName={queueStatus.assignedAgentName}
+                              agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
+                              size="sm"
+                            />
                             <span className="text-[#009e42]">{publicSenderName}</span>
                           </>
                         )}
-                        {isCustomer && msg.hasPendingWrites ? (
-                          <span
-                            data-testid="message-pending-indicator"
-                            className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400"
-                          >
-                            • <Clock size={10} /> Pending
-                          </span>
-                        ) : (
-                          timeLabel && <span className="font-normal opacity-75">• {timeLabel}</span>
-                        )}
+                        {timeLabel && <span className="font-normal opacity-75">• {timeLabel}</span>}
                       </div>
 
                       <div
@@ -1283,7 +1337,7 @@ export default function CGAChatbot() {
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                       <ChatbotIdentityAvatar
                         isDark={isDark}
-                        isAssigned={queueStatus.isAssigned}
+                        isAssigned={hasAssignedAgentAvatar && Boolean(queueStatus.assignedAgentPhotoUrl)}
                         agentName={queueStatus.assignedAgentName}
                         agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
                         size="sm"
@@ -1305,7 +1359,7 @@ export default function CGAChatbot() {
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                       <ChatbotIdentityAvatar
                         isDark={isDark}
-                        isAssigned={queueStatus.isAssigned}
+                        isAssigned={hasAssignedAgentAvatar && Boolean(queueStatus.assignedAgentPhotoUrl)}
                         agentName={queueStatus.assignedAgentName}
                         agentPhotoUrl={queueStatus.assignedAgentPhotoUrl}
                         size="sm"
@@ -1351,8 +1405,8 @@ export default function CGAChatbot() {
         )}
 
         {/* Footer Controls & Message Composer */}
-        {!showHistoryView && (
-          <footer className="p-3 sm:p-4 bg-white dark:bg-[#0b0e14] border-t border-slate-200 dark:border-white/10 space-y-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] shrink-0">
+        {!showHistoryView && !isDeletedTicket && (
+          <footer className="p-2.5 sm:p-4 bg-white dark:bg-[#0b0e14] border-t border-slate-200 dark:border-white/10 space-y-2.5 pb-[calc(0.65rem+env(safe-area-inset-bottom,0px))] max-w-full overflow-hidden shrink-0">
             {/* Resolution Confirmation Bar (YES / NO) */}
             {!archivedClosureView &&
               activeTicket?.resolutionPromptPending === true &&
@@ -1494,7 +1548,7 @@ export default function CGAChatbot() {
                   </div>
                 )}
 
-                <form onSubmit={handleSubmit} className="relative flex items-center gap-2">
+                <form onSubmit={handleSubmit} className="relative flex items-center gap-1.5 sm:gap-2 w-full max-w-full">
                   {/* Attachment menu button */}
                   <div className="relative shrink-0">
                     <button
@@ -1503,7 +1557,7 @@ export default function CGAChatbot() {
                       onClick={() => setAttachMenuOpen((prev) => !prev)}
                       data-testid="chat-attach-image-btn"
                       className={cn(
-                        'w-10 h-10 rounded-2xl border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40',
+                        'w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40',
                         attachMenuOpen
                           ? 'bg-[#009e42] text-[#ffffff] border-[#009e42]'
                           : 'bg-slate-100 dark:bg-white/[0.05] border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-[#009e42] hover:text-[#009e42]'
@@ -1511,7 +1565,7 @@ export default function CGAChatbot() {
                       title="Attach photo, screenshot, or payment receipt"
                       aria-label="Attach photo or payment receipt"
                     >
-                      <Paperclip size={17} />
+                      <Paperclip size={16} />
                     </button>
 
                     {attachMenuOpen && (
@@ -1569,19 +1623,9 @@ export default function CGAChatbot() {
                     }}
                     onBlur={() => notifyCustomerTyping(false)}
                     disabled={isInputLocked || isUploadingImage}
-                    placeholder={
-                      selectedImageFile
-                        ? 'Add an optional caption for this image...'
-                        : isWaitingForAgent
-                        ? 'Waiting for a support agent...'
-                        : queueStatus.isAssigned
-                        ? queueStatus.assignedAgentName
-                          ? `Message ${queueStatus.assignedAgentName}...`
-                          : 'Send message to support agent...'
-                        : 'Ask CGA AI Support or attach receipt...'
-                    }
+                    placeholder="Message"
                     className={cn(
-                      'flex-1 bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 text-base lg:text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-white/35 outline-none focus:border-[#009e42] transition-colors',
+                      'flex-1 min-w-0 w-0 bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 rounded-xl sm:rounded-2xl px-3 sm:px-4 py-2 sm:py-3 text-[16px] lg:text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-white/35 outline-none focus:border-[#009e42] transition-colors',
                       (isInputLocked || isUploadingImage) && 'opacity-60 cursor-not-allowed'
                     )}
                   />
@@ -1594,13 +1638,13 @@ export default function CGAChatbot() {
                       isUploadingImage ||
                       isAiTyping
                     }
-                    className="w-11 h-11 rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-35 disabled:cursor-not-allowed text-[#ffffff] flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md shadow-[#009e42]/20"
+                    className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-35 disabled:cursor-not-allowed text-[#ffffff] flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md shadow-[#009e42]/20"
                     aria-label={selectedImageFile ? 'Send image attachment' : 'Send message'}
                   >
                     {isSending || isUploadingImage ? (
-                      <Loader2 size={17} className="animate-spin" />
+                      <Loader2 size={16} className="animate-spin" />
                     ) : (
-                      <Send size={17} />
+                      <Send size={16} />
                     )}
                   </button>
                 </form>

@@ -24,8 +24,6 @@ import {
   Lock,
   MessageSquare,
   Paperclip,
-  PauseCircle,
-  PlayCircle,
   Plus,
   Power,
   RotateCcw,
@@ -59,19 +57,20 @@ import {
 } from 'firebase/firestore';
 import {
   deleteObject,
-  getDownloadURL,
   ref as storageRef,
-  uploadBytes,
 } from 'firebase/storage';
 import { toast } from 'sonner';
 import { auth, db, storage } from '../../lib/firebase';
 import { useTheme } from '../../contexts/ThemeContext';
+import { isConversationAiEnabled } from '../../contexts/ChatbotContext';
 import { cn } from '../../lib/utils';
 import {
   buildSupportMessageDoc,
   sanitizeFirestoreData,
 } from '../../utils/firestoreSupportUtils';
 import {
+  prepareAgentProfileDataUrl,
+  PreparedAgentAvatarData,
   prepareReadableSupportImage,
   uploadSupportAttachmentToStorage,
   validateSupportImageFile,
@@ -80,6 +79,7 @@ import {
   DEFAULT_SUPPORT_AGENT_PROFILES,
   DEFAULT_SUPPORT_KB_ENTRIES,
   DEFAULT_WELCOME_QUESTIONS,
+  resolveAgentPhotoSrc,
   SUPPORT_KB_CATEGORIES,
   SupportAgentProfile,
   SupportDynamicContextType,
@@ -150,7 +150,8 @@ const HOLDING_QUICK_REPLY_TEXT =
 const RESOLUTION_CONFIRM_QUESTION =
   'Has your issue been resolved? Is there anything else we can assist you with?';
 
-type SupportDeskTab =
+export type SupportDeskTab =
+  | 'live_support'
   | 'tickets'
   | 'archive'
   | 'unanswered'
@@ -177,6 +178,8 @@ interface CipherCustomerSupportProps {
   seenSupportTicketIds: string[];
   setSeenSupportTicketIds: React.Dispatch<React.SetStateAction<string[]>>;
   adminUid?: string;
+  initialSubTab?: SupportDeskTab;
+  initialSubTabNonce?: number;
 }
 
 function toMs(val: any): number {
@@ -199,7 +202,7 @@ function formatTicketArchiveReason(reason?: string): string {
     case 'customer_confirmed_resolved':
       return 'Customer Confirmed Resolved';
     case 'inactivity_timeout':
-      return '20-Min Inactivity Timeout';
+      return 'Inactivity Timeout';
     case 'post_resolution_timeout':
       return 'Post-Resolution Timeout';
     case 'manual_admin_archive':
@@ -335,58 +338,6 @@ function makeSupportAgentId(name: string): string {
     .replace(/^_+|_+$/g, '')
     .slice(0, 40);
   return `agent_${slug || 'rep'}_${Date.now().toString(36)}`;
-}
-
-async function compressAgentPhotoToJpegBlob(file: File): Promise<{ blob: Blob; previewUrl: string }> {
-  const validation = validateSupportImageFile(file);
-  if (!validation.valid) {
-    throw new Error(validation.error || 'Please choose a valid JPG, PNG, or WebP image (max 15 MB).');
-  }
-  const dataUrl: string = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read selected image file.'));
-    reader.readAsDataURL(file);
-  });
-
-  const img: HTMLImageElement = await new Promise((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Could not decode selected image.'));
-    el.src = dataUrl;
-  });
-
-  const maxDim = 320;
-  let width = img.naturalWidth || img.width || 320;
-  let height = img.naturalHeight || img.height || 320;
-  if (width > height && width > maxDim) {
-    height = Math.max(1, Math.round((height * maxDim) / width));
-    width = maxDim;
-  } else if (height >= width && height > maxDim) {
-    width = Math.max(1, Math.round((width * maxDim) / height));
-    height = maxDim;
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas image processing is unavailable.');
-  ctx.drawImage(img, 0, 0, width, height);
-
-  const blob: Blob = await new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (b) => {
-        if (b) resolve(b);
-        else reject(new Error('Failed to compress agent portrait.'));
-      },
-      'image/jpeg',
-      0.84
-    );
-  });
-
-  const previewUrl = canvas.toDataURL('image/jpeg', 0.84);
-  return { blob, previewUrl };
 }
 
 function renderFormattedPreviewAnswer(text: string, isLight = false): React.ReactNode {
@@ -610,6 +561,11 @@ interface AgentFormState {
   gender: 'female' | 'male' | 'neutral';
   roleTitle: string;
   photoUrl: string;
+  photoDataUrl: string;
+  photoMimeType?: 'image/webp' | 'image/jpeg' | 'image/png';
+  photoWidth?: number;
+  photoHeight?: number;
+  photoByteSize?: number;
   storagePath: string;
   isActive: boolean;
 }
@@ -620,6 +576,7 @@ const EMPTY_AGENT_FORM: AgentFormState = {
   gender: 'female',
   roleTitle: 'Customer Support Specialist',
   photoUrl: '',
+  photoDataUrl: '',
   storagePath: '',
   isActive: true,
 };
@@ -642,10 +599,14 @@ export default function CipherCustomerSupport({
   seenSupportTicketIds,
   setSeenSupportTicketIds,
   adminUid,
+  initialSubTab,
+  initialSubTabNonce,
 }: CipherCustomerSupportProps) {
   const { effectiveTheme } = useTheme();
   const isLight = effectiveTheme === 'light';
-  const [activeTab, setActiveTab] = useState<SupportDeskTab>('tickets');
+  const [activeTab, setActiveTab] = useState<SupportDeskTab>(initialSubTab || 'live_support');
+  const [pendingDeleteTicket, setPendingDeleteTicket] = useState<any | null>(null);
+  const [isDeletingTicket, setIsDeletingTicket] = useState(false);
 
   // --- LIVE TICKET STATES ---
   const [filter, setFilter] = useState<SupportFilterType>('all');
@@ -684,10 +645,17 @@ export default function CipherCustomerSupport({
   >('all');
   const [archiveHasImagesOnly, setArchiveHasImagesOnly] = useState(false);
   const [archiveReasonFilter, setArchiveReasonFilter] = useState<string>('all');
-  const [inactivityTimeoutMinutes, setInactivityTimeoutMinutes] = useState<number>(20);
-  const [inactivityWarningLeadMinutes, setInactivityWarningLeadMinutes] = useState<number>(3);
+  const [inactivityTimeoutMinutes, setInactivityTimeoutMinutes] = useState<number>(5);
+  const [inactivityWarningLeadMinutes, setInactivityWarningLeadMinutes] = useState<number>(10);
   const [inactivityAutoEnabled, setInactivityAutoEnabled] = useState<boolean>(true);
   const [isSavingInactivityConfig, setIsSavingInactivityConfig] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setActiveTab(initialSubTab);
+      setSelectedSupportTicket(null);
+    }
+  }, [initialSubTab, initialSubTabNonce, setSelectedSupportTicket]);
 
   // --- KNOWLEDGE BASE & DYNAMIC CATEGORIES STATES ---
   const [kbEntries, setKbEntries] = useState<SupportKnowledgeEntry[]>([]);
@@ -720,8 +688,8 @@ export default function CipherCustomerSupport({
   const [agentsMetaSeeded, setAgentsMetaSeeded] = useState<boolean | null>(null);
   const [isAgentModalOpen, setIsAgentModalOpen] = useState(false);
   const [agentForm, setAgentForm] = useState<AgentFormState>(EMPTY_AGENT_FORM);
-  const [agentPendingPhotoBlob, setAgentPendingPhotoBlob] = useState<Blob | null>(null);
-  const [agentPendingPhotoPreview, setAgentPendingPhotoPreview] = useState<string>('');
+  const [agentPendingPhoto, setAgentPendingPhoto] = useState<PreparedAgentAvatarData | null>(null);
+  const [isProcessingAgentPhoto, setIsProcessingAgentPhoto] = useState(false);
   const [agentRemoveExistingPhoto, setAgentRemoveExistingPhoto] = useState(false);
   const [agentPhotoError, setAgentPhotoError] = useState<string | null>(null);
   const [isSavingAgent, setIsSavingAgent] = useState(false);
@@ -749,7 +717,21 @@ export default function CipherCustomerSupport({
   const [editingWelcomeId, setEditingWelcomeId] = useState<string | null>(null);
   const [isPublishingWelcome, setIsPublishingWelcome] = useState(false);
 
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true
+  );
+  const [adminViewportBox, setAdminViewportBox] = useState<{
+    height: number | null;
+    offsetTop: number;
+  }>({
+    height: null,
+    offsetTop: 0,
+  });
+
   const transcriptBoxRef = useRef<HTMLDivElement>(null);
+  const adminShouldAutoScrollRef = useRef(true);
   const detailPanelRef = useRef<HTMLDivElement>(null);
   const sessionPopoverRef = useRef<HTMLDivElement>(null);
   const adminFileInputRef = useRef<HTMLInputElement>(null);
@@ -1002,12 +984,19 @@ export default function CipherCustomerSupport({
       (snap) => {
         if (!snap.exists()) return;
         const d = snap.data() as any;
-        const rawTimeout = d.inactivityTimeoutMinutes ?? d.timeoutMinutes;
-        if (typeof rawTimeout === 'number' && Number.isFinite(rawTimeout)) {
-          setInactivityTimeoutMinutes(Math.max(2, Math.min(240, Math.round(rawTimeout))));
-        }
-        if (typeof d.warningLeadMinutes === 'number' && Number.isFinite(d.warningLeadMinutes)) {
-          setInactivityWarningLeadMinutes(Math.max(1, Math.min(15, Math.round(d.warningLeadMinutes))));
+        const isV2 = Number(d.sequenceVersion || 0) >= 2;
+        if (isV2) {
+          const rawReminder = d.inactivityTimeoutMinutes ?? d.reminderDelayMinutes ?? 5;
+          if (typeof rawReminder === 'number' && Number.isFinite(rawReminder)) {
+            setInactivityTimeoutMinutes(Math.max(1, Math.min(60, Math.round(rawReminder))));
+          }
+          const rawCloseAfter = d.closeAfterReminderMinutes ?? d.warningLeadMinutes ?? 10;
+          if (typeof rawCloseAfter === 'number' && Number.isFinite(rawCloseAfter)) {
+            setInactivityWarningLeadMinutes(Math.max(1, Math.min(120, Math.round(rawCloseAfter))));
+          }
+        } else {
+          setInactivityTimeoutMinutes(5);
+          setInactivityWarningLeadMinutes(10);
         }
         const rawEnabled = d.enabled ?? d.autoArchiveEnabled;
         if (typeof rawEnabled === 'boolean') {
@@ -1427,6 +1416,7 @@ export default function CipherCustomerSupport({
 
   // Reset UI states when switching tickets
   useEffect(() => {
+    adminShouldAutoScrollRef.current = true;
     setAvatarLoadFailed(false);
     setShowSessionControls(false);
     setAdminPendingImage((prev) => {
@@ -1437,6 +1427,63 @@ export default function CipherCustomerSupport({
     setAdminImageError(null);
     setAdminLightboxImage(null);
   }, [liveTicket?.id]);
+
+  // Pin mobile admin conversation window inside visualViewport so soft keyboard keeps composer visible
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1024px)') : null;
+    const updateBreakpoint = () => {
+      setIsDesktopViewport(mq ? mq.matches : window.innerWidth >= 1024);
+    };
+    updateBreakpoint();
+    mq?.addEventListener?.('change', updateBreakpoint);
+    window.addEventListener('resize', updateBreakpoint);
+    return () => {
+      mq?.removeEventListener?.('change', updateBreakpoint);
+      window.removeEventListener('resize', updateBreakpoint);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !liveTicket?.id || isDesktopViewport) return;
+
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+      if (vv) {
+        setAdminViewportBox({
+          height: Math.round(vv.height),
+          offsetTop: Math.max(0, Math.round(vv.offsetTop)),
+        });
+      } else {
+        setAdminViewportBox({
+          height: window.innerHeight,
+          offsetTop: 0,
+        });
+      }
+    };
+
+    syncViewport();
+    const rafId = window.requestAnimationFrame(syncViewport);
+    const vv = window.visualViewport;
+    window.addEventListener('resize', syncViewport);
+    if (vv) {
+      vv.addEventListener('resize', syncViewport);
+      vv.addEventListener('scroll', syncViewport);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', syncViewport);
+      if (vv) {
+        vv.removeEventListener('resize', syncViewport);
+        vv.removeEventListener('scroll', syncViewport);
+      }
+    };
+  }, [liveTicket?.id, activeTab, isDesktopViewport]);
 
   // Close session popover when clicking outside
   useEffect(() => {
@@ -1519,13 +1566,20 @@ export default function CipherCustomerSupport({
     return () => unsubscribe();
   }, [liveTicket?.id]);
 
-  // Keep transcript scrolled internally without scrolling the outer admin <main> viewport
+  // Keep transcript scrolled internally without scrolling the outer admin <main> viewport,
+  // while preserving scroll position if the admin scrolled up to read earlier messages.
   useEffect(() => {
     const box = transcriptBoxRef.current;
-    if (box) {
+    if (box && adminShouldAutoScrollRef.current) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [transcript.length, liveTicket?.id, liveTicket?.customerTypingUntilMs, liveTicket?.vaTypingUntilMs]);
+  }, [
+    transcript.length,
+    liveTicket?.id,
+    liveTicket?.customerTypingUntilMs,
+    liveTicket?.vaTypingUntilMs,
+    adminViewportBox.height,
+  ]);
 
   const sortedTickets = useMemo(() => {
     return [...supportTickets].sort((a, b) => {
@@ -1537,13 +1591,22 @@ export default function CipherCustomerSupport({
 
   const activeTickets = useMemo(() => {
     return sortedTickets.filter(
-      (t) => t.status !== 'archived' && t.isArchived !== true
+      (t) =>
+        t.status !== 'archived' &&
+        t.isArchived !== true &&
+        t.status !== 'deleted' &&
+        t.isDeleted !== true
     );
   }, [sortedTickets]);
 
   const archivedTickets = useMemo(() => {
     return sortedTickets
-      .filter((t) => t.status === 'archived' || t.isArchived === true)
+      .filter(
+        (t) =>
+          (t.status === 'archived' || t.isArchived === true) &&
+          t.status !== 'deleted' &&
+          t.isDeleted !== true
+      )
       .sort((a, b) => {
         const aTime = Math.max(toMs(a.archivedAt), Number(a.archivedAtMs || 0), toMs(a.updated_at), toMs(a.created_at));
         const bTime = Math.max(toMs(b.archivedAt), Number(b.archivedAtMs || 0), toMs(b.updated_at), toMs(b.created_at));
@@ -1698,8 +1761,19 @@ export default function CipherCustomerSupport({
       (u) => normalizeUnansweredStatus(u.status) === 'archived'
     ).length;
 
+    const liveSupportCount = activeTickets.filter(
+      (t) =>
+        t.status === 'queued' ||
+        t.handlingMode === 'queued' ||
+        t.status === 'assigned' ||
+        t.handlingMode === 'human' ||
+        t.category === 'live_support' ||
+        Boolean(t.bankTransferRequest)
+    ).length;
+
     return {
       all: activeTickets.length,
+      liveSupport: liveSupportCount,
       archived: archivedTickets.length,
       bank: activeTickets.filter(
         (t) => t.bankTransferRequest || t.category === 'bank_transfer_request'
@@ -1746,6 +1820,21 @@ export default function CipherCustomerSupport({
     activeManagedAgents.length,
     managedAgentsList.length,
   ]);
+
+  const displayedTickets = useMemo(() => {
+    if (activeTab === 'live_support') {
+      return filteredTickets.filter(
+        (t) =>
+          t.status === 'queued' ||
+          t.handlingMode === 'queued' ||
+          t.status === 'assigned' ||
+          t.handlingMode === 'human' ||
+          t.category === 'live_support' ||
+          Boolean(t.bankTransferRequest)
+      );
+    }
+    return filteredTickets;
+  }, [filteredTickets, activeTab]);
 
   const filteredKbEntries = useMemo(() => {
     const q = kbSearch.trim().toLowerCase();
@@ -1915,29 +2004,32 @@ export default function CipherCustomerSupport({
     setSelectedSupportTicket(null);
   };
 
-  const handleToggleVirtualAssistant = async (ticket: any) => {
+  const handleToggleAiAssistant = async (ticket: any) => {
     if (!ticket?.id || isTogglingVa) return;
-    const currentlyPaused = ticket.virtualAssistantPaused === true;
-    const nextPaused = !currentlyPaused;
+    const currentlyEnabled = isConversationAiEnabled(ticket);
+    const nextEnabled = !currentlyEnabled;
     setIsTogglingVa(true);
     try {
-      // Strictly silent takeover/resume: update ONLY ticket control flags,
-      // NEVER write any pause or takeover notice into the chat transcript.
+      // Strictly silent handover/takeover: update ONLY conversation control flags,
+      // NEVER write any status or notification message into the chat transcript.
       await updateDoc(
         doc(db, 'support_tickets', ticket.id),
         sanitizeFirestoreData({
-          virtualAssistantPaused: nextPaused,
+          aiAssistantEnabled: nextEnabled,
+          virtualAssistantPaused: !nextEnabled,
+          aiAssistantUpdatedBy: adminUid || 'CGA Administration',
+          aiAssistantUpdatedAt: serverTimestamp(),
           vaTypingUntilMs: 0,
           updated_at: serverTimestamp(),
         })
       );
       toast.success(
-        nextPaused
-          ? 'Virtual Assistant paused for this conversation. Customer is not notified.'
-          : 'Virtual Assistant resumed for subsequent customer messages.'
+        nextEnabled
+          ? 'AI ASSISTANT turned ON for this conversation.'
+          : 'AI ASSISTANT turned OFF for this conversation (silent handover).'
       );
     } catch (err: any) {
-      toast.error('Failed to update Virtual Assistant state: ' + (err?.message || 'Unknown error'));
+      toast.error('Failed to update AI ASSISTANT state: ' + (err?.message || 'Unknown error'));
     } finally {
       setIsTogglingVa(false);
     }
@@ -1973,12 +2065,13 @@ export default function CipherCustomerSupport({
       ) ||
       null;
 
+    const resolvedMatchedPhoto = resolveAgentPhotoSrc(matchedAgent);
     const alreadySameAgentAssigned =
       ticket.status === 'assigned' &&
       ticket.handlingMode === 'human' &&
       ticket.assignedAgentName === chosenAgent &&
       (ticket.assignedAgentId || '') === (matchedAgent?.id || '') &&
-      (ticket.assignedAgentPhotoUrl || '') === (matchedAgent?.photoUrl || '');
+      (ticket.assignedAgentPhotoUrl || '') === (resolvedMatchedPhoto || '');
 
     if (alreadySameAgentAssigned) {
       toast.info(`${chosenAgent} is already assigned to this conversation.`);
@@ -2000,8 +2093,8 @@ export default function CipherCustomerSupport({
           assignedAgentUid: adminUid || 'support_desk',
           assignedAgentId: matchedAgent?.id ? matchedAgent.id : deleteField(),
           assignedAgentName: chosenAgent,
-          assignedAgentPhotoUrl: matchedAgent?.photoUrl
-            ? matchedAgent.photoUrl
+          assignedAgentPhotoUrl: resolvedMatchedPhoto
+            ? resolvedMatchedPhoto
             : deleteField(),
           assignmentApprovalSeq: nextSeq,
           agentTypingName: chosenAgent,
@@ -2272,8 +2365,66 @@ export default function CipherCustomerSupport({
     }
   };
 
+  const handleConfirmDeleteTicket = async () => {
+    const target = pendingDeleteTicket;
+    if (!target?.id || isDeletingTicket) return;
+    setIsDeletingTicket(true);
+    const nowMs = Date.now();
+    try {
+      await updateDoc(
+        doc(db, 'support_tickets', target.id),
+        sanitizeFirestoreData({
+          status: 'deleted',
+          isDeleted: true,
+          deletedAt: serverTimestamp(),
+          deletedAtMs: nowMs,
+          deletedBy: adminUid || 'CGA Administration',
+          resolutionPromptPending: false,
+          unreadForAdmin: false,
+          unreadForUser: false,
+          agentTypingUntilMs: 0,
+          vaTypingUntilMs: 0,
+          updated_at: serverTimestamp(),
+        })
+      );
+
+      await setDoc(
+        doc(db, 'support_queue', target.id),
+        {
+          ticketId: target.id,
+          ownerUid: target.userId || 'unknown',
+          status: 'resolved',
+          category: target.category || 'live_support',
+          isGuest: Boolean(target.isGuest),
+          queueEntryTime: target.queueEntryTime || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      if (liveTicket?.id === target.id) {
+        setShowSessionControls(false);
+        setSelectedSupportTicket(null);
+      }
+      setPendingDeleteTicket(null);
+      toast.success('Conversation soft-deleted.');
+    } catch (err: any) {
+      toast.error('Failed to delete conversation: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsDeletingTicket(false);
+    }
+  };
+
   const handleSendHoldingReply = async (ticket: any) => {
-    if (!ticket?.id || ticket.status === 'archived' || ticket.isArchived === true || isSendingReply) {
+    if (
+      !ticket?.id ||
+      ticket.status === 'archived' ||
+      ticket.isArchived === true ||
+      ticket.status === 'deleted' ||
+      ticket.isDeleted === true ||
+      ticket.status === 'closed' ||
+      isSendingReply
+    ) {
       return;
     }
     const activeAgentName = resolveActiveAdminAgentIdentity(ticket);
@@ -2286,9 +2437,15 @@ export default function CipherCustomerSupport({
       ) ||
       null;
 
+    adminShouldAutoScrollRef.current = true;
+    const resolvedHoldingPhoto = resolveAgentPhotoSrc(
+      matchedAgent,
+      ticket.assignedAgentPhotoUrl
+    );
+    const nowMs = Date.now();
     setIsSendingReply(true);
     try {
-      const msgId = `hold_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const msgId = `hold_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
       const msgPayload = buildSupportMessageDoc({
         ticketId: ticket.id,
         senderType: 'admin',
@@ -2301,21 +2458,23 @@ export default function CipherCustomerSupport({
 
       await setDoc(doc(db, 'support_tickets', ticket.id, 'messages', msgId), msgPayload);
 
-      // Intentionally DO NOT set bankDetailsProvidedAtMs here so the ticket stays exempt
-      // from the 20-minute inactivity timeout while payment details are prepared.
       await updateDoc(
         doc(db, 'support_tickets', ticket.id),
         sanitizeFirestoreData({
           status: 'assigned',
           handlingMode: 'human',
           assignedAgentUid: adminUid || 'support_desk',
-          assignedAgentId: matchedAgent?.id ? matchedAgent.id : deleteField(),
+          assignedAgentId: matchedAgent?.id || ticket.assignedAgentId || undefined,
           assignedAgentName: activeAgentName,
-          assignedAgentPhotoUrl: matchedAgent?.photoUrl ? matchedAgent.photoUrl : deleteField(),
+          assignedAgentPhotoUrl: resolvedHoldingPhoto || undefined,
           agentTypingName: activeAgentName,
           agentTypingUntilMs: 0,
           lastMessage: HOLDING_QUICK_REPLY_TEXT,
           lastSenderType: 'admin',
+          lastAgentActivityAtMs: nowMs,
+          inactivityWarningSent: false,
+          inactivityWarningSentAtMs: null,
+          inactivityWarningSentForActivityMs: null,
           unreadForAdmin: false,
           unreadForUser: true,
           updated_at: serverTimestamp(),
@@ -2336,7 +2495,7 @@ export default function CipherCustomerSupport({
         { merge: true }
       );
 
-      toast.success('Holding reply sent (session remains protected from inactivity timeout).');
+      toast.success('Holding reply sent.');
     } catch (err: any) {
       toast.error('Failed to send holding message: ' + (err?.message || 'Unknown error'));
     } finally {
@@ -2347,27 +2506,32 @@ export default function CipherCustomerSupport({
   const handleSaveInactivityConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSavingInactivityConfig) return;
-    const safeTimeout = Math.max(2, Math.min(240, Math.round(inactivityTimeoutMinutes || 20)));
-    const safeLead = Math.max(
+    const safeReminder = Math.max(1, Math.min(60, Math.round(inactivityTimeoutMinutes || 5)));
+    const safeCloseAfter = Math.max(
       1,
-      Math.min(Math.min(15, safeTimeout - 1), Math.round(inactivityWarningLeadMinutes || 3))
+      Math.min(120, Math.round(inactivityWarningLeadMinutes || 10))
     );
     setIsSavingInactivityConfig(true);
     try {
       await setDoc(
         doc(db, 'settings', 'support_inactivity_config'),
         {
+          sequenceVersion: 2,
           enabled: inactivityAutoEnabled,
-          inactivityTimeoutMinutes: safeTimeout,
-          warningLeadMinutes: safeLead,
+          inactivityTimeoutMinutes: safeReminder,
+          reminderDelayMinutes: safeReminder,
+          closeAfterReminderMinutes: safeCloseAfter,
+          warningLeadMinutes: safeCloseAfter,
           updatedByName: 'CGA Administration',
           updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
-      setInactivityTimeoutMinutes(safeTimeout);
-      setInactivityWarningLeadMinutes(safeLead);
-      toast.success(`Inactivity policy updated (${safeTimeout}m timeout, ${safeLead}m warning lead).`);
+      setInactivityTimeoutMinutes(safeReminder);
+      setInactivityWarningLeadMinutes(safeCloseAfter);
+      toast.success(
+        `Inactivity policy updated (${safeReminder}m reminder, ${safeCloseAfter}m closure).`
+      );
     } catch (err: any) {
       toast.error('Failed to save inactivity configuration: ' + (err?.message || 'Unknown error'));
     } finally {
@@ -2409,9 +2573,11 @@ export default function CipherCustomerSupport({
     if (
       liveTicket.status === 'closed' ||
       liveTicket.status === 'archived' ||
-      liveTicket.isArchived === true
+      liveTicket.isArchived === true ||
+      liveTicket.status === 'deleted' ||
+      liveTicket.isDeleted === true
     ) {
-      toast.error('This conversation is archived/closed and read-only.');
+      toast.error('This conversation is closed/read-only.');
       return;
     }
 
@@ -2437,6 +2603,7 @@ export default function CipherCustomerSupport({
       null;
 
     const offlineMode = typeof navigator !== 'undefined' && navigator.onLine === false;
+    adminShouldAutoScrollRef.current = true;
     clearAdminTypingSignal(liveTicket.id);
     setReplyText('');
     setAdminImageError(null);
@@ -2494,6 +2661,11 @@ export default function CipherCustomerSupport({
       const isBankTicket = Boolean(
         liveTicket.bankTransferRequest || liveTicket.category === 'bank_transfer_request'
       );
+      const resolvedAdminPhoto = resolveAgentPhotoSrc(
+        matchedAgent,
+        liveTicket.assignedAgentPhotoUrl
+      );
+      const nowMs = Date.now();
 
       const ticketWrite = updateDoc(
         doc(db, 'support_tickets', liveTicket.id),
@@ -2501,23 +2673,23 @@ export default function CipherCustomerSupport({
           status: 'assigned',
           handlingMode: 'human',
           assignedAgentUid: adminUid || 'support_desk',
-          assignedAgentId: matchedAgent?.id ? matchedAgent.id : deleteField(),
+          assignedAgentId: matchedAgent?.id || liveTicket.assignedAgentId || undefined,
           assignedAgentName: activeAgentName,
-          assignedAgentPhotoUrl: matchedAgent?.photoUrl
-            ? matchedAgent.photoUrl
-            : deleteField(),
+          assignedAgentPhotoUrl: resolvedAdminPhoto || undefined,
           agentTypingName: activeAgentName,
           agentTypingUntilMs: 0,
           lastMessage: msgPayload.text,
           lastSenderType: 'admin',
+          lastAgentActivityAtMs: nowMs,
           hasAttachments: liveTicket.hasAttachments || Boolean(uploadedAttachment) || undefined,
           bankDetailsProvidedAtMs:
             isBankTicket && cleanReply !== HOLDING_QUICK_REPLY_TEXT
-              ? liveTicket.bankDetailsProvidedAtMs || Date.now()
+              ? liveTicket.bankDetailsProvidedAtMs || nowMs
               : liveTicket.bankDetailsProvidedAtMs,
           resolutionPromptPending: false,
           inactivityWarningSent: false,
           inactivityWarningSentAtMs: null,
+          inactivityWarningSentForActivityMs: null,
           unreadForAdmin: false,
           unreadForUser: true,
           updated_at: serverTimestamp(),
@@ -2677,8 +2849,8 @@ export default function CipherCustomerSupport({
   // --- SUPPORT AGENT PROFILES & PHOTO UPLOAD HANDLERS ---
   const openCreateAgentModal = () => {
     setAgentForm({ ...EMPTY_AGENT_FORM });
-    setAgentPendingPhotoBlob(null);
-    setAgentPendingPhotoPreview('');
+    setAgentPendingPhoto(null);
+    setIsProcessingAgentPhoto(false);
     setAgentRemoveExistingPhoto(false);
     setAgentPhotoError(null);
     setIsAgentModalOpen(true);
@@ -2691,11 +2863,16 @@ export default function CipherCustomerSupport({
       gender: agent.gender || 'female',
       roleTitle: agent.roleTitle || 'Customer Support Specialist',
       photoUrl: agent.photoUrl || '',
+      photoDataUrl: agent.photoDataUrl || '',
+      photoMimeType: agent.photoMimeType,
+      photoWidth: agent.photoWidth,
+      photoHeight: agent.photoHeight,
+      photoByteSize: agent.photoByteSize,
       storagePath: agent.storagePath || '',
       isActive: agent.isActive !== false,
     });
-    setAgentPendingPhotoBlob(null);
-    setAgentPendingPhotoPreview('');
+    setAgentPendingPhoto(null);
+    setIsProcessingAgentPhoto(false);
     setAgentRemoveExistingPhoto(false);
     setAgentPhotoError(null);
     setIsAgentModalOpen(true);
@@ -2706,21 +2883,23 @@ export default function CipherCustomerSupport({
     e.target.value = '';
     if (!file) return;
     setAgentPhotoError(null);
+    setIsProcessingAgentPhoto(true);
     try {
-      const { blob, previewUrl } = await compressAgentPhotoToJpegBlob(file);
-      setAgentPendingPhotoBlob(blob);
-      setAgentPendingPhotoPreview(previewUrl);
+      const prepared = await prepareAgentProfileDataUrl(file);
+      setAgentPendingPhoto(prepared);
       setAgentRemoveExistingPhoto(false);
     } catch (err: any) {
       const message = err?.message || 'Failed to process agent profile photo.';
       setAgentPhotoError(message);
       toast.error(message);
+    } finally {
+      setIsProcessingAgentPhoto(false);
     }
   };
 
   const handleSaveAgentProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSavingAgent) return;
+    if (isSavingAgent || isProcessingAgentPhoto) return;
 
     const cleanName = agentForm.displayName.trim().slice(0, 80);
     if (!isValidSupportAgentName(cleanName)) {
@@ -2746,28 +2925,37 @@ export default function CipherCustomerSupport({
       const previousAgentName = !isCreate
         ? (supportAgents.find((a) => a.id === targetId)?.displayName || '').trim()
         : '';
-      let finalPhotoUrl = agentRemoveExistingPhoto ? '' : agentForm.photoUrl.trim();
-      let finalStoragePath = agentRemoveExistingPhoto ? '' : agentForm.storagePath.trim();
+
       const oldStoragePathToCleanup =
-        (agentPendingPhotoBlob || agentRemoveExistingPhoto) && agentForm.storagePath
+        (agentPendingPhoto || agentRemoveExistingPhoto) && agentForm.storagePath
           ? agentForm.storagePath
           : '';
 
-      if (agentPendingPhotoBlob) {
-        const nextPath = `support_agents/${targetId}/avatar_${Date.now()}.jpg`;
-        const ref = storageRef(storage, nextPath);
-        await uploadBytes(ref, agentPendingPhotoBlob, {
-          contentType: 'image/jpeg',
-          cacheControl: 'public,max-age=31536000',
-        });
-        finalPhotoUrl = await getDownloadURL(ref);
-        finalStoragePath = nextPath;
+      let nextPhotoDataUrl = agentRemoveExistingPhoto ? '' : agentForm.photoDataUrl.trim();
+      let nextPhotoUrl = agentRemoveExistingPhoto ? '' : agentForm.photoUrl.trim();
+      let nextMimeType = agentRemoveExistingPhoto ? undefined : agentForm.photoMimeType;
+      let nextWidth = agentRemoveExistingPhoto ? undefined : agentForm.photoWidth;
+      let nextHeight = agentRemoveExistingPhoto ? undefined : agentForm.photoHeight;
+      let nextByteSize = agentRemoveExistingPhoto ? undefined : agentForm.photoByteSize;
+      let nextStoragePath = agentRemoveExistingPhoto || agentPendingPhoto ? '' : agentForm.storagePath.trim();
+
+      if (agentPendingPhoto) {
+        nextPhotoDataUrl = agentPendingPhoto.dataUrl;
+        nextPhotoUrl = '';
+        nextMimeType = agentPendingPhoto.mimeType;
+        nextWidth = agentPendingPhoto.width;
+        nextHeight = agentPendingPhoto.height;
+        nextByteSize = agentPendingPhoto.byteSize;
+        nextStoragePath = '';
       }
 
-      if (oldStoragePathToCleanup && oldStoragePathToCleanup !== finalStoragePath) {
-        deleteObject(storageRef(storage, oldStoragePathToCleanup)).catch(() => {});
+      if (oldStoragePathToCleanup) {
+        try {
+          deleteObject(storageRef(storage, oldStoragePathToCleanup)).catch(() => {});
+        } catch {}
       }
 
+      const finalEffectivePhotoUrl = nextPhotoDataUrl || nextPhotoUrl || '';
       const cleanRole = agentForm.roleTitle.trim().slice(0, 120);
 
       if (isCreate) {
@@ -2778,8 +2966,13 @@ export default function CipherCustomerSupport({
             displayName: cleanName,
             gender: agentForm.gender,
             roleTitle: cleanRole || undefined,
-            photoUrl: finalPhotoUrl || undefined,
-            storagePath: finalStoragePath || undefined,
+            photoUrl: nextPhotoUrl || undefined,
+            photoDataUrl: nextPhotoDataUrl || undefined,
+            photoMimeType: nextMimeType,
+            photoWidth: nextWidth,
+            photoHeight: nextHeight,
+            photoByteSize: nextByteSize,
+            photoUpdatedAt: agentPendingPhoto ? serverTimestamp() : undefined,
             isActive: agentForm.isActive,
             updatedByName: 'CGA Administration',
             createdAt: serverTimestamp(),
@@ -2787,16 +2980,29 @@ export default function CipherCustomerSupport({
           })
         );
       } else {
-        await updateDoc(doc(db, 'support_agents', targetId), {
-          displayName: cleanName,
-          gender: agentForm.gender,
-          roleTitle: cleanRole ? cleanRole : deleteField(),
-          photoUrl: finalPhotoUrl ? finalPhotoUrl : deleteField(),
-          storagePath: finalStoragePath ? finalStoragePath : deleteField(),
-          isActive: agentForm.isActive,
-          updatedByName: 'CGA Administration',
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(
+          doc(db, 'support_agents', targetId),
+          sanitizeFirestoreData({
+            displayName: cleanName,
+            gender: agentForm.gender,
+            roleTitle: cleanRole ? cleanRole : deleteField(),
+            photoUrl: nextPhotoUrl ? nextPhotoUrl : deleteField(),
+            photoDataUrl: nextPhotoDataUrl ? nextPhotoDataUrl : deleteField(),
+            photoMimeType: nextMimeType ? nextMimeType : deleteField(),
+            photoWidth: typeof nextWidth === 'number' ? nextWidth : deleteField(),
+            photoHeight: typeof nextHeight === 'number' ? nextHeight : deleteField(),
+            photoByteSize: typeof nextByteSize === 'number' ? nextByteSize : deleteField(),
+            photoUpdatedAt: agentPendingPhoto
+              ? serverTimestamp()
+              : agentRemoveExistingPhoto
+              ? deleteField()
+              : undefined,
+            storagePath: nextStoragePath ? nextStoragePath : deleteField(),
+            isActive: agentForm.isActive,
+            updatedByName: 'CGA Administration',
+            updatedAt: serverTimestamp(),
+          })
+        );
       }
 
       await setDoc(
@@ -2805,7 +3011,7 @@ export default function CipherCustomerSupport({
         { merge: true }
       );
 
-      // Propagate updated displayName & photoUrl immediately to any active assigned tickets
+      // Propagate updated displayName & compressed photo immediately to any active assigned tickets
       const assignedTickets = supportTickets.filter(
         (t) =>
           t.status !== 'closed' &&
@@ -2825,7 +3031,9 @@ export default function CipherCustomerSupport({
               sanitizeFirestoreData({
                 assignedAgentId: targetId,
                 assignedAgentName: cleanName,
-                assignedAgentPhotoUrl: finalPhotoUrl ? finalPhotoUrl : deleteField(),
+                assignedAgentPhotoUrl: finalEffectivePhotoUrl
+                  ? finalEffectivePhotoUrl
+                  : deleteField(),
                 updated_at: serverTimestamp(),
               })
             ).catch(() => {})
@@ -2835,14 +3043,14 @@ export default function CipherCustomerSupport({
 
       setIsAgentModalOpen(false);
       setAgentForm(EMPTY_AGENT_FORM);
-      setAgentPendingPhotoBlob(null);
-      setAgentPendingPhotoPreview('');
+      setAgentPendingPhoto(null);
+      setIsProcessingAgentPhoto(false);
       setAgentRemoveExistingPhoto(false);
       setAgentPhotoError(null);
       toast.success(`Support agent "${cleanName}" saved.`);
     } catch (err: any) {
       const msg = err?.message || 'Unknown error';
-      setAgentPhotoError('Upload/save failed: ' + msg);
+      setAgentPhotoError('Save failed: ' + msg);
       toast.error('Failed to save support agent profile: ' + msg);
     } finally {
       setIsSavingAgent(false);
@@ -3790,9 +3998,16 @@ export default function CipherCustomerSupport({
     liveTicket.assignedAgentName === resolvedSelectedAgentName;
 
   const isInDedicatedConversation =
-    (activeTab === 'tickets' || activeTab === 'archive') && Boolean(liveTicket);
+    (activeTab === 'live_support' || activeTab === 'tickets' || activeTab === 'archive') &&
+    Boolean(liveTicket);
+  const isDeletedLiveTicket = Boolean(
+    liveTicket && (liveTicket.status === 'deleted' || liveTicket.isDeleted === true)
+  );
   const isReadOnlyArchived = Boolean(
-    liveTicket && (liveTicket.status === 'archived' || liveTicket.isArchived === true)
+    liveTicket &&
+      (liveTicket.status === 'archived' ||
+        liveTicket.isArchived === true ||
+        isDeletedLiveTicket)
   );
   const liveCustomerDisplayName = liveTicket
     ? liveTicket.name ||
@@ -3805,13 +4020,13 @@ export default function CipherCustomerSupport({
     ? getCustomerAvatarUrl(liveTicket, matchedUserProfile)
     : '';
   const liveRowStatus = liveTicket ? getTicketRowStatus(liveTicket, isLight) : null;
-  const isVaPaused = liveTicket?.virtualAssistantPaused === true;
+  const isAiAssistantEnabled = isConversationAiEnabled(liveTicket);
   const isCustomerTypingLive =
     Boolean(liveTicket) &&
     Number(liveTicket.customerTypingUntilMs || 0) > adminTypingClockNow;
   const isVaTypingLive =
     Boolean(liveTicket) &&
-    !isVaPaused &&
+    isAiAssistantEnabled &&
     Number(liveTicket.vaTypingUntilMs || 0) > adminTypingClockNow;
 
   return (
@@ -3905,13 +4120,55 @@ export default function CipherCustomerSupport({
             </div>
           </div>
 
-          {/* Primary View Switcher */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* Horizontal 7-Tab Sub-Navigation Scoped to Customer Support */}
+          <nav
+            aria-label="Customer Support Sections"
+            data-testid="support-subnav-tabs"
+            className="flex items-center gap-2 overflow-x-auto pb-1.5 scrollbar-none -mx-1 px-1"
+          >
             <button
               type="button"
-              onClick={() => setActiveTab('tickets')}
+              data-testid="tab-live-support"
+              onClick={() => {
+                setSelectedSupportTicket(null);
+                setActiveTab('live_support');
+              }}
               className={cn(
-                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border',
+                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border whitespace-nowrap shrink-0',
+                activeTab === 'live_support'
+                  ? 'bg-[#009e42] text-[#ffffff] border-[#009e42] shadow-sm'
+                  : isLight
+                  ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                  : 'bg-white/5 text-white/75 border-white/10 hover:bg-white/10 hover:text-white'
+              )}
+            >
+              <Headset size={15} />
+              <span>Live Support</span>
+              {counts.liveSupport > 0 && (
+                <span
+                  className={cn(
+                    'px-2 py-0.5 rounded-full text-[10px] font-mono',
+                    activeTab === 'live_support'
+                      ? 'bg-black/25 text-[#ffffff]'
+                      : isLight
+                      ? 'bg-slate-100 text-slate-700'
+                      : 'bg-black/25'
+                  )}
+                >
+                  {counts.liveSupport}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="tab-ticket"
+              onClick={() => {
+                setSelectedSupportTicket(null);
+                setActiveTab('tickets');
+              }}
+              className={cn(
+                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border whitespace-nowrap shrink-0',
                 activeTab === 'tickets'
                   ? 'bg-[#009e42] text-[#ffffff] border-[#009e42] shadow-sm'
                   : isLight
@@ -3920,8 +4177,8 @@ export default function CipherCustomerSupport({
               )}
             >
               <MessageSquare size={15} />
-              <span>Live Support & Tickets</span>
-              {counts.queued + counts.active > 0 && (
+              <span>Ticket</span>
+              {counts.all > 0 && (
                 <span
                   className={cn(
                     'px-2 py-0.5 rounded-full text-[10px] font-mono',
@@ -3932,7 +4189,7 @@ export default function CipherCustomerSupport({
                       : 'bg-black/25'
                   )}
                 >
-                  {counts.queued + counts.active}
+                  {counts.all}
                 </span>
               )}
             </button>
@@ -3945,7 +4202,7 @@ export default function CipherCustomerSupport({
                 setActiveTab('archive');
               }}
               className={cn(
-                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border',
+                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border whitespace-nowrap shrink-0',
                 activeTab === 'archive'
                   ? 'bg-[#009e42] text-[#ffffff] border-[#009e42] shadow-sm'
                   : isLight
@@ -3973,7 +4230,7 @@ export default function CipherCustomerSupport({
               type="button"
               onClick={() => setActiveTab('unanswered')}
               className={cn(
-                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border',
+                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border whitespace-nowrap shrink-0',
                 activeTab === 'unanswered'
                   ? 'bg-[#009e42] text-[#ffffff] border-[#009e42] shadow-sm'
                   : isLight
@@ -3994,7 +4251,7 @@ export default function CipherCustomerSupport({
               type="button"
               onClick={() => setActiveTab('knowledge_base')}
               className={cn(
-                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border',
+                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border whitespace-nowrap shrink-0',
                 activeTab === 'knowledge_base'
                   ? 'bg-[#009e42] text-[#ffffff] border-[#009e42] shadow-sm'
                   : isLight
@@ -4022,7 +4279,7 @@ export default function CipherCustomerSupport({
               type="button"
               onClick={() => setActiveTab('welcome_questions')}
               className={cn(
-                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border',
+                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border whitespace-nowrap shrink-0',
                 activeTab === 'welcome_questions'
                   ? 'bg-[#009e42] text-[#ffffff] border-[#009e42] shadow-sm'
                   : isLight
@@ -4051,7 +4308,7 @@ export default function CipherCustomerSupport({
               data-testid="tab-support-agents"
               onClick={() => setActiveTab('agents')}
               className={cn(
-                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border',
+                'px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border whitespace-nowrap shrink-0',
                 activeTab === 'agents'
                   ? 'bg-[#009e42] text-[#ffffff] border-[#009e42] shadow-sm'
                   : isLight
@@ -4074,12 +4331,12 @@ export default function CipherCustomerSupport({
                 {counts.agentsActive}
               </span>
             </button>
-          </div>
+          </nav>
         </>
       )}
 
-      {/* ================= TAB 1: LIVE SUPPORT & TICKETS ================= */}
-      {activeTab === 'tickets' && !liveTicket && (
+      {/* ================= TAB 1: LIVE SUPPORT & TICKET ================= */}
+      {(activeTab === 'live_support' || activeTab === 'tickets') && !liveTicket && (
         <div className="space-y-4">
           {/* Filters & Search Bar */}
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
@@ -4156,7 +4413,7 @@ export default function CipherCustomerSupport({
           </div>
 
           {/* Minimalist Horizontal Conversation List */}
-          {filteredTickets.length === 0 ? (
+          {displayedTickets.length === 0 ? (
             <div
               className={cn(
                 'p-14 text-center border border-dashed rounded-[24px]',
@@ -4178,7 +4435,7 @@ export default function CipherCustomerSupport({
                   : 'border-white/10 bg-white/[0.02] divide-white/10'
               )}
             >
-              {filteredTickets.map((ticket) => {
+              {displayedTickets.map((ticket) => {
                 const displayName =
                   ticket.name ||
                   ticket.guestName ||
@@ -4197,13 +4454,20 @@ export default function CipherCustomerSupport({
                     (ticket.status === 'open' || ticket.status === 'queued'));
 
                 return (
-                  <button
+                  <div
                     key={ticket.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     data-testid={`conversation-row-${ticket.id}`}
                     onClick={() => handleSelectTicket(ticket)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSelectTicket(ticket);
+                      }
+                    }}
                     className={cn(
-                      'w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 transition-colors cursor-pointer text-left',
+                      'w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer text-left',
                       isLight ? 'hover:bg-slate-50' : 'hover:bg-white/[0.05]'
                     )}
                   >
@@ -4276,10 +4540,30 @@ export default function CipherCustomerSupport({
                       )}
                     </div>
 
-                    <span className="text-xs font-bold text-[#009e42] shrink-0">
-                      Open
-                    </span>
-                  </button>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-xs font-bold text-[#009e42]">
+                        Open
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`admin-delete-ticket-btn-${ticket.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingDeleteTicket(ticket);
+                        }}
+                        title="Delete chat"
+                        aria-label="Delete chat"
+                        className={cn(
+                          'p-1.5 rounded-lg border transition-colors cursor-pointer',
+                          isLight
+                            ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-600'
+                            : 'bg-rose-500/10 hover:bg-rose-500/25 border-rose-500/25 text-rose-300'
+                        )}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -4300,10 +4584,10 @@ export default function CipherCustomerSupport({
           >
             <div className="space-y-0.5">
               <h4 className="text-xs font-black uppercase tracking-wider text-[#009e42] flex items-center gap-1.5">
-                <Clock size={14} /> Customer Inactivity Auto-Archive Policy
+                <Clock size={14} /> Customer Inactivity Auto-Closure Policy
               </h4>
               <p className={cn('text-[11px]', isLight ? 'text-slate-600' : 'text-white/65')}>
-                Automatically warns inactive customers prior to archiving resolved/answered sessions. Conversations awaiting payment details, payment verification, or admin action are exempt.
+                Sends one check-in reminder after an agent replies without customer response (default 5 min), then closes the conversation 10 minutes after the reminder if still unanswered.
               </p>
             </div>
 
@@ -4329,13 +4613,13 @@ export default function CipherCustomerSupport({
                   isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/75 bg-black/40 border-white/15'
                 )}
               >
-                <span>Timeout (min):</span>
+                <span>Reminder (min):</span>
                 <input
                   type="number"
-                  min={2}
-                  max={240}
+                  min={1}
+                  max={60}
                   value={inactivityTimeoutMinutes}
-                  onChange={(e) => setInactivityTimeoutMinutes(Number(e.target.value) || 20)}
+                  onChange={(e) => setInactivityTimeoutMinutes(Number(e.target.value) || 5)}
                   className={cn(
                     'w-14 bg-transparent font-mono font-bold outline-none text-right',
                     isLight ? 'text-slate-900' : 'text-white'
@@ -4349,13 +4633,13 @@ export default function CipherCustomerSupport({
                   isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/75 bg-black/40 border-white/15'
                 )}
               >
-                <span>Warning Lead (min):</span>
+                <span>Close After Reminder (min):</span>
                 <input
                   type="number"
                   min={1}
-                  max={15}
+                  max={120}
                   value={inactivityWarningLeadMinutes}
-                  onChange={(e) => setInactivityWarningLeadMinutes(Number(e.target.value) || 3)}
+                  onChange={(e) => setInactivityWarningLeadMinutes(Number(e.target.value) || 10)}
                   className={cn(
                     'w-12 bg-transparent font-mono font-bold outline-none text-right',
                     isLight ? 'text-slate-900' : 'text-white'
@@ -4603,17 +4887,25 @@ export default function CipherCustomerSupport({
           ref={detailPanelRef}
           aria-label="Live Support Conversation"
           data-testid="admin-dedicated-conversation-view"
+          style={
+            !isDesktopViewport
+              ? {
+                  top: `${adminViewportBox.offsetTop}px`,
+                  height: adminViewportBox.height ? `${adminViewportBox.height}px` : '100dvh',
+                }
+              : undefined
+          }
           className={cn(
-            'w-full h-[calc(100dvh-10.5rem)] min-h-[520px] flex flex-col rounded-[28px] border overflow-hidden transition-colors',
+            'fixed inset-x-0 z-[120] w-full flex flex-col overflow-hidden transition-colors lg:static lg:inset-auto lg:z-auto lg:h-[calc(100dvh-10.5rem)] lg:min-h-[520px] lg:rounded-[28px] lg:border',
             isLight
-              ? 'border-slate-200 bg-white shadow-xl'
-              : 'border-white/10 bg-[#0b0e14] shadow-2xl'
+              ? 'bg-white lg:border-slate-200 lg:shadow-xl'
+              : 'bg-[#0b0e14] lg:border-white/10 lg:shadow-2xl'
           )}
         >
           {/* SECTION 1: HEADER */}
           <header
             className={cn(
-              'relative px-4 sm:px-6 py-3.5 border-b flex items-center justify-between gap-3 shrink-0 transition-colors',
+              'relative px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top,0px))] lg:pt-3.5 pb-3.5 border-b flex items-center justify-between gap-2.5 sm:gap-3 shrink-0 transition-colors',
               isLight
                 ? 'bg-gradient-to-r from-white via-[#f3fbf6] to-slate-50 text-slate-900 border-slate-200'
                 : 'bg-gradient-to-r from-[#07160d] via-[#0c2617] to-[#07160d] text-white border-emerald-500/20'
@@ -4752,31 +5044,41 @@ export default function CipherCustomerSupport({
 
                   <button
                     type="button"
-                    onClick={() => handleToggleVirtualAssistant(liveTicket)}
+                    role="switch"
+                    aria-checked={isAiAssistantEnabled}
+                    onClick={() => handleToggleAiAssistant(liveTicket)}
                     disabled={isTogglingVa || liveTicket.status === 'closed'}
                     data-testid="admin-va-toggle-btn"
                     title={
-                      isVaPaused
-                        ? 'Resume automated Virtual Assistant responses for future customer messages'
-                        : 'Pause automated Virtual Assistant responses silently (customer is not notified)'
+                      isAiAssistantEnabled
+                        ? 'AI Assistant is ON — click to silently turn OFF automated AI replies for this conversation'
+                        : 'AI Assistant is OFF — click to silently turn ON automated AI replies for this conversation'
                     }
                     className={cn(
-                      'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-45',
-                      isVaPaused
+                      'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold border transition-colors cursor-pointer disabled:opacity-45 shrink-0',
+                      isAiAssistantEnabled
                         ? isLight
-                          ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
-                          : 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                          : 'bg-[#009e42]/25 border-emerald-400/40 text-emerald-200 hover:bg-[#009e42]/40'
                         : isLight
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                        : 'bg-[#009e42]/25 border-emerald-400/40 text-emerald-200 hover:bg-[#009e42]/40'
+                        ? 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100'
+                        : 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/25'
                     )}
                   >
-                    {isVaPaused ? <PauseCircle size={15} /> : <PlayCircle size={15} />}
-                    <span className="hidden md:inline">
-                      {isVaPaused ? 'Virtual Assistant Paused' : 'Virtual Assistant Active'}
-                    </span>
-                    <span className="md:hidden">
-                      {isVaPaused ? 'VA Paused' : 'VA Active'}
+                    <Bot size={14} className="shrink-0" />
+                    <span className="tracking-wider uppercase font-black">AI ASSISTANT</span>
+                    <span
+                      data-testid="admin-ai-assistant-state"
+                      className={cn(
+                        'px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black uppercase tracking-wider leading-none',
+                        isAiAssistantEnabled
+                          ? 'bg-[#009e42] text-[#ffffff]'
+                          : isLight
+                          ? 'bg-rose-600 text-[#ffffff]'
+                          : 'bg-rose-500 text-[#ffffff]'
+                      )}
+                    >
+                      {isAiAssistantEnabled ? 'ON' : 'OFF'}
                     </span>
                   </button>
                 </>
@@ -4855,9 +5157,9 @@ export default function CipherCustomerSupport({
                         </span>
                         {liveAssignedValidAgent && (
                           <span className={cn('text-[10px] font-bold flex items-center gap-1.5', isLight ? 'text-blue-600' : 'text-blue-300')}>
-                            {(matchedAssignedAgentProfile?.photoUrl || liveTicket.assignedAgentPhotoUrl) && (
+                            {resolveAgentPhotoSrc(matchedAssignedAgentProfile, liveTicket.assignedAgentPhotoUrl) && (
                               <img
-                                src={matchedAssignedAgentProfile?.photoUrl || liveTicket.assignedAgentPhotoUrl}
+                                src={resolveAgentPhotoSrc(matchedAssignedAgentProfile, liveTicket.assignedAgentPhotoUrl)}
                                 alt={liveAssignedValidAgent}
                                 className={cn('w-4 h-4 rounded-full object-cover border', isLight ? 'border-slate-300' : 'border-white/25')}
                                 referrerPolicy="no-referrer"
@@ -4876,9 +5178,9 @@ export default function CipherCustomerSupport({
                               isLight ? 'border-slate-200 bg-slate-100' : 'border-white/20 bg-white/10'
                             )}
                           >
-                            {selectedAgentProfilePreview.photoUrl ? (
+                            {resolveAgentPhotoSrc(selectedAgentProfilePreview) ? (
                               <img
-                                src={selectedAgentProfilePreview.photoUrl}
+                                src={resolveAgentPhotoSrc(selectedAgentProfilePreview)}
                                 alt={selectedAgentProfilePreview.displayName}
                                 className="w-full h-full object-cover"
                                 referrerPolicy="no-referrer"
@@ -4897,7 +5199,7 @@ export default function CipherCustomerSupport({
                           onChange={(e) => setSelectedAgentOption(e.target.value)}
                           disabled={liveTicket.status === 'closed' || isReadOnlyArchived || isAssigningAgent}
                           className={cn(
-                            'flex-1 border rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:border-[#009e42]',
+                            'flex-1 border rounded-xl px-3 py-2 text-[16px] lg:text-xs font-semibold outline-none focus:border-[#009e42]',
                             isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-white/5 border-white/15 text-white'
                           )}
                         >
@@ -4909,7 +5211,7 @@ export default function CipherCustomerSupport({
                                 .map((agent) => (
                                   <option key={agent.id} value={agent.displayName}>
                                     {agent.displayName}
-                                    {agent.photoUrl ? ' • Photo Set' : ''}
+                                    {resolveAgentPhotoSrc(agent) ? ' • Photo Set' : ''}
                                   </option>
                                 ))}
                             </optgroup>
@@ -4921,7 +5223,7 @@ export default function CipherCustomerSupport({
                                 .map((agent) => (
                                   <option key={agent.id} value={agent.displayName}>
                                     {agent.displayName}
-                                    {agent.photoUrl ? ' • Photo Set' : ''}
+                                    {resolveAgentPhotoSrc(agent) ? ' • Photo Set' : ''}
                                   </option>
                                 ))}
                             </optgroup>
@@ -4933,7 +5235,7 @@ export default function CipherCustomerSupport({
                                 .map((agent) => (
                                   <option key={agent.id} value={agent.displayName}>
                                     {agent.displayName}
-                                    {agent.photoUrl ? ' • Photo Set' : ''}
+                                    {resolveAgentPhotoSrc(agent) ? ' • Photo Set' : ''}
                                   </option>
                                 ))}
                             </optgroup>
@@ -4950,7 +5252,7 @@ export default function CipherCustomerSupport({
                           disabled={liveTicket.status === 'closed' || isReadOnlyArchived || isAssigningAgent}
                           placeholder="Enter support agent display name..."
                           className={cn(
-                            'w-full border rounded-xl px-3 py-2 text-xs outline-none focus:border-[#009e42]',
+                            'w-full border rounded-xl px-3 py-2 text-[16px] lg:text-xs outline-none focus:border-[#009e42]',
                             isLight
                               ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400'
                               : 'bg-white/5 border-white/15 text-white placeholder:text-white/35'
@@ -5082,6 +5384,24 @@ export default function CipherCustomerSupport({
                           <Bot size={13} /> Auto Support
                         </button>
                       )}
+                      {!isDeletedLiveTicket && (
+                        <button
+                          type="button"
+                          data-testid="admin-popover-delete-chat-btn"
+                          onClick={() => {
+                            setShowSessionControls(false);
+                            setPendingDeleteTicket(liveTicket);
+                          }}
+                          className={cn(
+                            'col-span-2 px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer',
+                            isLight
+                              ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+                              : 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-300'
+                          )}
+                        >
+                          <Trash2 size={13} /> Delete Chat
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -5092,9 +5412,14 @@ export default function CipherCustomerSupport({
           {/* SECTION 2: CONVERSATION MESSAGES */}
           <div
             ref={transcriptBoxRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              adminShouldAutoScrollRef.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            }}
             data-testid="admin-conversation-messages"
             className={cn(
-              'flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-3.5 transition-colors',
+              'flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-3.5 transition-colors',
               isLight ? 'bg-slate-50/85' : 'bg-[#070a0f]'
             )}
           >
@@ -5231,9 +5556,9 @@ export default function CipherCustomerSupport({
                     >
                       {isAdmin ? (
                         <>
-                          {(matchedAssignedAgentProfile?.photoUrl || liveTicket.assignedAgentPhotoUrl) ? (
+                          {resolveAgentPhotoSrc(matchedAssignedAgentProfile, liveTicket.assignedAgentPhotoUrl) ? (
                             <img
-                              src={matchedAssignedAgentProfile?.photoUrl || liveTicket.assignedAgentPhotoUrl}
+                              src={resolveAgentPhotoSrc(matchedAssignedAgentProfile, liveTicket.assignedAgentPhotoUrl)}
                               alt={displayAdminSender}
                               className="w-4 h-4 rounded-full object-cover border border-blue-400/50"
                               referrerPolicy="no-referrer"
@@ -5383,7 +5708,7 @@ export default function CipherCustomerSupport({
           {/* SECTION 3: QUICK ACTIONS + MESSAGE COMPOSER */}
           <footer
             className={cn(
-              'p-3 sm:p-4 border-t shrink-0 space-y-2.5 transition-colors',
+              'p-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom,0px))] sm:p-4 border-t shrink-0 space-y-2.5 max-w-full overflow-hidden transition-colors',
               isLight ? 'bg-white border-slate-200' : 'bg-[#0b0e14] border-white/10'
             )}
           >
@@ -5397,15 +5722,19 @@ export default function CipherCustomerSupport({
                 )}
               >
                 <span>
-                  This archived conversation is read-only. Reopen it to send replies or request updates.
+                  {isDeletedLiveTicket
+                    ? 'This conversation has been deleted and is read-only.'
+                    : 'This archived conversation is read-only. Reopen it to send replies or request updates.'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleReopenArchivedConversation(liveTicket)}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
-                >
-                  <RotateCcw size={12} /> Reopen Conversation
-                </button>
+                {!isDeletedLiveTicket && (
+                  <button
+                    type="button"
+                    onClick={() => handleReopenArchivedConversation(liveTicket)}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
+                  >
+                    <RotateCcw size={12} /> Reopen Conversation
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -5453,7 +5782,7 @@ export default function CipherCustomerSupport({
                   </div>
 
                   <span className={cn('text-[10px] hidden md:inline', isLight ? 'text-slate-500' : 'text-white/45')}>
-                    Holding reply keeps 20m inactivity timer paused while preparing payment details.
+                    Holding reply keeps customer updated while payment details are prepared.
                   </span>
                 </div>
 
@@ -5523,7 +5852,7 @@ export default function CipherCustomerSupport({
                   </div>
                 )}
 
-                <form onSubmit={handleSendAdminReply} className="flex items-center gap-2">
+                <form onSubmit={handleSendAdminReply} className="flex items-center gap-1.5 sm:gap-2 w-full max-w-full">
                   <input
                     ref={adminFileInputRef}
                     type="file"
@@ -5537,7 +5866,7 @@ export default function CipherCustomerSupport({
                     onClick={() => adminFileInputRef.current?.click()}
                     disabled={liveTicket.status === 'closed' || isSendingReply}
                     className={cn(
-                      'w-11 h-11 rounded-2xl border flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors',
+                      'w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl border flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors',
                       isLight
                         ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700 hover:text-[#009e42]'
                         : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-white/80 hover:text-emerald-300'
@@ -5545,7 +5874,7 @@ export default function CipherCustomerSupport({
                     title="Attach JPG, PNG, or WebP image"
                     aria-label="Attach image"
                   >
-                    <Paperclip size={17} />
+                    <Paperclip size={16} />
                   </button>
 
                   <input
@@ -5561,15 +5890,11 @@ export default function CipherCustomerSupport({
                     disabled={liveTicket.status === 'closed'}
                     placeholder={
                       liveTicket.status === 'closed'
-                        ? 'Conversation is closed (read-only history)...'
-                        : liveAssignedValidAgent
-                        ? `Reply as ${liveAssignedValidAgent}...`
-                        : isValidSupportAgentName(resolvedSelectedAgentName)
-                        ? `Reply as ${resolvedSelectedAgentName}...`
-                        : 'Assign an agent in top-right or select an agent name to reply...'
+                        ? 'Conversation is closed'
+                        : 'Message'
                     }
                     className={cn(
-                      'flex-1 border rounded-2xl px-4 py-3 text-base lg:text-sm outline-none focus:border-[#009e42] disabled:opacity-50',
+                      'flex-1 min-w-0 w-0 border rounded-xl sm:rounded-2xl px-3 sm:px-4 py-2 sm:py-3 text-[16px] lg:text-sm outline-none focus:border-[#009e42] disabled:opacity-50',
                       isLight
                         ? 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400'
                         : 'bg-white/[0.06] border-white/15 text-white placeholder:text-white/35'
@@ -5583,7 +5908,7 @@ export default function CipherCustomerSupport({
                       (!replyText.trim() && !adminPendingImage) ||
                       isSendingReply
                     }
-                    className="w-11 h-11 sm:w-auto sm:px-5 rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-40 text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-colors"
+                    className="w-9 h-9 sm:w-auto sm:h-11 sm:px-5 rounded-xl sm:rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-40 text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-colors"
                     aria-label="Send Reply"
                   >
                     <Send size={16} />
@@ -7026,9 +7351,9 @@ export default function CipherCustomerSupport({
                         isLight ? 'border-slate-200 bg-slate-100' : 'border-white/20 bg-white/10'
                       )}
                     >
-                      {agent.photoUrl ? (
+                      {resolveAgentPhotoSrc(agent) ? (
                         <img
-                          src={agent.photoUrl}
+                          src={resolveAgentPhotoSrc(agent)}
                           alt={agent.displayName}
                           className="w-full h-full object-cover"
                           referrerPolicy="no-referrer"
@@ -7067,7 +7392,7 @@ export default function CipherCustomerSupport({
 
                       <p className={cn('text-[10px] uppercase tracking-wider font-bold', isLight ? 'text-slate-500' : 'text-white/45')}>
                         {agent.gender || 'neutral'} •{' '}
-                        {agent.photoUrl ? 'Custom Photo Uploaded' : 'Initials Avatar'}
+                        {resolveAgentPhotoSrc(agent) ? 'Custom Photo Uploaded' : 'Initials Avatar'}
                       </p>
                     </div>
                   </div>
@@ -7194,15 +7519,15 @@ export default function CipherCustomerSupport({
                   isLight ? 'border-slate-200 bg-white' : 'border-white/20 bg-white/10'
                 )}
               >
-                {agentPendingPhotoPreview ? (
+                {agentPendingPhoto?.dataUrl ? (
                   <img
-                    src={agentPendingPhotoPreview}
+                    src={agentPendingPhoto.dataUrl}
                     alt="Preview"
                     className="w-full h-full object-cover"
                   />
-                ) : !agentRemoveExistingPhoto && agentForm.photoUrl ? (
+                ) : !agentRemoveExistingPhoto && resolveAgentPhotoSrc(agentForm) ? (
                   <img
-                    src={agentForm.photoUrl}
+                    src={resolveAgentPhotoSrc(agentForm)}
                     alt={agentForm.displayName || 'Agent'}
                     className="w-full h-full object-cover"
                     referrerPolicy="no-referrer"
@@ -7217,12 +7542,13 @@ export default function CipherCustomerSupport({
                   Agent Profile Photograph
                 </p>
                 <p className={cn('text-[11px]', isLight ? 'text-slate-600' : 'text-white/55')}>
-                  Accepts JPG, PNG, or WebP. Automatically compressed and saved permanently to Firebase Storage for live customer chat avatars.
+                  Accepts JPG, PNG, or WebP. Automatically compressed to a lightweight Base64 WebP/JPEG image and saved directly in Firestore for instant live chat avatars.
                 </p>
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                   <label
                     className={cn(
                       'px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer border',
+                      isProcessingAgentPhoto && 'opacity-60 pointer-events-none',
                       isLight
                         ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-800'
                         : 'bg-white/10 hover:bg-white/20 border-transparent text-white'
@@ -7230,29 +7556,32 @@ export default function CipherCustomerSupport({
                   >
                     <Upload size={12} />
                     <span>
-                      {agentPendingPhotoPreview || (!agentRemoveExistingPhoto && agentForm.photoUrl)
+                      {isProcessingAgentPhoto
+                        ? 'Optimizing...'
+                        : agentPendingPhoto?.dataUrl || (!agentRemoveExistingPhoto && resolveAgentPhotoSrc(agentForm))
                         ? 'Replace Photo'
                         : 'Upload Photo'}
                     </span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
+                      disabled={isProcessingAgentPhoto || isSavingAgent}
                       onChange={handleAgentPhotoSelect}
                       className="hidden"
                     />
                   </label>
 
-                  {(agentPendingPhotoPreview || (!agentRemoveExistingPhoto && agentForm.photoUrl)) && (
+                  {(agentPendingPhoto?.dataUrl || (!agentRemoveExistingPhoto && resolveAgentPhotoSrc(agentForm))) && (
                     <button
                       type="button"
+                      disabled={isProcessingAgentPhoto || isSavingAgent}
                       onClick={() => {
-                        setAgentPendingPhotoBlob(null);
-                        setAgentPendingPhotoPreview('');
+                        setAgentPendingPhoto(null);
                         setAgentRemoveExistingPhoto(true);
                         setAgentPhotoError(null);
                       }}
                       className={cn(
-                        'px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer',
+                        'px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer disabled:opacity-50',
                         isLight
                           ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
                           : 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-300'
@@ -7299,7 +7628,7 @@ export default function CipherCustomerSupport({
                   }
                   placeholder="e.g. Sarah"
                   className={cn(
-                    'w-full border rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-[#009e42]',
+                    'w-full border rounded-xl px-3.5 py-2.5 text-[16px] lg:text-xs outline-none focus:border-[#009e42]',
                     isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                   )}
                 />
@@ -7319,7 +7648,7 @@ export default function CipherCustomerSupport({
                     }))
                   }
                   className={cn(
-                    'w-full border rounded-xl px-3 py-2.5 text-xs outline-none focus:border-[#009e42]',
+                    'w-full border rounded-xl px-3 py-2.5 text-[16px] lg:text-xs outline-none focus:border-[#009e42]',
                     isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                   )}
                 >
@@ -7342,7 +7671,7 @@ export default function CipherCustomerSupport({
                 }
                 placeholder="e.g. Senior Support Specialist"
                 className={cn(
-                  'w-full border rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-[#009e42]',
+                  'w-full border rounded-xl px-3.5 py-2.5 text-[16px] lg:text-xs outline-none focus:border-[#009e42]',
                   isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-black/40 border-white/15 text-white'
                 )}
               />
@@ -7373,10 +7702,14 @@ export default function CipherCustomerSupport({
               </button>
               <button
                 type="submit"
-                disabled={isSavingAgent || !agentForm.displayName.trim()}
+                disabled={isSavingAgent || isProcessingAgentPhoto || !agentForm.displayName.trim()}
                 className="px-5 py-2.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-50 text-[#ffffff] text-xs font-black uppercase tracking-wider cursor-pointer"
               >
-                {isSavingAgent ? 'Saving...' : 'Save Agent Profile'}
+                {isProcessingAgentPhoto
+                  ? 'Optimizing Photo...'
+                  : isSavingAgent
+                  ? 'Saving...'
+                  : 'Save Agent Profile'}
               </button>
             </div>
           </form>
@@ -8403,6 +8736,65 @@ export default function CipherCustomerSupport({
                 className="max-h-[75vh] w-auto object-contain rounded-xl"
                 referrerPolicy="no-referrer"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= SOFT-DELETE CHAT CONFIRMATION MODAL ================= */}
+      {pendingDeleteTicket && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="admin-delete-chat-modal"
+          onClick={() => !isDeletingTicket && setPendingDeleteTicket(null)}
+          className={cn(
+            'fixed inset-0 z-[200] backdrop-blur-sm flex items-center justify-center p-4',
+            isLight ? 'bg-slate-900/50' : 'bg-black/80'
+          )}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={cn(
+              'w-full max-w-md rounded-3xl border p-6 shadow-2xl space-y-4',
+              isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#0d1118] border-white/15 text-white'
+            )}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0 text-rose-500">
+                <Trash2 size={18} />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h4 className="text-sm font-black uppercase tracking-wider text-rose-500">
+                  Delete Support Conversation?
+                </h4>
+                <p className={cn('text-xs leading-relaxed', isLight ? 'text-slate-600' : 'text-white/70')}>
+                  This removes the conversation from active admin support lists and restricts the customer from viewing messages or sending replies while preserving audit records in the database.
+                </p>
+              </div>
+            </div>
+
+            <div className={cn('flex items-center justify-end gap-2 pt-2 border-t', isLight ? 'border-slate-200' : 'border-white/10')}>
+              <button
+                type="button"
+                disabled={isDeletingTicket}
+                onClick={() => setPendingDeleteTicket(null)}
+                className={cn(
+                  'px-4 py-2 rounded-xl text-xs font-bold cursor-pointer border',
+                  isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700' : 'bg-white/10 hover:bg-white/20 border-white/10 text-white'
+                )}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingTicket}
+                data-testid="confirm-delete-chat-btn"
+                onClick={handleConfirmDeleteTicket}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-[#ffffff] text-xs font-black uppercase tracking-wider cursor-pointer"
+              >
+                {isDeletingTicket ? 'Deleting...' : 'Confirm Delete'}
+              </button>
             </div>
           </div>
         </div>

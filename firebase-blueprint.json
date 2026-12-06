@@ -161,6 +161,9 @@
         "customerTypingUntilMs": { "type": "number" },
         "vaTypingUntilMs": { "type": "number" },
         "virtualAssistantPaused": { "type": "boolean" },
+        "aiAssistantEnabled": { "type": "boolean" },
+        "aiAssistantUpdatedBy": { "type": "string" },
+        "aiAssistantUpdatedAt": { "type": "string", "format": "date-time" },
         "greetingSentForSeq": { "type": "number" },
         "lastMessage": { "type": "string" },
         "lastSenderType": { "type": "string", "enum": ["user", "ai", "admin", "system"] },
@@ -274,7 +277,7 @@
     },
     "SupportAgentProfile": {
       "title": "Support Agent Profile",
-      "description": "Administrator-managed support representative identity and Firebase Storage avatar URL.",
+      "description": "Administrator-managed support representative identity and Firestore-persisted Base64 avatar image (plus backward-compatible photo URLs).",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -282,6 +285,12 @@
         "gender": { "type": "string", "enum": ["female", "male", "neutral"] },
         "roleTitle": { "type": "string" },
         "photoUrl": { "type": "string" },
+        "photoDataUrl": { "type": "string" },
+        "photoMimeType": { "type": "string", "enum": ["image/webp", "image/jpeg", "image/png"] },
+        "photoWidth": { "type": "number" },
+        "photoHeight": { "type": "number" },
+        "photoByteSize": { "type": "number" },
+        "photoUpdatedAt": { "type": "string", "format": "date-time" },
         "storagePath": { "type": "string" },
         "isActive": { "type": "boolean" },
         "updatedByName": { "type": "string" },
@@ -784,7 +793,7 @@
     },
     "/support_agents/{agentId}": {
       "schema": "SupportAgentProfile",
-      "description": "Administrator-managed support agent names and Firebase Storage photo references."
+      "description": "Administrator-managed support agent names and Firestore-persisted Base64 avatar data."
     },
     "/settings/system": {
       "schema": "SystemSettings",

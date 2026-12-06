@@ -81,11 +81,28 @@ export interface SupportAgentProfile {
   gender: 'female' | 'male' | 'neutral';
   roleTitle?: string;
   photoUrl?: string;
+  photoDataUrl?: string;
+  photoMimeType?: 'image/webp' | 'image/jpeg' | 'image/png';
+  photoWidth?: number;
+  photoHeight?: number;
+  photoByteSize?: number;
+  photoUpdatedAt?: any;
   storagePath?: string;
   isActive: boolean;
   updatedByName?: string;
   createdAt?: any;
   updatedAt?: any;
+}
+
+export function resolveAgentPhotoSrc(
+  agent?: Pick<SupportAgentProfile, 'photoDataUrl' | 'photoUrl'> | null,
+  fallbackUrl?: string | null
+): string | undefined {
+  const candidate =
+    String(agent?.photoDataUrl || '').trim() ||
+    String(agent?.photoUrl || '').trim() ||
+    String(fallbackUrl || '').trim();
+  return candidate || undefined;
 }
 
 export const DEFAULT_SUPPORT_AGENT_PROFILES: Array<{

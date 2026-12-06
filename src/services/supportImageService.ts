@@ -251,3 +251,137 @@ export async function uploadSupportAttachmentToStorage(params: {
     uploadStatus: 'uploaded',
   };
 }
+
+export const AGENT_AVATAR_TARGET_MAX_CHARS = 180_000;
+export const AGENT_AVATAR_HARD_MAX_CHARS = 240_000;
+
+export interface PreparedAgentAvatarData {
+  dataUrl: string;
+  mimeType: 'image/webp' | 'image/jpeg';
+  width: number;
+  height: number;
+  byteSize: number;
+}
+
+const VALID_BASE64_AVATAR_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+
+export function selectFittingAgentAvatarCandidate(
+  candidates: PreparedAgentAvatarData[],
+  targetMaxChars: number = AGENT_AVATAR_TARGET_MAX_CHARS,
+  hardMaxChars: number = AGENT_AVATAR_HARD_MAX_CHARS
+): PreparedAgentAvatarData {
+  const validCandidates = candidates.filter(
+    (c) =>
+      c &&
+      typeof c.dataUrl === 'string' &&
+      VALID_BASE64_AVATAR_RE.test(c.dataUrl) &&
+      c.byteSize === c.dataUrl.length &&
+      c.width > 0 &&
+      c.height > 0
+  );
+
+  if (validCandidates.length === 0) {
+    throw new Error('Could not encode profile image into a valid Base64 image format.');
+  }
+
+  const preferred = validCandidates.find((c) => c.dataUrl.length <= targetMaxChars);
+  if (preferred) return preferred;
+
+  const withinHardLimit = validCandidates
+    .filter((c) => c.dataUrl.length <= hardMaxChars)
+    .sort((a, b) => a.dataUrl.length - b.dataUrl.length);
+
+  if (withinHardLimit.length > 0) {
+    return withinHardLimit[0];
+  }
+
+  throw new Error(
+    'Processed profile image still exceeds the safe Firestore document size limit. Please upload a smaller or clearer image.'
+  );
+}
+
+/**
+ * Resizes and compresses a support agent portrait to compact WebP (or JPEG fallback)
+ * Base64 Data URL guaranteed to fit comfortably inside a Firestore document without truncation.
+ */
+export async function prepareAgentProfileDataUrl(file: File): Promise<PreparedAgentAvatarData> {
+  const validation = validateSupportImageFile(file);
+  if (!validation.valid) {
+    throw new Error(
+      validation.error || 'Please choose a valid JPG, JPEG, PNG, or WebP image (max 15 MB).'
+    );
+  }
+
+  const sourceDataUrl: string = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read selected image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img: HTMLImageElement = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not decode selected image file.'));
+    el.src = sourceDataUrl;
+  });
+
+  const origW = img.naturalWidth || img.width || 320;
+  const origH = img.naturalHeight || img.height || 320;
+
+  const dimensions = [320, 256, 192];
+  const qualities = [0.85, 0.76, 0.66];
+  const preferredMimes: Array<'image/webp' | 'image/jpeg'> = ['image/webp', 'image/jpeg'];
+  const candidates: PreparedAgentAvatarData[] = [];
+
+  for (const maxDim of dimensions) {
+    let targetW = origW;
+    let targetH = origH;
+    if (origW >= origH && origW > maxDim) {
+      targetH = Math.max(1, Math.round((origH * maxDim) / origW));
+      targetW = maxDim;
+    } else if (origH > origW && origH > maxDim) {
+      targetW = Math.max(1, Math.round((origW * maxDim) / origH));
+      targetH = maxDim;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas image processing is unavailable.');
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    for (const mimeType of preferredMimes) {
+      for (const quality of qualities) {
+        const encoded = canvas.toDataURL(mimeType, quality);
+        const actualMime = encoded.startsWith('data:image/webp;base64,')
+          ? 'image/webp'
+          : encoded.startsWith('data:image/jpeg;base64,')
+          ? 'image/jpeg'
+          : null;
+        if (!actualMime) continue;
+
+        const candidate: PreparedAgentAvatarData = {
+          dataUrl: encoded,
+          mimeType: actualMime,
+          width: targetW,
+          height: targetH,
+          byteSize: encoded.length,
+        };
+        candidates.push(candidate);
+
+        if (encoded.length <= AGENT_AVATAR_TARGET_MAX_CHARS && actualMime === 'image/webp') {
+          return selectFittingAgentAvatarCandidate(candidates);
+        }
+      }
+    }
+  }
+
+  return selectFittingAgentAvatarCandidate(candidates);
+}
+

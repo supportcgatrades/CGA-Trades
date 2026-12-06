@@ -2,14 +2,20 @@ import fs from 'fs';
 import path from 'path';
 
 export const ONE_HOUR_MS = 60 * 60 * 1000;
-export const DEFAULT_INACTIVITY_TIMEOUT_MINUTES = 20;
-export const DEFAULT_WARNING_LEAD_MINUTES = 3;
+export const INACTIVITY_SEQUENCE_VERSION = 2;
+export const DEFAULT_INACTIVITY_REMINDER_MINUTES = 5;
+export const DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES = 10;
+export const DEFAULT_INACTIVITY_TIMEOUT_MINUTES =
+  DEFAULT_INACTIVITY_REMINDER_MINUTES + DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES;
+export const DEFAULT_WARNING_LEAD_MINUTES = DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES;
 
 export const INACTIVITY_WARNING_MESSAGE =
-  "We haven't received a response from you for a while. If you still need assistance, please respond before this conversation closes.";
+  'Are you still there? If you are still there, respond. Otherwise I will close this conversation.';
 
-export const INACTIVITY_ARCHIVE_MESSAGE =
-  'Thank you for contacting CGA Trades Support. Your conversation has been closed due to inactivity. You may start a new conversation anytime if you need further assistance.';
+export const INACTIVITY_CLOSE_MESSAGE =
+  'It seems you are not available. I am now closing the chat.';
+
+export const INACTIVITY_ARCHIVE_MESSAGE = INACTIVITY_CLOSE_MESSAGE;
 
 export const POST_RESOLUTION_ARCHIVE_MESSAGE =
   'Thank you for contacting CGA Trades Support. Your conversation has been resolved. We appreciate your time.';
@@ -30,33 +36,41 @@ export interface FirebaseRuntimeConfig {
 
 export interface SupportInactivityConfig {
   enabled: boolean;
+  sequenceVersion: number;
+  reminderMinutes: number;
+  closeAfterReminderMinutes: number;
   inactivityTimeoutMinutes: number;
   warningLeadMinutes: number;
 }
 
-export function normalizeInactivityConfig(raw?: Partial<SupportInactivityConfig> | null): SupportInactivityConfig {
-  const rawTimeout = Number(
-    raw?.inactivityTimeoutMinutes ?? (raw as any)?.timeoutMinutes ?? DEFAULT_INACTIVITY_TIMEOUT_MINUTES
-  );
-  const inactivityTimeoutMinutes =
-    Number.isFinite(rawTimeout) && rawTimeout >= 2 && rawTimeout <= 240
-      ? Math.round(rawTimeout)
-      : DEFAULT_INACTIVITY_TIMEOUT_MINUTES;
+export function normalizeInactivityConfig(
+  raw?: Partial<SupportInactivityConfig> | null
+): SupportInactivityConfig {
+  const version = Number((raw as any)?.sequenceVersion || 0);
+  const hasV2 = Number.isFinite(version) && version >= INACTIVITY_SEQUENCE_VERSION;
 
-  const rawLead = Number(raw?.warningLeadMinutes ?? DEFAULT_WARNING_LEAD_MINUTES);
-  const maxLead = Math.max(1, inactivityTimeoutMinutes - 1);
-  const warningLeadMinutes =
-    Number.isFinite(rawLead) && rawLead >= 1
-      ? Math.min(Math.round(rawLead), Math.min(15, maxLead))
-      : Math.min(DEFAULT_WARNING_LEAD_MINUTES, maxLead);
+  const rawReminder = hasV2 ? Number((raw as any)?.reminderMinutes) : NaN;
+  const reminderMinutes =
+    Number.isFinite(rawReminder) && rawReminder >= 1 && rawReminder <= 120
+      ? Math.round(rawReminder)
+      : DEFAULT_INACTIVITY_REMINDER_MINUTES;
+
+  const rawCloseAfter = hasV2 ? Number((raw as any)?.closeAfterReminderMinutes) : NaN;
+  const closeAfterReminderMinutes =
+    Number.isFinite(rawCloseAfter) && rawCloseAfter >= 1 && rawCloseAfter <= 120
+      ? Math.round(rawCloseAfter)
+      : DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES;
 
   const rawEnabled =
     raw?.enabled !== undefined ? raw.enabled : (raw as any)?.autoArchiveEnabled;
 
   return {
     enabled: rawEnabled !== false,
-    inactivityTimeoutMinutes,
-    warningLeadMinutes,
+    sequenceVersion: INACTIVITY_SEQUENCE_VERSION,
+    reminderMinutes,
+    closeAfterReminderMinutes,
+    inactivityTimeoutMinutes: reminderMinutes + closeAfterReminderMinutes,
+    warningLeadMinutes: closeAfterReminderMinutes,
   };
 }
 
@@ -148,6 +162,7 @@ function parseTimestampMs(value: unknown): number {
 export function evaluateTicketClosureEligibility(
   ticket: {
     status?: unknown;
+    isDeleted?: unknown;
     resolvedAtMs?: unknown;
     resolvedAt?: unknown;
     closeAfterMs?: unknown;
@@ -159,6 +174,9 @@ export function evaluateTicketClosureEligibility(
   nowMs: number = Date.now()
 ): { shouldClose: boolean; resolvedAtMs: number; closeAfterMs: number } {
   const status = String(ticket.status || '').trim().toLowerCase();
+  if (status === 'deleted' || ticket.isDeleted === true) {
+    return { shouldClose: false, resolvedAtMs: 0, closeAfterMs: 0 };
+  }
   if (status !== 'resolved' || ticket.isArchived === true) {
     return { shouldClose: false, resolvedAtMs: 0, closeAfterMs: 0 };
   }
@@ -195,22 +213,24 @@ export function evaluateTicketClosureEligibility(
 }
 
 export interface InactivityEvaluationResult {
-  action: 'none' | 'send_warning' | 'archive';
+  action: 'none' | 'send_warning' | 'close';
   reason: string;
   anchorMs: number;
   warningThresholdMs: number;
-  archiveThresholdMs: number;
+  closeThresholdMs: number;
 }
 
 export function evaluateInactivityTimeoutEligibility(
   ticket: {
     status?: unknown;
     isArchived?: unknown;
+    isDeleted?: unknown;
     bankTransferRequest?: unknown;
     bankDetailsProvidedAtMs?: unknown;
     awaitingPaymentVerification?: unknown;
     resolutionPromptPending?: unknown;
     lastSenderType?: unknown;
+    lastAgentActivityAtMs?: unknown;
     lastCustomerActivityAtMs?: unknown;
     updatedAtMs?: unknown;
     createdAtMs?: unknown;
@@ -224,91 +244,111 @@ export function evaluateInactivityTimeoutEligibility(
 ): InactivityEvaluationResult {
   const cfg = normalizeInactivityConfig(rawConfig);
   if (!cfg.enabled) {
-    return { action: 'none', reason: 'inactivity_disabled', anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
+    return { action: 'none', reason: 'inactivity_disabled', anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
   }
 
   const status = String(ticket.status || '').trim().toLowerCase();
+  if (status === 'deleted' || ticket.isDeleted === true) {
+    return { action: 'none', reason: 'ticket_deleted', anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
+  }
   if (ticket.isArchived === true || ['archived', 'closed', 'pending', 'queued', 'resolved'].includes(status)) {
-    return { action: 'none', reason: `status_exempt_${status || 'archived'}`, anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
+    return { action: 'none', reason: `status_exempt_${status || 'archived'}`, anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
   }
 
   if (ticket.resolutionPromptPending === true) {
-    return { action: 'none', reason: 'resolution_prompt_pending', anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
+    return { action: 'none', reason: 'resolution_prompt_pending', anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
   }
 
   // Exempt conversations awaiting bank details or payment verification
   if (ticket.bankTransferRequest === true && !(Number(ticket.bankDetailsProvidedAtMs || 0) > 0)) {
-    return { action: 'none', reason: 'awaiting_bank_details', anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
+    return { action: 'none', reason: 'awaiting_bank_details', anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
   }
   if (ticket.awaitingPaymentVerification === true) {
-    return { action: 'none', reason: 'awaiting_payment_verification', anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
+    return { action: 'none', reason: 'awaiting_payment_verification', anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
   }
 
-  // Exempt conversations awaiting administrator action (last message came from customer)
+  // Exempt conversations awaiting admin action (last message came from customer)
   const lastSenderType = String(ticket.lastSenderType || '').trim().toLowerCase();
   if (lastSenderType === 'user') {
-    return { action: 'none', reason: 'awaiting_admin_action', anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
-  }
-  if (lastSenderType !== 'admin' && lastSenderType !== 'ai') {
-    return { action: 'none', reason: 'not_waiting_on_customer', anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
+    return { action: 'none', reason: 'awaiting_admin_action', anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
   }
 
   const anchorMs =
-    Number(ticket.lastCustomerActivityAtMs || 0) ||
+    Number(ticket.lastAgentActivityAtMs || 0) ||
     Number(ticket.updatedAtMs || 0) ||
     parseTimestampMs(ticket.updated_at) ||
     Number(ticket.createdAtMs || 0) ||
     parseTimestampMs(ticket.created_at);
 
   if (!Number.isFinite(anchorMs) || anchorMs <= 0) {
-    return { action: 'none', reason: 'no_activity_timestamp', anchorMs: 0, warningThresholdMs: 0, archiveThresholdMs: 0 };
+    return { action: 'none', reason: 'no_agent_activity_timestamp', anchorMs: 0, warningThresholdMs: 0, closeThresholdMs: 0 };
   }
 
-  const timeoutMs = cfg.inactivityTimeoutMinutes * 60_000;
-  const leadMs = cfg.warningLeadMinutes * 60_000;
-  const warningThresholdMs = anchorMs + Math.max(60_000, timeoutMs - leadMs);
-  const archiveBaseMs = anchorMs + timeoutMs;
+  const reminderMs = cfg.reminderMinutes * 60_000;
+  const closeAfterReminderMs = cfg.closeAfterReminderMinutes * 60_000;
+  const warningThresholdMs = anchorMs + reminderMs;
 
+  const warnedForMs = Number(ticket.inactivityWarningSentForActivityMs || 0);
+  const warnedAtMs = Number(ticket.inactivityWarningSentAtMs || 0);
+
+  // Stage 2: Reminder was already sent for this agent reply cycle -> check 10-minute post-reminder closure
+  if (warnedForMs === anchorMs && warnedAtMs > 0) {
+    const closeThresholdMs = warnedAtMs + closeAfterReminderMs;
+    if (lastSenderType !== 'system' && lastSenderType !== 'admin') {
+      return {
+        action: 'none',
+        reason: 'not_waiting_on_customer_after_warning',
+        anchorMs,
+        warningThresholdMs,
+        closeThresholdMs,
+      };
+    }
+    if (nowMs >= closeThresholdMs) {
+      return {
+        action: 'close',
+        reason: 'inactivity_timeout_expired',
+        anchorMs,
+        warningThresholdMs,
+        closeThresholdMs,
+      };
+    }
+    return {
+      action: 'none',
+      reason: 'inactivity_grace_period',
+      anchorMs,
+      warningThresholdMs,
+      closeThresholdMs,
+    };
+  }
+
+  // Stage 1: Only initiate inactivity reminder after an admin/agent reply (not pure AI/system chatter)
+  if (lastSenderType !== 'admin') {
+    return {
+      action: 'none',
+      reason: 'not_waiting_after_agent_reply',
+      anchorMs: 0,
+      warningThresholdMs: 0,
+      closeThresholdMs: 0,
+    };
+  }
+
+  const projectedCloseThresholdMs = warningThresholdMs + closeAfterReminderMs;
   if (nowMs < warningThresholdMs) {
     return {
       action: 'none',
       reason: 'customer_still_active',
       anchorMs,
       warningThresholdMs,
-      archiveThresholdMs: archiveBaseMs,
-    };
-  }
-
-  const warnedForMs = Number(ticket.inactivityWarningSentForActivityMs || 0);
-  const warnedAtMs = Number(ticket.inactivityWarningSentAtMs || 0);
-
-  if (warnedForMs !== anchorMs || warnedAtMs <= 0) {
-    return {
-      action: 'send_warning',
-      reason: 'inactivity_warning_due',
-      anchorMs,
-      warningThresholdMs,
-      archiveThresholdMs: Math.max(archiveBaseMs, nowMs + leadMs),
-    };
-  }
-
-  const effectiveArchiveMs = Math.max(archiveBaseMs, warnedAtMs + leadMs);
-  if (nowMs >= effectiveArchiveMs) {
-    return {
-      action: 'archive',
-      reason: 'inactivity_timeout_expired',
-      anchorMs,
-      warningThresholdMs,
-      archiveThresholdMs: effectiveArchiveMs,
+      closeThresholdMs: projectedCloseThresholdMs,
     };
   }
 
   return {
-    action: 'none',
-    reason: 'inactivity_grace_period',
+    action: 'send_warning',
+    reason: 'inactivity_warning_due',
     anchorMs,
     warningThresholdMs,
-    archiveThresholdMs: effectiveArchiveMs,
+    closeThresholdMs: nowMs + closeAfterReminderMs,
   };
 }
 
@@ -339,12 +379,9 @@ async function fetchInactivityConfigWithToken(
     const enabledField = fields.enabled ?? fields.autoArchiveEnabled;
     return normalizeInactivityConfig({
       enabled: enabledField ? enabledField.booleanValue !== false : true,
-      inactivityTimeoutMinutes:
-        readFirestoreInt(fields.inactivityTimeoutMinutes) ||
-        readFirestoreInt(fields.timeoutMinutes) ||
-        DEFAULT_INACTIVITY_TIMEOUT_MINUTES,
-      warningLeadMinutes:
-        readFirestoreInt(fields.warningLeadMinutes) || DEFAULT_WARNING_LEAD_MINUTES,
+      sequenceVersion: readFirestoreInt(fields.sequenceVersion),
+      reminderMinutes: readFirestoreInt(fields.reminderMinutes) || undefined,
+      closeAfterReminderMinutes: readFirestoreInt(fields.closeAfterReminderMinutes) || undefined,
     });
   } catch {
     return normalizeInactivityConfig(null);
@@ -362,11 +399,17 @@ async function writeSystemMessageWithToken(params: {
   idToken: string;
   apiKey?: string;
   metadata?: Record<string, string>;
-}): Promise<boolean> {
-  const { baseDocRoot, ticketId, msgId, text, senderName, nowMs, nowIso, idToken, apiKey, metadata } = params;
+  createOnly?: boolean;
+}): Promise<{ ok: boolean; alreadyExists?: boolean }> {
+  const { baseDocRoot, ticketId, msgId, text, senderName, nowMs, nowIso, idToken, apiKey, metadata, createOnly } = params;
+  const queryParts: string[] = [];
+  if (createOnly) queryParts.push('currentDocument.exists=false');
+  if (apiKey) queryParts.push(`key=${encodeURIComponent(apiKey)}`);
+  const querySuffix = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
+
   const docUrl = `https://firestore.googleapis.com/v1/${baseDocRoot}/support_tickets/${encodeURIComponent(
     ticketId
-  )}/messages/${encodeURIComponent(msgId)}${apiKey ? `?key=${encodeURIComponent(apiKey)}` : ''}`;
+  )}/messages/${encodeURIComponent(msgId)}${querySuffix}`;
 
   const fields: Record<string, any> = {
     ticketId: { stringValue: ticketId },
@@ -393,7 +436,11 @@ async function writeSystemMessageWithToken(params: {
     },
     body: JSON.stringify({ fields }),
   });
-  return res.ok;
+
+  if (res.status === 409) {
+    return { ok: false, alreadyExists: true };
+  }
+  return { ok: res.ok };
 }
 
 export async function reconcileResolvedSupportTicketsWithToken(params: {
@@ -431,7 +478,7 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
 
   const inactivityConfig = await fetchInactivityConfigWithToken(baseDocRoot, idToken, config.apiKey);
 
-  // Security note: Only authorized Cipher admins may transition tickets to archived/resolved via REST token.
+  // Security note: Only authorized Cipher admins may transition tickets to closed/archived via REST token.
   const structuredQuery = callerIsCipher
     ? {
         from: [{ collectionId: 'support_tickets' }],
@@ -522,9 +569,10 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
     const fields = docObj.fields;
     const status = readFirestoreString(fields.status);
     const isArchived = readFirestoreBool(fields.isArchived);
+    const isDeleted = readFirestoreBool(fields.isDeleted);
     const docNameParts = String(docObj.name).split('/');
     const ticketId = docNameParts[docNameParts.length - 1];
-    if (!ticketId || !callerIsCipher) {
+    if (!ticketId || !callerIsCipher || status.toLowerCase() === 'deleted' || isDeleted) {
       skippedCount += 1;
       continue;
     }
@@ -541,6 +589,7 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
       {
         status,
         isArchived,
+        isDeleted,
         resolvedAtMs,
         closeAfterMs,
         awaitingPaymentVerification,
@@ -601,6 +650,7 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
           idToken,
           apiKey: config.apiKey,
           metadata: { action: 'post_resolution_archived' },
+          createOnly: true,
         }).catch(() => {});
         closedTicketIds.push(ticketId);
         archivedTicketIds.push(ticketId);
@@ -610,16 +660,18 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
       continue;
     }
 
-    // 2. Check customer inactivity timeout (20 min configurable)
+    // 2. Check customer inactivity lifecycle (5m reminder -> +10m closure)
     const inactivityCheck = evaluateInactivityTimeoutEligibility(
       {
         status,
         isArchived,
+        isDeleted,
         bankTransferRequest,
         bankDetailsProvidedAtMs,
         awaitingPaymentVerification,
         resolutionPromptPending: readFirestoreBool(fields.resolutionPromptPending),
         lastSenderType: readFirestoreString(fields.lastSenderType),
+        lastAgentActivityAtMs: readFirestoreInt(fields.lastAgentActivityAtMs),
         lastCustomerActivityAtMs: readFirestoreInt(fields.lastCustomerActivityAtMs),
         updatedAtMs: readFirestoreInt(fields.updated_at),
         createdAtMs: readFirestoreInt(fields.created_at),
@@ -631,7 +683,7 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
     );
 
     if (inactivityCheck.action === 'send_warning') {
-      const msgOk = await writeSystemMessageWithToken({
+      const msgRes = await writeSystemMessageWithToken({
         baseDocRoot,
         ticketId,
         msgId: `inactivity_warn_${inactivityCheck.anchorMs}`,
@@ -642,14 +694,18 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
         idToken,
         apiKey: config.apiKey,
         metadata: { action: 'inactivity_warning' },
+        createOnly: true,
       });
 
-      if (msgOk) {
+      if (msgRes.ok || msgRes.alreadyExists) {
         const patchUrl =
           `https://firestore.googleapis.com/v1/${docObj.name}` +
-          `?updateMask.fieldPaths=inactivityWarningSentAtMs` +
+          `?updateMask.fieldPaths=lastAgentActivityAtMs` +
+          `&updateMask.fieldPaths=inactivityWarningSentAtMs` +
           `&updateMask.fieldPaths=inactivityWarningSentForActivityMs` +
+          `&updateMask.fieldPaths=lastSenderType` +
           `&updateMask.fieldPaths=lastMessage` +
+          `&updateMask.fieldPaths=unreadForUser` +
           `&updateMask.fieldPaths=updated_at` +
           (config.apiKey ? `&key=${encodeURIComponent(config.apiKey)}` : '');
 
@@ -661,38 +717,55 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
           },
           body: JSON.stringify({
             fields: {
+              lastAgentActivityAtMs: { integerValue: String(inactivityCheck.anchorMs) },
               inactivityWarningSentAtMs: { integerValue: String(nowMs) },
               inactivityWarningSentForActivityMs: { integerValue: String(inactivityCheck.anchorMs) },
+              lastSenderType: { stringValue: 'system' },
               lastMessage: { stringValue: INACTIVITY_WARNING_MESSAGE },
+              unreadForUser: { booleanValue: true },
               updated_at: { timestampValue: nowIso },
             },
           }),
         });
-        warnedTicketIds.push(ticketId);
+        if (msgRes.ok) warnedTicketIds.push(ticketId);
       } else {
         skippedCount += 1;
       }
       continue;
     }
 
-    if (inactivityCheck.action === 'archive') {
+    if (inactivityCheck.action === 'close') {
+      const msgRes = await writeSystemMessageWithToken({
+        baseDocRoot,
+        ticketId,
+        msgId: `inactivity_closed_${inactivityCheck.anchorMs}`,
+        text: INACTIVITY_CLOSE_MESSAGE,
+        senderName: 'CGA Support Desk',
+        nowMs,
+        nowIso,
+        idToken,
+        apiKey: config.apiKey,
+        metadata: { action: 'inactivity_closed' },
+        createOnly: true,
+      }).catch(() => ({ ok: false }));
+
       const patchUrl =
         `https://firestore.googleapis.com/v1/${docObj.name}` +
         `?updateMask.fieldPaths=status` +
         `&updateMask.fieldPaths=isArchived` +
         `&updateMask.fieldPaths=resolutionPromptPending` +
         `&updateMask.fieldPaths=resolutionReason` +
+        `&updateMask.fieldPaths=closedAt` +
+        `&updateMask.fieldPaths=closedAtMs` +
         `&updateMask.fieldPaths=resolvedAt` +
         `&updateMask.fieldPaths=resolvedAtMs` +
         `&updateMask.fieldPaths=resolvedByRole` +
         `&updateMask.fieldPaths=resolvedByName` +
-        `&updateMask.fieldPaths=archivedAt` +
-        `&updateMask.fieldPaths=archivedAtMs` +
-        `&updateMask.fieldPaths=archivedByRole` +
-        `&updateMask.fieldPaths=archivedByName` +
         `&updateMask.fieldPaths=autoClosedAt` +
         `&updateMask.fieldPaths=autoClosedAtMs` +
+        `&updateMask.fieldPaths=lastSenderType` +
         `&updateMask.fieldPaths=lastMessage` +
+        `&updateMask.fieldPaths=unreadForUser` +
         `&updateMask.fieldPaths=updated_at` +
         (config.apiKey ? `&key=${encodeURIComponent(config.apiKey)}` : '');
 
@@ -704,41 +777,28 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
         },
         body: JSON.stringify({
           fields: {
-            status: { stringValue: 'archived' },
-            isArchived: { booleanValue: true },
+            status: { stringValue: 'closed' },
+            isArchived: { booleanValue: false },
             resolutionPromptPending: { booleanValue: false },
             resolutionReason: { stringValue: 'inactivity_timeout' },
+            closedAt: { timestampValue: nowIso },
+            closedAtMs: { integerValue: String(nowMs) },
             resolvedAt: { timestampValue: nowIso },
             resolvedAtMs: { integerValue: String(nowMs) },
             resolvedByRole: { stringValue: 'system' },
-            resolvedByName: { stringValue: `Inactivity Policy (${inactivityConfig.inactivityTimeoutMinutes}m)` },
-            archivedAt: { timestampValue: nowIso },
-            archivedAtMs: { integerValue: String(nowMs) },
-            archivedByRole: { stringValue: 'system' },
-            archivedByName: { stringValue: `Inactivity Policy (${inactivityConfig.inactivityTimeoutMinutes}m)` },
+            resolvedByName: { stringValue: 'Inactivity Policy' },
             autoClosedAt: { timestampValue: nowIso },
             autoClosedAtMs: { integerValue: String(nowMs) },
-            lastMessage: { stringValue: INACTIVITY_ARCHIVE_MESSAGE },
+            lastSenderType: { stringValue: 'system' },
+            lastMessage: { stringValue: INACTIVITY_CLOSE_MESSAGE },
+            unreadForUser: { booleanValue: true },
             updated_at: { timestampValue: nowIso },
           },
         }),
       });
 
-      if (patchRes.ok) {
-        await writeSystemMessageWithToken({
-          baseDocRoot,
-          ticketId,
-          msgId: `inactivity_closed_${nowMs}`,
-          text: INACTIVITY_ARCHIVE_MESSAGE,
-          senderName: 'CGA Support Desk',
-          nowMs,
-          nowIso,
-          idToken,
-          apiKey: config.apiKey,
-          metadata: { action: 'inactivity_archived' },
-        }).catch(() => {});
+      if (patchRes.ok || msgRes.ok) {
         closedTicketIds.push(ticketId);
-        archivedTicketIds.push(ticketId);
       } else {
         skippedCount += 1;
       }
@@ -779,7 +839,7 @@ export async function reconcileResolvedSupportTicketsViaAdminDb(
       inactivityConfig = normalizeInactivityConfig(cfgSnap.data() || {});
     }
   } catch {
-    // Fallback to 20-min default
+    // Fallback to default 5m reminder + 10m close sequence
   }
 
   const snap = await adminDb
@@ -799,6 +859,10 @@ export async function reconcileResolvedSupportTicketsViaAdminDb(
   for (const docSnap of snap.docs) {
     checkedCount += 1;
     const data = docSnap.data() || {};
+    if (String(data.status || '').toLowerCase() === 'deleted' || data.isDeleted === true) {
+      skippedCount += 1;
+      continue;
+    }
 
     const closureCheck = evaluateTicketClosureEligibility(data, nowMs);
     if (closureCheck.shouldClose) {
@@ -818,7 +882,7 @@ export async function reconcileResolvedSupportTicketsViaAdminDb(
       await docSnap.ref
         .collection('messages')
         .doc(`archive_post_res_${nowMs}`)
-        .set({
+        .create({
           ticketId: docSnap.id,
           senderType: 'system',
           senderName: 'CGA Support Desk',
@@ -836,63 +900,79 @@ export async function reconcileResolvedSupportTicketsViaAdminDb(
 
     const inactivityCheck = evaluateInactivityTimeoutEligibility(data, inactivityConfig, nowMs);
     if (inactivityCheck.action === 'send_warning') {
-      await docSnap.ref
-        .collection('messages')
-        .doc(`inactivity_warn_${inactivityCheck.anchorMs}`)
-        .set({
-          ticketId: docSnap.id,
-          senderType: 'system',
-          senderName: 'CGA Support Desk',
-          messageType: 'text',
-          text: INACTIVITY_WARNING_MESSAGE,
-          clientTimestamp: nowMs,
-          created_at: nowDate,
-          metadata: { action: 'inactivity_warning' },
-        });
+      let created = false;
+      try {
+        await docSnap.ref
+          .collection('messages')
+          .doc(`inactivity_warn_${inactivityCheck.anchorMs}`)
+          .create({
+            ticketId: docSnap.id,
+            senderType: 'system',
+            senderName: 'CGA Support Desk',
+            messageType: 'text',
+            text: INACTIVITY_WARNING_MESSAGE,
+            clientTimestamp: nowMs,
+            created_at: nowDate,
+            metadata: { action: 'inactivity_warning' },
+          });
+        created = true;
+      } catch (err: any) {
+        // Ignore ALREADY_EXISTS (code 6) so we never emit duplicate reminder
+        if (err?.code !== 6 && !String(err?.message || '').includes('ALREADY_EXISTS')) {
+          skippedCount += 1;
+          continue;
+        }
+      }
       await docSnap.ref.update({
+        lastAgentActivityAtMs: inactivityCheck.anchorMs,
         inactivityWarningSentAtMs: nowMs,
         inactivityWarningSentForActivityMs: inactivityCheck.anchorMs,
+        lastSenderType: 'system',
         lastMessage: INACTIVITY_WARNING_MESSAGE,
+        unreadForUser: true,
         updated_at: nowDate,
       });
-      warnedTicketIds.push(docSnap.id);
+      if (created) warnedTicketIds.push(docSnap.id);
       continue;
     }
 
-    if (inactivityCheck.action === 'archive') {
-      await docSnap.ref
-        .collection('messages')
-        .doc(`inactivity_closed_${nowMs}`)
-        .set({
-          ticketId: docSnap.id,
-          senderType: 'system',
-          senderName: 'CGA Support Desk',
-          messageType: 'text',
-          text: INACTIVITY_ARCHIVE_MESSAGE,
-          clientTimestamp: nowMs,
-          created_at: nowDate,
-          metadata: { action: 'inactivity_archived' },
-        });
+    if (inactivityCheck.action === 'close') {
+      try {
+        await docSnap.ref
+          .collection('messages')
+          .doc(`inactivity_closed_${inactivityCheck.anchorMs}`)
+          .create({
+            ticketId: docSnap.id,
+            senderType: 'system',
+            senderName: 'CGA Support Desk',
+            messageType: 'text',
+            text: INACTIVITY_CLOSE_MESSAGE,
+            clientTimestamp: nowMs,
+            created_at: nowDate,
+            metadata: { action: 'inactivity_closed' },
+          });
+      } catch {
+        // Ignore if closing message was already written
+      }
       await docSnap.ref.update({
-        status: 'archived',
-        isArchived: true,
+        status: 'closed',
+        isArchived: false,
         resolutionPromptPending: false,
         resolutionReason: 'inactivity_timeout',
+        closedAt: nowDate,
+        closedAtMs: nowMs,
         resolvedAt: nowDate,
         resolvedAtMs: nowMs,
         resolvedByRole: 'system',
-        resolvedByName: `Inactivity Policy (${inactivityConfig.inactivityTimeoutMinutes}m)`,
-        archivedAt: nowDate,
-        archivedAtMs: nowMs,
-        archivedByRole: 'system',
-        archivedByName: `Inactivity Policy (${inactivityConfig.inactivityTimeoutMinutes}m)`,
+        resolvedByName: 'Inactivity Policy',
         autoClosedAt: nowDate,
         autoClosedAtMs: nowMs,
-        lastMessage: INACTIVITY_ARCHIVE_MESSAGE,
+        lastSenderType: 'system',
+        lastMessage: INACTIVITY_CLOSE_MESSAGE,
+        unreadForUser: true,
         updated_at: nowDate,
       });
       closedTicketIds.push(docSnap.id);
-      archivedTicketIds.push(docSnap.id);
       continue;
     }
 

@@ -1017,113 +1017,47 @@ export default function Homepage() {
 
   const formattedCurrentDate = useMemo(() => {
     return new Date().toLocaleDateString('en-US', {
-      weekday: 'long',
-      month: 'long',
+      weekday: 'short',
+      month: 'short',
       day: 'numeric',
     });
   }, []);
 
   const renderWelcomeHero = () => (
     <div
-      className={cn(
-        "relative w-full overflow-hidden rounded-[22px] sm:rounded-[26px] px-3.5 py-3 sm:px-6 sm:py-5 border transition-colors duration-300",
-        isLight
-          ? "bg-gradient-to-br from-white via-[#f2fbf6] to-[#ddf5e6] border-emerald-200/60 shadow-[0_8px_28px_rgba(0,158,66,0.06)]"
-          : "bg-gradient-to-br from-[#070a0f] via-[#091510] to-[#0a2316] border-white/10 shadow-[0_14px_36px_rgba(0,0,0,0.65)]"
-      )}
+      data-testid="home-beta-welcome-hero"
+      className="relative w-full px-1 py-0.5 flex items-center justify-between gap-2.5"
     >
-      {/* Decorative Candlestick & Wave Trading Backdrop (Right-aligned like Reference Image 2) */}
-      <svg
-        viewBox="0 0 360 170"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-        className="pointer-events-none select-none absolute right-0 top-0 bottom-0 h-full w-[54%] sm:w-[46%] md:w-[38%] object-cover opacity-90"
-        preserveAspectRatio="xMaxYMid slice"
+      {/* Left: Compact Subtle Calendar Date */}
+      <button
+        type="button"
+        onClick={() => navigate('/activity-calendar')}
+        data-testid="home-calendar-btn"
+        aria-label="Open Activity Calendar"
+        className={cn(
+          "inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap py-1",
+          isLight
+            ? "text-slate-600 hover:text-[#009e42]"
+            : "text-zinc-300 hover:text-emerald-300"
+        )}
       >
-        <defs>
-          <linearGradient id="heroWaveGrad" x1="40" y1="160" x2="350" y2="20" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#009e42" stopOpacity="0.06" />
-            <stop offset="55%" stopColor="#009e42" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#009e42" stopOpacity="0.72" />
-          </linearGradient>
-          <linearGradient id="heroWaveAccent" x1="80" y1="150" x2="360" y2="30" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#10b981" stopOpacity="0.0" />
-            <stop offset="65%" stopColor="#059669" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#047857" stopOpacity="0.92" />
-          </linearGradient>
-        </defs>
-        {/* Ascending background wave */}
-        <path
-          d="M 10 170 C 90 155, 190 130, 270 72 C 305 46, 335 20, 360 5 L 360 170 Z"
-          fill="url(#heroWaveGrad)"
-        />
-        <path
-          d="M 75 170 C 170 155, 250 112, 320 52 C 338 37, 350 26, 360 18 L 360 170 Z"
-          fill="url(#heroWaveAccent)"
-        />
-        {/* Crisp stylized candlesticks */}
-        <g opacity={isLight ? 0.55 : 0.45}>
-          {[
-            { x: 118, wickTop: 94, wickBot: 148, bodyY: 106, bodyH: 26 },
-            { x: 140, wickTop: 82, wickBot: 136, bodyY: 94, bodyH: 28 },
-            { x: 162, wickTop: 64, wickBot: 124, bodyY: 74, bodyH: 34 },
-            { x: 184, wickTop: 54, wickBot: 112, bodyY: 66, bodyH: 28 },
-            { x: 206, wickTop: 42, wickBot: 98, bodyY: 50, bodyH: 32 },
-            { x: 228, wickTop: 32, wickBot: 86, bodyY: 42, bodyH: 24 },
-            { x: 250, wickTop: 22, wickBot: 74, bodyY: 30, bodyH: 26 },
-            { x: 288, wickTop: 86, wickBot: 144, bodyY: 96, bodyH: 34 },
-            { x: 308, wickTop: 72, wickBot: 134, bodyY: 84, bodyH: 32 },
-            { x: 328, wickTop: 62, wickBot: 120, bodyY: 72, bodyH: 30 },
-          ].map((c, idx) => (
-            <g key={idx}>
-              <line x1={c.x} y1={c.wickTop} x2={c.x} y2={c.wickBot} stroke="#009e42" strokeWidth="1.8" />
-              <rect x={c.x - 4.5} y={c.bodyY} width="9" height={c.bodyH} rx="2" fill="#009e42" />
-            </g>
-          ))}
-        </g>
-      </svg>
+        <Calendar size={13} className="text-[#009e42] shrink-0" />
+        <span>{formattedCurrentDate}</span>
+      </button>
 
-      {/* Foreground Hero Content */}
-      <div className="relative z-10 flex flex-col items-start max-w-[78%] sm:max-w-[70%]">
-        <button
-          type="button"
-          onClick={() => navigate('/activity-calendar')}
-          data-testid="home-calendar-btn"
-          aria-label="Open Activity Calendar"
-          className={cn(
-            "inline-flex items-center gap-1.5 text-[11px] sm:text-[13px] font-semibold mb-1.5 px-2.5 py-1 -ml-2 rounded-full border transition-all cursor-pointer active:scale-95",
-            isLight
-              ? "bg-white/75 hover:bg-white border-emerald-200/70 hover:border-[#009e42]/45 text-slate-700 hover:text-[#009e42] shadow-2xs"
-              : "bg-white/5 hover:bg-white/10 border-white/10 hover:border-emerald-400/40 text-zinc-200 hover:text-emerald-300"
-          )}
-        >
-          <Calendar size={13} className="text-[#009e42] shrink-0" />
-          <span>{formattedCurrentDate}</span>
-          <ChevronRight size={12} className="opacity-65 shrink-0" />
-        </button>
-
-        <h2
-          className={cn(
-            "text-[21px] sm:text-2xl lg:text-[30px] font-extrabold leading-[1.14] tracking-tight",
-            isLight ? "text-slate-900" : "text-white"
-          )}
-        >
-          {getGreeting()},{' '}
-          <span className="inline-block sm:block sm:mt-0.5 text-[#009e42] font-black" style={{ color: '#009e42' }}>
-            {firstName} <span aria-hidden="true">👋</span>
-          </span>
-        </h2>
-
-        <p
-          className={cn(
-            "mt-1 sm:mt-1.5 text-[11.5px] sm:text-sm font-medium",
-            isLight ? "text-slate-600" : "text-zinc-400"
-          )}
-        >
-          Here&apos;s your trading overview for today.
-        </p>
-      </div>
+      {/* Right: Compact Single-Line Personalized Greeting */}
+      <h2
+        data-testid="home-greeting-text"
+        className={cn(
+          "text-[13px] sm:text-[15px] lg:text-base font-extrabold leading-tight tracking-tight text-right min-w-0 truncate",
+          isLight ? "text-slate-900" : "text-white"
+        )}
+      >
+        {getGreeting()},{' '}
+        <span className="text-[#009e42] font-black" style={{ color: '#009e42' }}>
+          {firstName} <span aria-hidden="true">👋</span>
+        </span>
+      </h2>
     </div>
   );
 
@@ -1134,11 +1068,12 @@ export default function Homepage() {
 
     return (
       <div
+        data-testid="home-balance-card"
         className={cn(
-          "relative w-full min-h-[134px] sm:min-h-[158px] border rounded-[24px] overflow-hidden group select-none transition-all duration-300",
+          "relative z-0 w-full min-h-[134px] sm:min-h-[158px] border rounded-[24px] overflow-hidden group select-none transition-all duration-300",
           isLight
-            ? "bg-white border-slate-200/85 shadow-[0_14px_38px_rgba(15,23,42,0.06)]"
-            : "bg-[#0B0D13]/95 border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.85)] hover:border-[#009e42]/40 backdrop-blur-md"
+            ? "bg-white border-slate-200/85 shadow-[0_2px_10px_rgba(15,23,42,0.04)] md:shadow-[0_12px_30px_rgba(15,23,42,0.06)]"
+            : "bg-[#0B0D13]/95 border-white/10 shadow-[0_3px_12px_rgba(0,0,0,0.22)] md:shadow-[0_16px_38px_rgba(0,0,0,0.65)] hover:border-[#009e42]/40 backdrop-blur-md"
         )}
       >
         <div className="bg-grid opacity-30" />
@@ -1422,8 +1357,9 @@ export default function Homepage() {
 
   const renderPrimaryActionsRow = (isDesktopGrid = false) => (
     <div
+      data-testid="home-primary-actions-row"
       className={cn(
-        "grid grid-cols-4 gap-1.5 sm:gap-3 w-full",
+        "relative z-10 grid grid-cols-4 gap-2 sm:gap-3 w-full",
         !isDesktopGrid && "max-w-xl mx-auto"
       )}
     >
@@ -1503,13 +1439,13 @@ export default function Homepage() {
       <MobilePullDownGesture />
 
       {/* Main Content Sections */}
-      <div className="w-full flex flex-col items-center space-y-2.5 md:space-y-6 lg:space-y-7">
+      <div className="w-full flex flex-col items-center space-y-2 md:space-y-6 lg:space-y-7">
 
         {/* --- MOBILE LAYOUT (Compact, stacked, aligned to Reference Image 2) --- */}
         {isBeta ? (
           <div
             id="beta-mobile-home-container"
-            className="w-full flex flex-col items-center md:hidden space-y-2.5 select-none"
+            className="w-full flex flex-col items-center md:hidden space-y-3 select-none"
             onTouchStartCapture={(e) => {
               if (e.touches.length === 1) {
                 handleHomeTouchStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
@@ -1561,12 +1497,7 @@ export default function Homepage() {
             />
           </div>
         ) : (
-          <div className="w-full flex flex-col items-center space-y-2.5 md:hidden">
-            {/* Welcome Hero */}
-            <div className="w-full max-w-xl mx-auto">
-              {renderWelcomeHero()}
-            </div>
-
+          <div data-testid="lite-mobile-home-container" className="w-full flex flex-col items-center space-y-3.5 md:hidden">
             {/* Total Assets Hero Card */}
             <div className="w-full max-w-xl mx-auto">
               {renderBalanceBoard()}
@@ -1589,12 +1520,12 @@ export default function Homepage() {
         )}
 
         {/* --- DESKTOP & TABLET BENTO LAYOUT --- */}
-        <div className="hidden md:flex flex-col w-full max-w-6xl mx-auto space-y-6 lg:space-y-8">
-          {/* Welcome Hero Header */}
-          {renderWelcomeHero()}
+        <div className="hidden md:flex flex-col w-full max-w-6xl mx-auto space-y-5 lg:space-y-6">
+          {/* Welcome Hero Header (CGA Beta only) */}
+          {isBeta && renderWelcomeHero()}
 
           {/* Primary 2-Column Bento Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full items-stretch">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full items-start">
             {/* Left Column: Balance Card + Primary & Secondary Quick Actions */}
             <div className="lg:col-span-6 flex flex-col justify-between gap-4">
               {renderBalanceBoard()}
@@ -1678,7 +1609,7 @@ export default function Homepage() {
             </div>
 
             {/* Right Column: Live Trading Dashboard */}
-            <div className="lg:col-span-6 flex">
+            <div className="lg:col-span-6 flex flex-col">
               <ROIEngineStats
                 investments={effectiveInvestments}
                 profile={profile}

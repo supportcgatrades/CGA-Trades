@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   collection,
   doc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   query,
@@ -27,6 +28,7 @@ import {
   DEFAULT_SUPPORT_KB_ENTRIES,
   DEFAULT_WELCOME_QUESTIONS,
   reconcileKnowledgeBaseEntries,
+  resolveAgentPhotoSrc,
   SupportAgentProfile,
   SupportKnowledgeEntry,
   SupportWelcomeQuestion,
@@ -67,7 +69,8 @@ export type SupportTicketStatus =
   | 'reopened'
   | 'in-progress'
   | 'closed'
-  | 'archived';
+  | 'archived'
+  | 'deleted';
 
 export interface BankTransferPaymentContext {
   fullName: string;
@@ -140,10 +143,14 @@ export interface SupportConversationTicket {
   customerTypingUntilMs?: number;
   vaTypingUntilMs?: number;
   virtualAssistantPaused?: boolean;
+  aiAssistantEnabled?: boolean;
+  aiAssistantUpdatedBy?: string;
+  aiAssistantUpdatedAt?: any;
   greetingSentForSeq?: number;
   lastMessage?: string;
   lastSenderType?: SupportSenderType;
   lastCustomerActivityAtMs?: number;
+  lastAgentActivityAtMs?: number;
   inactivityWarningSentAtMs?: number | null;
   inactivityWarningSentForActivityMs?: number | null;
   unreadForAdmin?: boolean;
@@ -164,6 +171,10 @@ export interface SupportConversationTicket {
   archivedAtMs?: number;
   archivedByRole?: string;
   archivedByName?: string;
+  isDeleted?: boolean;
+  deletedAt?: any;
+  deletedAtMs?: number;
+  deletedBy?: string;
   hasAttachments?: boolean;
   created_at?: any;
   updated_at?: any;
@@ -213,6 +224,8 @@ export interface ArchivedClosureSnapshot {
 interface ChatbotContextValue {
   isOpen: boolean;
   isClosing: boolean;
+  showHomeIntroPopup: boolean;
+  dismissHomeIntroPopup: () => void;
   showOnboardingWelcomeBanner: boolean;
   dismissOnboardingWelcomeBanner: () => void;
   isLoading: boolean;
@@ -301,8 +314,28 @@ export function sanitizePublicAgentName(name?: string | null): string | undefine
   return clean;
 }
 
+export function isConversationAiEnabled(
+  ticket?: Pick<SupportConversationTicket, 'aiAssistantEnabled' | 'virtualAssistantPaused'> | null
+): boolean {
+  if (!ticket) return true;
+  if (ticket.aiAssistantEnabled === false) return false;
+  if (ticket.virtualAssistantPaused === true) return false;
+  return true;
+}
+
+export function isTicketDeleted(
+  ticket?: Pick<SupportConversationTicket, 'status' | 'isDeleted'> | null
+): boolean {
+  if (!ticket) return false;
+  return (
+    String(ticket.status || '').toLowerCase() === 'deleted' ||
+    ticket.isDeleted === true
+  );
+}
+
 export function isTicketClosedOrExpired(ticket?: SupportConversationTicket | null): boolean {
   if (!ticket) return false;
+  if (isTicketDeleted(ticket)) return true;
   const status = String(ticket.status || '').toLowerCase();
   if (status === 'closed' || status === 'archived' || ticket.isArchived === true) return true;
   if (status === 'resolved') {
@@ -322,7 +355,7 @@ export function isTicketClosedOrExpired(ticket?: SupportConversationTicket | nul
 }
 
 function isTicketActiveStatus(ticket?: SupportConversationTicket | null): boolean {
-  if (!ticket || ticket.isArchived === true) return false;
+  if (!ticket || ticket.isArchived === true || isTicketDeleted(ticket)) return false;
   const status = String(ticket.status || '').toLowerCase();
   return (
     status === 'open' ||
@@ -495,6 +528,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
   const isOpen = location.pathname === '/support-chat';
   const [isClosing, setIsClosing] = useState(false);
+  const [showHomeIntroPopup, setShowHomeIntroPopup] = useState(false);
   const [showOnboardingWelcomeBanner, setShowOnboardingWelcomeBanner] = useState(false);
   const returnPathRef = useRef<string>('/welcome');
   const manualHistorySelectionRef = useRef<string | null>(null);
@@ -754,7 +788,17 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     const ticketsQuery = query(
       collection(db, 'support_tickets'),
       where('userId', '==', user.uid),
-      where('status', 'in', ['open', 'pending', 'queued', 'assigned', 'resolved', 'reopened', 'in-progress', 'closed'])
+      where('status', 'in', [
+        'open',
+        'pending',
+        'queued',
+        'assigned',
+        'resolved',
+        'reopened',
+        'in-progress',
+        'closed',
+        'deleted',
+      ])
     );
 
     const unsubscribe = onSnapshot(
@@ -772,8 +816,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           );
 
         list.sort((a, b) => {
-          const bTime = Math.max(toMillis(b.updated_at), toMillis(b.created_at));
-          const aTime = Math.max(toMillis(a.updated_at), toMillis(a.created_at));
+          const bTime = Math.max(toMillis(b.updated_at), toMillis(b.created_at), Number(b.deletedAtMs || 0));
+          const aTime = Math.max(toMillis(a.updated_at), toMillis(a.created_at), Number(a.deletedAtMs || 0));
           return bTime - aTime;
         });
 
@@ -791,6 +835,13 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
                 return currentId;
               }
               if (!isTicketClosedOrExpired(matchedCurrent)) {
+                return currentId;
+              }
+              if (
+                !isTicketDeleted(matchedCurrent) &&
+                matchedCurrent.status === 'closed' &&
+                matchedCurrent.resolutionReason === 'inactivity_timeout'
+              ) {
                 return currentId;
               }
             }
@@ -873,7 +924,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
   // Subscribe to messages of the active ticket (with metadata changes for real-time offline pending tracking)
   useEffect(() => {
-    if (!user?.uid || !activeTicketId) {
+    const activeTargetTicket = ticketHistory.find((t) => t.id === activeTicketId);
+    if (!user?.uid || !activeTicketId || isTicketDeleted(activeTargetTicket)) {
       setAuthMessages([]);
       return;
     }
@@ -907,7 +959,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     );
 
     return () => unsubscribe();
-  }, [user?.uid, activeTicketId]);
+  }, [user?.uid, activeTicketId, activeTicket?.status, activeTicket?.isDeleted]);
 
   // Subscribe to PII-free queue entries for real queue position calculation
   useEffect(() => {
@@ -932,9 +984,9 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [user?.uid]);
 
-  // Clear unreadForUser badge when viewing an active ticket
+  // Clear unreadForUser badge when viewing an active non-deleted ticket
   useEffect(() => {
-    if (!isOpen || !user?.uid || !activeTicket || !activeTicket.unreadForUser) return;
+    if (!isOpen || !user?.uid || !activeTicket || isTicketDeleted(activeTicket) || !activeTicket.unreadForUser) return;
     updateDoc(doc(db, 'support_tickets', activeTicket.id), {
       unreadForUser: false,
     }).catch(() => {});
@@ -1027,7 +1079,9 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         totalQueued: 0,
       };
     }
-    const isResolved = activeTicket.status === 'resolved' || activeTicket.status === 'closed';
+    const isDeleted = isTicketDeleted(activeTicket);
+    const isResolved =
+      isDeleted || activeTicket.status === 'resolved' || activeTicket.status === 'closed';
     const isAssigned =
       !isResolved &&
       activeTicket.status === 'assigned' &&
@@ -1049,7 +1103,16 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
     const idx = waiting.findIndex((e) => e.ticketId === activeTicket.id);
     const cleanAssignedName = sanitizePublicAgentName(activeTicket.assignedAgentName);
-    const matchedAgentProfile = isAssigned
+    const hasAssignedAgentIdentity =
+      !isDeleted &&
+      Boolean(
+        activeTicket.assignedAgentUid ||
+          activeTicket.assignedAgentId ||
+          cleanAssignedName ||
+          activeTicket.assignedAgentPhotoUrl
+      );
+
+    const matchedAgentProfile = hasAssignedAgentIdentity
       ? supportAgents.find(
           (a) =>
             (activeTicket.assignedAgentId && a.id === activeTicket.assignedAgentId) ||
@@ -1060,8 +1123,9 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
     const resolvedAgentName =
       sanitizePublicAgentName(matchedAgentProfile?.displayName) || cleanAssignedName;
-    const resolvedPhotoUrl =
-      matchedAgentProfile?.photoUrl?.trim() || activeTicket.assignedAgentPhotoUrl?.trim() || undefined;
+    const resolvedPhotoUrl = hasAssignedAgentIdentity
+      ? resolveAgentPhotoSrc(matchedAgentProfile, activeTicket.assignedAgentPhotoUrl)
+      : undefined;
 
     return {
       isQueued,
@@ -1070,8 +1134,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       totalQueued: waiting.length,
       assignedAgentId: matchedAgentProfile?.id || activeTicket.assignedAgentId,
       assignedAgentName: resolvedAgentName,
-      assignedAgentPhotoUrl: isAssigned ? resolvedPhotoUrl : undefined,
-      assignedAgentRole: isAssigned ? matchedAgentProfile?.roleTitle : undefined,
+      assignedAgentPhotoUrl: resolvedPhotoUrl,
+      assignedAgentRole: hasAssignedAgentIdentity ? matchedAgentProfile?.roleTitle : undefined,
     };
   }, [activeTicket, queueEntries, isAuthenticatedUser, guestIsQueued, supportAgents]);
 
@@ -1080,13 +1144,16 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     if (isHandoverConnecting) return true;
     if (!isAuthenticatedUser) return guestIsQueued;
     if (!activeTicket) return false;
-    const isResolved = activeTicket.status === 'resolved' || activeTicket.status === 'closed';
+    const isResolved =
+      isTicketDeleted(activeTicket) ||
+      activeTicket.status === 'resolved' ||
+      activeTicket.status === 'closed';
     if (isResolved) return false;
     return !queueStatus.isAssigned && queueStatus.isQueued;
   }, [isHandoverConnecting, isAuthenticatedUser, guestIsQueued, activeTicket, queueStatus]);
 
   const unreadAgentCount = useMemo(
-    () => ticketHistory.filter((t) => Boolean(t.unreadForUser)).length,
+    () => ticketHistory.filter((t) => !isTicketDeleted(t) && Boolean(t.unreadForUser)).length,
     [ticketHistory]
   );
 
@@ -1691,7 +1758,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     if (!pending) return;
     const latestTicket = ticketHistory.find((t) => t.id === pending.ticketId);
     if (!latestTicket) return;
-    if (latestTicket.virtualAssistantPaused === true || isTicketClosedOrExpired(latestTicket)) {
+    if (!isConversationAiEnabled(latestTicket) || isTicketClosedOrExpired(latestTicket)) {
       cancelPendingVirtualAssistant(pending.ticketId);
     }
   }, [ticketHistory, cancelPendingVirtualAssistant]);
@@ -1775,18 +1842,43 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Schedule a 5-15s human-like Virtual Assistant response that cancels immediately if paused or superseded
+  const fetchFreshTicketControl = useCallback(
+    async (ticketId: string): Promise<SupportConversationTicket | undefined> => {
+      const cached = latestTicketsByIdRef.current.get(ticketId);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return cached;
+      }
+      try {
+        const snap = await getDocFromServer(doc(db, 'support_tickets', ticketId));
+        if (!snap.exists()) return cached;
+        return {
+          ...(snap.data() as any),
+          id: snap.id,
+        } as SupportConversationTicket;
+      } catch {
+        return cached;
+      }
+    },
+    []
+  );
+
+  // Schedule a 5-15s human-like Virtual Assistant response that cancels immediately if disabled/paused or superseded
   const scheduleAuthenticatedVirtualAssistantReply = useCallback(
     async (ticketId: string, customerText: string) => {
       const latestBefore = latestTicketsByIdRef.current.get(ticketId);
-      if (latestBefore?.virtualAssistantPaused === true || isTicketClosedOrExpired(latestBefore)) {
+      if (!isConversationAiEnabled(latestBefore) || isTicketClosedOrExpired(latestBefore)) {
+        return;
+      }
+
+      const freshBefore = await fetchFreshTicketControl(ticketId);
+      if (!isConversationAiEnabled(freshBefore) || isTicketClosedOrExpired(freshBefore)) {
         return;
       }
 
       const isAlreadyAssigned = Boolean(
-        latestBefore?.status === 'assigned' &&
-          latestBefore?.handlingMode === 'human' &&
-          latestBefore?.assignedAgentUid
+        freshBefore?.status === 'assigned' &&
+          freshBefore?.handlingMode === 'human' &&
+          freshBefore?.assignedAgentUid
       );
 
       if (!isAlreadyAssigned && detectHumanAgentIntent(customerText)) {
@@ -1799,11 +1891,11 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
       const match = await resolveAutomatedSupportReply(customerText, ticketId);
 
-      // Re-check pause & sequence after async KB lookup
+      // Re-check AI assistant enabled flag & sequence after async KB lookup
       const latestAfterLookup = latestTicketsByIdRef.current.get(ticketId);
       if (
         vaSeqCounterRef.current !== mySeq ||
-        latestAfterLookup?.virtualAssistantPaused === true ||
+        !isConversationAiEnabled(latestAfterLookup) ||
         isTicketClosedOrExpired(latestAfterLookup)
       ) {
         return;
@@ -1832,8 +1924,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         pendingVaTaskRef.current = null;
         setVirtualAssistantTyping(null);
 
-        const freshTicket = latestTicketsByIdRef.current.get(ticketId);
-        if (freshTicket?.virtualAssistantPaused === true || isTicketClosedOrExpired(freshTicket)) {
+        const freshTicket = await fetchFreshTicketControl(ticketId);
+        if (!isConversationAiEnabled(freshTicket) || isTicketClosedOrExpired(freshTicket)) {
           if (typeof navigator === 'undefined' || navigator.onLine !== false) {
             updateDoc(doc(db, 'support_tickets', ticketId), { vaTypingUntilMs: 0 }).catch(() => {});
           }
@@ -1868,7 +1960,11 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           if (match.unmatched) {
             void recordUnansweredQuestion(customerText, ticketId);
           }
-        } catch (err) {
+        } catch (err: any) {
+          if (err?.code === 'permission-denied') {
+            // Authoritative Firestore rule blocked AI reply because admin toggled AI ASSISTANT OFF
+            return;
+          }
           console.warn('Virtual assistant delayed reply write notice:', err);
         }
       }, delayMs);
@@ -1880,6 +1976,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       };
     },
     [
+      fetchFreshTicketControl,
       cancelPendingVirtualAssistant,
       performAuthenticatedHandover,
       resolveAutomatedSupportReply,
@@ -1888,7 +1985,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  // When internet reconnects, process VA evaluation for customer messages queued while offline (only if VA is Active)
+  // When internet reconnects, process VA evaluation for customer messages queued while offline (only if AI ASSISTANT is ON)
   useEffect(() => {
     if (!isOnline || !user?.uid || offlinePendingVaRef.current.length === 0) return;
     const queuedItems = [...offlinePendingVaRef.current];
@@ -1896,7 +1993,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     const latestItem = queuedItems[queuedItems.length - 1];
     if (latestItem) {
       const freshTicket = latestTicketsByIdRef.current.get(latestItem.ticketId);
-      if (freshTicket?.virtualAssistantPaused !== true && !isTicketClosedOrExpired(freshTicket)) {
+      if (isConversationAiEnabled(freshTicket) && !isTicketClosedOrExpired(freshTicket)) {
         void scheduleAuthenticatedVirtualAssistantReply(latestItem.ticketId, latestItem.text);
       }
     }
@@ -2135,10 +2232,10 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        // Virtual Assistant Coexistence:
-        // Even when a human agent is assigned, Virtual Assistant continues responding
-        // UNLESS virtualAssistantPaused === true on this conversation.
-        if (targetTicket?.virtualAssistantPaused === true) {
+        // AI Assistant Coexistence:
+        // Even when a human agent is assigned, AI Assistant continues responding
+        // UNLESS AI ASSISTANT has been toggled OFF on this conversation.
+        if (!isConversationAiEnabled(targetTicket)) {
           return;
         }
 
@@ -2680,6 +2777,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           resolvedAtMs: null,
           closeAfterMs: null,
           lastCustomerActivityAtMs: Date.now(),
+          inactivityWarningSentAtMs: null,
+          inactivityWarningSentForActivityMs: null,
           updated_at: serverTimestamp(),
         });
         await appendAuthenticatedMessage(ticketId, {
@@ -2698,21 +2797,11 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const markSessionHandled = useCallback((uid?: string | null) => {
     if (!uid) return;
     sessionHandledUidsRef.current.add(uid);
-    try {
-      sessionStorage.setItem(getSessionHandledKey(uid), '1');
-    } catch {}
   }, []);
 
   const isSessionHandled = useCallback((uid?: string | null): boolean => {
     if (!uid) return false;
-    if (sessionHandledUidsRef.current.has(uid)) return true;
-    try {
-      if (sessionStorage.getItem(getSessionHandledKey(uid)) === '1') {
-        sessionHandledUidsRef.current.add(uid);
-        return true;
-      }
-    } catch {}
-    return false;
+    return sessionHandledUidsRef.current.has(uid);
   }, []);
 
   const getOrPickReturningDelay = useCallback((uid: string): number => {
@@ -2766,6 +2855,12 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     setShowOnboardingWelcomeBanner(false);
   }, []);
 
+  const dismissHomeIntroPopup = useCallback(() => {
+    setShowHomeIntroPopup(false);
+    const key = user?.uid || 'guest';
+    sessionHandledUidsRef.current.add(key);
+  }, [user?.uid]);
+
   const isGoogleUserAccount = Boolean(
     profile?.is_google_user || user?.providerData?.some((p) => p.providerId === 'google.com')
   );
@@ -2784,8 +2879,16 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       isVerifiedAccount &&
       !isGoogleProfileIncomplete(user, profile)
   );
+  const isHomepagePopupPath =
+    location.pathname === '/home' ||
+    location.pathname === '/' ||
+    location.pathname === '/welcome';
   const isEligibleAutoOpenRoute = !isExcludedAutoOpenPath(location.pathname);
-  const isEligibleForAutoOpen = isActiveAuthenticatedAccount && isEligibleAutoOpenRoute && !isOpen;
+  const isEligibleForAutoOpen =
+    isHomepagePopupPath &&
+    !isOpen &&
+    !isCipher &&
+    (!user?.uid || isActiveAuthenticatedAccount);
 
   const hasCompletedWelcomeOnboarding = Boolean(
     profile?.withdraw_methods?.chatbot_welcome_seen === true ||
@@ -2814,12 +2917,15 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       (profile?.withdraw_methods?.chatbot_onboarding_pending === true || isFreshAccountByMetadata)
   );
 
+  const popupSessionKey = user?.uid || 'guest';
+
   const latestAutoOpenStateRef = useRef({
     user,
     profile,
     isOpen,
     isEligibleForAutoOpen,
     isFirstTimeNewOnboardingUser,
+    isEligibleAutoOpenRoute,
   });
   latestAutoOpenStateRef.current = {
     user,
@@ -2827,9 +2933,10 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     isOpen,
     isEligibleForAutoOpen,
     isFirstTimeNewOnboardingUser,
+    isEligibleAutoOpenRoute,
   };
 
-  // Clear session state cleanly on sign-out so subsequent login gets a fresh returning-user session
+  // Clear session state cleanly on sign-out so subsequent login gets a fresh session pop-up
   useEffect(() => {
     const uid = user?.uid || null;
     if (uid) {
@@ -2855,44 +2962,48 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    setShowHomeIntroPopup(false);
     setShowOnboardingWelcomeBanner(false);
     setIsClosing(false);
   }, [user?.uid]);
 
   // If user opens chatbot manually or lands on /support-chat, cancel any pending auto-open timer
   useEffect(() => {
-    if (isOpen && user?.uid) {
+    if (isOpen) {
       if (autoOpenTimerRef.current) {
         clearTimeout(autoOpenTimerRef.current);
         autoOpenTimerRef.current = null;
         activeAutoOpenUidRef.current = null;
       }
-      markSessionHandled(user.uid);
+      setShowHomeIntroPopup(false);
+      markSessionHandled(popupSessionKey);
     }
-  }, [isOpen, user?.uid, markSessionHandled]);
+  }, [isOpen, popupSessionKey, markSessionHandled]);
 
-  // Schedule automatic chatbot appearance once per authenticated session
+  // Schedule non-obstructive automatic chatbot intro pop-up ~3.5 seconds after homepage loads, once per session
   useEffect(() => {
-    const uid = user?.uid;
-    if (!uid || !isEligibleForAutoOpen) {
+    if (!isEligibleForAutoOpen) {
       if (autoOpenTimerRef.current) {
         clearTimeout(autoOpenTimerRef.current);
         autoOpenTimerRef.current = null;
         activeAutoOpenUidRef.current = null;
       }
+      if (!isHomepagePopupPath) {
+        setShowHomeIntroPopup(false);
+      }
       return;
     }
 
-    if (isSessionHandled(uid)) {
+    if (isSessionHandled(popupSessionKey)) {
       return;
     }
 
-    if (autoOpenTimerRef.current && activeAutoOpenUidRef.current === uid) {
+    if (autoOpenTimerRef.current && activeAutoOpenUidRef.current === popupSessionKey) {
       return;
     }
 
-    const delayMs = isFirstTimeNewOnboardingUser ? 3000 : getOrPickReturningDelay(uid);
-    activeAutoOpenUidRef.current = uid;
+    const delayMs = 3500;
+    activeAutoOpenUidRef.current = popupSessionKey;
 
     autoOpenTimerRef.current = setTimeout(() => {
       autoOpenTimerRef.current = null;
@@ -2900,28 +3011,20 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
       const snapshot = latestAutoOpenStateRef.current;
       if (
-        !snapshot.user?.uid ||
-        snapshot.user.uid !== uid ||
         !snapshot.isEligibleForAutoOpen ||
         snapshot.isOpen ||
-        isSessionHandled(uid)
+        isSessionHandled(popupSessionKey)
       ) {
         return;
       }
 
-      markSessionHandled(uid);
+      markSessionHandled(popupSessionKey);
 
-      if (snapshot.isFirstTimeNewOnboardingUser) {
+      if (snapshot.isFirstTimeNewOnboardingUser && snapshot.user) {
         void markWelcomeOnboardingCompleted(snapshot.user, snapshot.profile);
-        setShowOnboardingWelcomeBanner(true);
       }
 
-      if (closeTimerRef.current) {
-        clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-      setIsClosing(false);
-      navigate('/support-chat');
+      setShowHomeIntroPopup(true);
     }, delayMs);
 
     return () => {
@@ -2932,14 +3035,12 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       }
     };
   }, [
-    user?.uid,
+    popupSessionKey,
+    isHomepagePopupPath,
     isEligibleForAutoOpen,
-    isFirstTimeNewOnboardingUser,
     isSessionHandled,
     markSessionHandled,
-    getOrPickReturningDelay,
     markWelcomeOnboardingCompleted,
-    navigate,
   ]);
 
   useEffect(() => {
@@ -2963,6 +3064,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    setShowHomeIntroPopup(false);
+    markSessionHandled(popupSessionKey);
     if (user?.uid) {
       markSessionHandled(user.uid);
     }
@@ -2970,7 +3073,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     if (location.pathname !== '/support-chat') {
       navigate('/support-chat');
     }
-  }, [location.pathname, navigate, user?.uid, markSessionHandled]);
+  }, [location.pathname, navigate, user?.uid, popupSessionKey, markSessionHandled]);
 
   const closeChat = useCallback(() => {
     if (location.pathname !== '/support-chat' || isClosing) return;
@@ -2979,9 +3082,11 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       autoOpenTimerRef.current = null;
       activeAutoOpenUidRef.current = null;
     }
+    markSessionHandled(popupSessionKey);
     if (user?.uid) {
       markSessionHandled(user.uid);
     }
+    setShowHomeIntroPopup(false);
     setShowOnboardingWelcomeBanner(false);
     setArchivedClosureView(null);
 
@@ -3011,7 +3116,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       setIsClosing(false);
       navigate(target);
     }, 290);
-  }, [location.pathname, isClosing, navigate, user?.uid, markSessionHandled]);
+  }, [location.pathname, isClosing, navigate, user?.uid, popupSessionKey, markSessionHandled]);
 
   const toggleChat = useCallback(() => {
     if (location.pathname === '/support-chat') {
@@ -3038,7 +3143,13 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
   const welcomeQuestionsLoaded = welcomeSnapshotReady || welcomeMetaSeeded !== null;
 
-  const messages = archivedClosureView
+  const isSelectedTicketDeleted = isTicketDeleted(
+    archivedClosureView ? archivedClosureView.ticket : activeTicket
+  );
+
+  const messages = isSelectedTicketDeleted
+    ? []
+    : archivedClosureView
     ? archivedClosureView.messages
     : isAuthenticatedUser
     ? authMessages
@@ -3047,6 +3158,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const value: ChatbotContextValue = {
     isOpen,
     isClosing,
+    showHomeIntroPopup,
+    dismissHomeIntroPopup,
     showOnboardingWelcomeBanner,
     dismissOnboardingWelcomeBanner,
     isLoading,

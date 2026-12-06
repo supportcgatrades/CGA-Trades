@@ -33,6 +33,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useUI } from '../contexts/UIContext';
 import { cn } from '../lib/utils';
 import { getAccountCountryName } from '../services/paymentRouting';
+import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
 
 interface GoogleProfileCompletionProps {
   user: FirebaseUser;
@@ -111,7 +112,7 @@ export default function GoogleProfileCompletion({
   const { openVerificationSuccess } = useUI();
 
   // Profile Avatar / Photo State
-  const initialPhoto = profile?.photoURL || user.photoURL || '';
+  const initialPhoto = resolveUserProfilePhoto(profile, user) || '';
   const [photoURL, setPhotoURL] = useState<string>(initialPhoto);
   const [showPhotoModal, setShowPhotoModal] = useState<boolean>(false);
   const [photoMode, setPhotoMode] = useState<'options' | 'avatar'>('options');
@@ -164,8 +165,8 @@ export default function GoogleProfileCompletion({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Default avatar fallback
-  const defaultAvatar = `https://api.dicebear.com/7.x/avataaars/svg?seed=${username.trim() || user.displayName || userEmail.split('@')[0] || 'nexus'}`;
-  const displayAvatar = photoURL || profile?.photoURL || user.photoURL || defaultAvatar;
+  const defaultAvatar = getDefaultUserAvatar(profile, user);
+  const displayAvatar = photoURL || resolveUserProfilePhoto(profile, user) || defaultAvatar;
 
   // Filter countries for modal
   const filteredCountries = COUNTRIES.filter(c => 

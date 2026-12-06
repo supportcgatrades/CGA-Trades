@@ -15,6 +15,7 @@ import { COUNTRIES } from '../constants/countries';
 import { db, fetchUserDocStatusRest, upsertUserDocRest } from '../lib/firebase';
 import { broadcastActivity } from '../lib/activity_logger';
 import { normalizePhoneNumber } from './phone';
+import { resolveUserProfilePhoto } from './profilePhoto';
 
 export interface ConfirmedCountryInfo {
   countryName: string;
@@ -315,6 +316,10 @@ export async function ensureUserProfileInFirestore(
         if (!existingData.auth_provider) {
           safeUpdates.auth_provider = authProvider;
         }
+        const existingPhoto = resolveUserProfilePhoto(existingData, null);
+        if (!existingPhoto && firebaseUser.photoURL && firebaseUser.photoURL.trim()) {
+          safeUpdates.photoURL = firebaseUser.photoURL.trim();
+        }
 
         if (Object.keys(safeUpdates).length > 0) {
           safeUpdates.updated_at = new Date().toISOString();
@@ -473,6 +478,9 @@ export async function ensureUserProfileInFirestore(
         username: resolvedUsername,
         email: resolvedEmail,
         phone: resolvedPhone,
+        ...(firebaseUser.photoURL && firebaseUser.photoURL.trim()
+          ? { photoURL: firebaseUser.photoURL.trim() }
+          : {}),
         country: countryName,
         countryName,
         country_code: countryCode,

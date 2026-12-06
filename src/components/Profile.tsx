@@ -41,6 +41,7 @@ import { AnimatePresence } from 'motion/react';
 import { normalizePhoneNumber } from '../utils/phone';
 import { getAccountCountryName } from '../services/paymentRouting';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
+import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
 import GoogleProfileCompletion from './GoogleProfileCompletion';
 import PremiumLoader from './PremiumLoader';
 
@@ -105,13 +106,21 @@ export default function Profile() {
 
   const userCountry = getAccountCountryName(profile) || profile?.country || profile?.countryName || 'Not specified';
 
+  const resolvedProfilePhoto = resolveUserProfilePhoto(profile, user);
+  const defaultProfileAvatar = getDefaultUserAvatar(profile, user);
+  const [avatarLoadError, setAvatarLoadError] = React.useState(false);
+
+  React.useEffect(() => {
+    setAvatarLoadError(false);
+  }, [resolvedProfilePhoto, editPhotoURL]);
+
   React.useEffect(() => {
     if (profile) {
       setEditName(profile.name || '');
       setEditPhone(profile.phone || '');
-      setEditPhotoURL(profile.photoURL || '');
+      setEditPhotoURL(resolvedProfilePhoto || '');
     }
-  }, [profile]);
+  }, [profile, resolvedProfilePhoto]);
 
   React.useEffect(() => {
     if (isVerificationFlowActive === null && user && !loading && profile) {
@@ -334,8 +343,13 @@ export default function Profile() {
           >
             <div className="w-12 h-12 rounded-full border border-slate-200 dark:border-white/10 p-0.5 overflow-hidden bg-slate-100 dark:bg-white/5 backdrop-blur-sm shadow-md hover:scale-105 transition-transform">
               <img 
-                src={(isEditing ? editPhotoURL : profile?.photoURL) || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile?.username || 'nexus'}`} 
+                src={
+                  (!avatarLoadError && ((isEditing ? editPhotoURL : resolvedProfilePhoto) || undefined)) ||
+                  defaultProfileAvatar
+                } 
                 alt="Avatar" 
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarLoadError(true)}
                 className="w-full h-full object-cover rounded-full" 
               />
             </div>
@@ -378,7 +392,7 @@ export default function Profile() {
                     setIsEditing(false);
                     setEditName(profile?.name || '');
                     setEditPhone(profile?.phone || '');
-                    setEditPhotoURL(profile?.photoURL || '');
+                    setEditPhotoURL(resolvedProfilePhoto || '');
                   }}
                   className="px-2 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/10 dark:text-white/80 rounded-xl text-[10px] font-bold tracking-wider transition-all cursor-pointer"
                 >
@@ -413,8 +427,13 @@ export default function Profile() {
                 className="w-28 h-28 lg:w-32 lg:h-32 rounded-full border-4 border-slate-200 dark:border-white/20 p-1.5 overflow-hidden bg-slate-100 dark:bg-white/10 hover:bg-slate-200/60 dark:hover:bg-white/20 backdrop-blur-sm shadow-md dark:shadow-2xl cursor-pointer hover:opacity-95 active:scale-95 transition-all focus:outline-none text-left"
               >
                 <img 
-                  src={(isEditing ? editPhotoURL : profile?.photoURL) || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile?.username || 'nexus'}`} 
+                  src={
+                    (!avatarLoadError && ((isEditing ? editPhotoURL : resolvedProfilePhoto) || undefined)) ||
+                    defaultProfileAvatar
+                  } 
                   alt="Avatar" 
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarLoadError(true)}
                   className="w-full h-full object-cover rounded-full" 
                 />
               </button>
@@ -493,7 +512,7 @@ export default function Profile() {
                         setIsEditing(false);
                         setEditName(profile?.name || '');
                         setEditPhone(profile?.phone || '');
-                        setEditPhotoURL(profile?.photoURL || '');
+                        setEditPhotoURL(resolvedProfilePhoto || '');
                       }}
                       className="px-3 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/10 dark:text-white/80 rounded-xl text-[10px] font-bold tracking-wider transition-all cursor-pointer"
                     >
@@ -527,8 +546,10 @@ export default function Profile() {
                     <div className="col-span-12 md:col-span-8 flex flex-col sm:flex-row items-center gap-4">
                       <div className="w-14 h-14 rounded-full border border-slate-200 dark:border-white/10 overflow-hidden bg-slate-100 dark:bg-white/5 flex-shrink-0">
                         <img 
-                          src={editPhotoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${profile?.username || 'nexus'}`} 
+                          src={(!avatarLoadError && editPhotoURL) || defaultProfileAvatar} 
                           alt="Avatar Preview" 
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarLoadError(true)}
                           className="w-full h-full object-cover" 
                         />
                       </div>

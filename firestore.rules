@@ -126,14 +126,29 @@ service cloud.firestore {
     function isValidSupportAgent(data) {
       return data.keys().hasAll(['id', 'displayName', 'isActive', 'createdAt', 'updatedAt']) &&
              data.keys().hasOnly([
-               'id', 'displayName', 'gender', 'roleTitle', 'photoUrl', 'storagePath',
-               'isActive', 'updatedByName', 'createdAt', 'updatedAt'
+               'id', 'displayName', 'gender', 'roleTitle', 'photoUrl', 'photoDataUrl',
+               'photoMimeType', 'photoWidth', 'photoHeight', 'photoByteSize', 'photoUpdatedAt',
+               'storagePath', 'isActive', 'updatedByName', 'createdAt', 'updatedAt'
              ]) &&
              data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
              data.displayName is string && data.displayName.trim().size() >= 1 && data.displayName.size() <= 80 &&
              (!data.keys().hasAny(['gender']) || data.gender in ['female', 'male', 'neutral']) &&
              (!data.keys().hasAny(['roleTitle']) || (data.roleTitle is string && data.roleTitle.size() <= 120)) &&
-             (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 2048)) &&
+             (!data.keys().hasAny(['photoUrl']) || (
+               data.photoUrl is string &&
+               data.photoUrl.size() <= 350000 &&
+               (data.photoUrl == '' || data.photoUrl.matches('^https://.*') || data.photoUrl.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
+             )) &&
+             (!data.keys().hasAny(['photoDataUrl']) || (
+               data.photoDataUrl is string &&
+               data.photoDataUrl.size() <= 350000 &&
+               (data.photoDataUrl == '' || data.photoDataUrl.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
+             )) &&
+             (!data.keys().hasAny(['photoMimeType']) || data.photoMimeType in ['image/webp', 'image/jpeg', 'image/png']) &&
+             (!data.keys().hasAny(['photoWidth']) || (data.photoWidth is number && data.photoWidth >= 1 && data.photoWidth <= 2048)) &&
+             (!data.keys().hasAny(['photoHeight']) || (data.photoHeight is number && data.photoHeight >= 1 && data.photoHeight <= 2048)) &&
+             (!data.keys().hasAny(['photoByteSize']) || (data.photoByteSize is number && data.photoByteSize >= 0 && data.photoByteSize <= 350000)) &&
+             (!data.keys().hasAny(['photoUpdatedAt']) || data.photoUpdatedAt is timestamp) &&
              (!data.keys().hasAny(['storagePath']) || (data.storagePath is string && data.storagePath.size() <= 512)) &&
              data.isActive is bool &&
              (!data.keys().hasAny(['updatedByName']) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
@@ -384,16 +399,21 @@ service cloud.firestore {
              ticketData.get('isArchived', false) == true;
     }
 
+    function isTicketDeleted(ticketData) {
+      return ticketData.get('status', '') == 'deleted' ||
+             ticketData.get('isDeleted', false) == true;
+    }
+
     match /support_tickets/{id} {
       allow get: if isCipher() || (
         isSignedIn() &&
         resource.data.userId == request.auth.uid &&
-        !isTicketArchived(resource.data)
+        (isTicketDeleted(resource.data) || !isTicketArchived(resource.data))
       );
       allow list: if isCipher() || (
         isSignedIn() &&
         resource.data.userId == request.auth.uid &&
-        resource.data.status in ['open', 'pending', 'queued', 'assigned', 'resolved', 'reopened', 'in-progress', 'closed']
+        resource.data.status in ['open', 'pending', 'queued', 'assigned', 'resolved', 'reopened', 'in-progress', 'closed', 'deleted']
       );
       allow create: if isValidId(id) && (
         (
@@ -402,12 +422,16 @@ service cloud.firestore {
           incoming().status in ['open', 'queued'] &&
           incoming().get('handlingMode', 'ai') in ['ai', 'queued'] &&
           incoming().get('isArchived', false) == false &&
+          incoming().get('isDeleted', false) == false &&
           !incoming().keys().hasAny([
             'assignedAgentUid',
             'assignedAgentId',
             'assignedAgentName',
             'assignedAgentPhotoUrl',
             'virtualAssistantPaused',
+            'aiAssistantEnabled',
+            'aiAssistantUpdatedBy',
+            'aiAssistantUpdatedAt',
             'agentTypingName',
             'agentTypingUntilMs',
             'awaitingPaymentVerification',
@@ -416,7 +440,12 @@ service cloud.firestore {
             'resolvedAt',
             'resolvedAtMs',
             'archivedAt',
-            'archivedAtMs'
+            'archivedAtMs',
+            'deletedAt',
+            'deletedAtMs',
+            'deletedBy',
+            'closedAt',
+            'closedAtMs'
           ])
         ) ||
         (
@@ -432,6 +461,7 @@ service cloud.firestore {
           incoming().status == 'queued' &&
           incoming().handlingMode == 'queued' &&
           incoming().get('isArchived', false) == false &&
+          incoming().get('isDeleted', false) == false &&
           incoming().message is string && incoming().message.size() <= 4000 &&
           !incoming().keys().hasAny([
             'assignedAgentUid',
@@ -439,6 +469,9 @@ service cloud.firestore {
             'assignedAgentName',
             'assignedAgentPhotoUrl',
             'virtualAssistantPaused',
+            'aiAssistantEnabled',
+            'aiAssistantUpdatedBy',
+            'aiAssistantUpdatedAt',
             'agentTypingName',
             'agentTypingUntilMs',
             'awaitingPaymentVerification',
@@ -447,7 +480,12 @@ service cloud.firestore {
             'resolvedAt',
             'resolvedAtMs',
             'archivedAt',
-            'archivedAtMs'
+            'archivedAtMs',
+            'deletedAt',
+            'deletedAtMs',
+            'deletedBy',
+            'closedAt',
+            'closedAtMs'
           ])
         )
       );
@@ -456,6 +494,7 @@ service cloud.firestore {
         resource.data.userId == request.auth.uid &&
         incoming().userId == resource.data.userId &&
         existing().status != 'closed' &&
+        !isTicketDeleted(existing()) &&
         !isTicketArchived(existing()) &&
         (
           (
@@ -560,6 +599,7 @@ service cloud.firestore {
           (
             isSignedIn() &&
             get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
+            !isTicketDeleted(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
             !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data)
           )
         );
@@ -568,6 +608,7 @@ service cloud.firestore {
           (
             isSignedIn() &&
             get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
+            !isTicketDeleted(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
             !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data)
           )
         );
@@ -580,13 +621,21 @@ service cloud.firestore {
             isCipher() ||
             (
               get(/databases/$(database)/documents/support_tickets/$(id)).data.status != 'closed' &&
+              !isTicketDeleted(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
               !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
               (!incoming().keys().hasAny(['attachment']) || incoming().senderType == 'user') &&
               (
                 (
                   isSignedIn() &&
                   get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
-                  incoming().senderType in ['user', 'ai', 'system']
+                  (
+                    incoming().senderType in ['user', 'system'] ||
+                    (
+                      incoming().senderType == 'ai' &&
+                      get(/databases/$(database)/documents/support_tickets/$(id)).data.get('aiAssistantEnabled', true) == true &&
+                      get(/databases/$(database)/documents/support_tickets/$(id)).data.get('virtualAssistantPaused', false) != true
+                    )
+                  )
                 ) ||
                 (
                   get(/databases/$(database)/documents/support_tickets/$(id)).data.get('isGuest', false) == true &&

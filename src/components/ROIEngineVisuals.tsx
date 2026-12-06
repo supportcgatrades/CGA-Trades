@@ -210,7 +210,7 @@ export const TradingActivity = React.memo(({ className, variant = 'compact' }: {
 
   if (variant === 'home') {
     return (
-      <div className={cn("flex flex-col gap-1.5 w-full", className)}>
+      <div className={cn("flex flex-col gap-1.5 w-full min-w-0", className)}>
         <AnimatePresence mode="popLayout">
           {activeItems.map((item) => (
             <motion.div
@@ -221,12 +221,12 @@ export const TradingActivity = React.memo(({ className, variant = 'compact' }: {
               exit={{ x: -12, opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.35, ease: "easeOut" }}
               style={{ willChange: 'transform, opacity', translateZ: 0 }}
-              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50/95 dark:bg-[#0d1017]/90 border border-slate-200/80 dark:border-white/10 shadow-xs text-[11px] leading-tight cursor-default"
+              className="flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-slate-50/95 dark:bg-[#0d1017]/90 border border-slate-200/80 dark:border-white/10 shadow-xs text-[10.5px] sm:text-[11px] leading-tight cursor-default min-w-0"
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
                   className={cn(
-                    "px-1.5 py-0.5 rounded-[5px] text-[9px] font-black uppercase tracking-wider shrink-0",
+                    "px-1.5 py-0.5 rounded-[5px] text-[8.5px] sm:text-[9px] font-black uppercase tracking-wider shrink-0",
                     item.type === 'bull'
                       ? "bg-emerald-500/15 text-[#009e42] dark:text-emerald-400"
                       : "bg-red-500/15 text-red-600 dark:text-red-400"
@@ -234,13 +234,13 @@ export const TradingActivity = React.memo(({ className, variant = 'compact' }: {
                 >
                   {item.action}
                 </span>
-                <span className="font-mono font-bold text-slate-800 dark:text-white/90 truncate tracking-tight">
+                <span className="font-mono font-bold text-slate-800 dark:text-white/90 truncate tracking-tight min-w-0">
                   {item.pair}
                 </span>
               </div>
               <span
                 className={cn(
-                  "font-mono font-bold tabular-nums shrink-0 text-[11px]",
+                  "font-mono font-bold tabular-nums shrink-0 text-[10.5px] sm:text-[11px]",
                   item.type === 'bull'
                     ? "text-[#009e42] dark:text-emerald-400"
                     : "text-red-600 dark:text-red-400"

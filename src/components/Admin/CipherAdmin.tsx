@@ -15,6 +15,7 @@ import {
   Activity,
   LogOut,
   ChevronRight,
+  ChevronDown,
   TrendingUp,
   Wallet,
   Coins,
@@ -72,12 +73,13 @@ import {
 } from 'firebase/firestore';
 import { db, fetchAllUsersRest } from '../../lib/firebase';
 import { useAuth, getRoiByAmountDynamic, calculateExpectedDailyRoi, isLegacyUser, getEffectiveRoiRate } from '../../contexts/AuthContext';
+import { useTheme } from '../../contexts/ThemeContext';
 import { useNavigate } from 'react-router-dom';
 import { logAudit } from '../../lib/auth_security';
 import CipherRetirementAdmin from './CipherRetirementAdmin';
 import CipherLoansAdmin from './CipherLoansAdmin';
 import CipherSecuritiesReports from './CipherSecuritiesReports';
-import CipherCustomerSupport from './CipherCustomerSupport';
+import CipherCustomerSupport, { type SupportDeskTab } from './CipherCustomerSupport';
 import MarketHolidayPanel from './MarketHolidayPanel';
 
 // --- HELPERS & COMPONENTS ---
@@ -853,9 +855,14 @@ function StatCard({ label, value, icon: Icon, color, onClick }: { label: string,
 
 export default function CipherAdmin() {
   const { user, profile, logout, plans, isCipher: authIsCipher } = useAuth();
+  const { isLight } = useTheme();
   const navigate = useNavigate();
   const mainScrollRef = useRef<HTMLElement>(null);
-  const [activeTab, setActiveTab] = useState<'canalytics' | 'cdeposits' | 'cwithdrawals' | 'cinvestments' | 'cuser' | 'cinactiveusers' | 'ckycs' | 'csecurity' | 'cplans' | 'cui_editor' | 'cnewsletter' | 'cnotifications' | 'ctransactions' | 'csettings' | 'cadverts' | 'ctwn_token' | 'csupport_tickets' | 'cmining' | 'caimarketplace'>('canalytics');
+  const [activeTab, setActiveTab] = useState<'canalytics' | 'cdeposits' | 'cwithdrawals' | 'cinvestments' | 'cuser' | 'cinactiveusers' | 'ckycs' | 'csecurity' | 'cplans' | 'cui_editor' | 'cnewsletter' | 'cnotifications' | 'ctransactions' | 'csettings' | 'cadverts' | 'ctwn_token' | 'csupport_tickets' | 'cmining' | 'caimarketplace' | 'cretirement' | 'cloans' | 'csecurities'>('canalytics');
+  const [supportSubTab, setSupportSubTab] = useState<SupportDeskTab>('live_support');
+  const [supportSubTabNonce, setSupportSubTabNonce] = useState(0);
+  const [openNavDropdown, setOpenNavDropdown] = useState<string | null>(null);
+  const desktopNavRef = useRef<HTMLDivElement>(null);
   const [isMobileAdminMenuOpen, setIsMobileAdminMenuOpen] = useState(false);
   const [initialUsersCount, setInitialUsersCount] = useState<number | null>(null);
   const [initialSubscribersCount, setInitialSubscribersCount] = useState<number | null>(null);
@@ -2497,8 +2504,31 @@ export default function CipherAdmin() {
     }
   }, [activeTab, isDetailView]);
 
-  const handleTabChange = (tab: any) => {
+  useEffect(() => {
+    if (!openNavDropdown) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (desktopNavRef.current && !desktopNavRef.current.contains(e.target as Node)) {
+        setOpenNavDropdown(null);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenNavDropdown(null);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [openNavDropdown]);
+
+  const handleTabChange = (tab: any, nextSupportSubTab?: SupportDeskTab) => {
     setActiveTab(tab);
+    if (nextSupportSubTab) {
+      setSupportSubTab(nextSupportSubTab);
+      setSupportSubTabNonce((n) => n + 1);
+    }
+    setOpenNavDropdown(null);
     setIsDetailView(false);
     setIsMobileAdminMenuOpen(false);
     requestAnimationFrame(() => {
@@ -2513,7 +2543,12 @@ export default function CipherAdmin() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050608] text-white flex flex-col lg:flex-row relative">
+    <div
+      className={cn(
+        'min-h-screen flex flex-col relative transition-colors duration-200',
+        isLight ? 'bg-slate-50 text-slate-900' : 'bg-[#050608] text-white'
+      )}
+    >
       {/* Mobile Top Header */}
       <header className="fixed top-0 inset-x-0 h-16 bg-white/95 dark:bg-[#050608]/95 backdrop-blur-md border-b border-slate-200 dark:border-white/10 z-[100] flex items-center justify-between px-6 lg:hidden">
         <div className="flex items-center gap-3">
@@ -2539,14 +2574,18 @@ export default function CipherAdmin() {
             className="fixed inset-x-0 top-16 bottom-0 bg-white/98 dark:bg-[#050608]/98 backdrop-blur-xl z-[90] lg:hidden overflow-y-auto border-t border-slate-200 dark:border-white/10"
           >
             <div className="p-6 space-y-3 pb-24">
-              <p className="text-[8px] font-black uppercase tracking-[0.3em] text-aura-muted mb-4 pl-2">CIPHER SECTION MAPPING</p>
+              <p className={cn('text-[8px] font-black uppercase tracking-[0.3em] mb-4 pl-2', isLight ? 'text-slate-500' : 'text-aura-muted')}>
+                CIPHER SECTION MAPPING
+              </p>
               
               <div className="space-y-1">
                 <button
                   onClick={() => { handleTabChange('canalytics'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'canalytics' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'canalytics'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2559,7 +2598,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cdeposits'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cdeposits' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cdeposits'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2577,7 +2618,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cwithdrawals'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cwithdrawals' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cwithdrawals'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2595,7 +2638,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cinvestments'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cinvestments' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cinvestments'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2613,7 +2658,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cmining'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cmining' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cmining'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2631,7 +2678,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('caimarketplace'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'caimarketplace' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'caimarketplace'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2649,7 +2698,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cuser'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cuser' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cuser'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2662,7 +2713,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cinactiveusers'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cinactiveusers' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cinactiveusers'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2675,7 +2728,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('ckycs'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'ckycs' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'ckycs'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2688,7 +2743,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('csecurity'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'csecurity' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'csecurity'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2701,7 +2758,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cplans'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cplans' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cplans'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2714,7 +2773,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cretirement'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cretirement' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cretirement'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2727,7 +2788,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cloans'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cloans' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cloans'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2740,7 +2803,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('csecurities'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'csecurities' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'csecurities'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2753,7 +2818,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cui_editor'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cui_editor' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cui_editor'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2766,7 +2833,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cnewsletter'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cnewsletter' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cnewsletter'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2779,7 +2848,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('cnotifications'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cnotifications' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cnotifications'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2792,7 +2863,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('ctransactions'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'ctransactions' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'ctransactions'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2802,10 +2875,32 @@ export default function CipherAdmin() {
                 </button>
 
                 <button
+                  onClick={() => { handleTabChange('ctwn_token'); setIsMobileAdminMenuOpen(false); }}
+                  className={cn(
+                    "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
+                    activeTab === 'ctwn_token'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                  )}
+                >
+                  <div className="flex items-center gap-3">
+                    <Coins size={18} />
+                    <span className="text-[10px] uppercase tracking-widest">TWN Token</span>
+                  </div>
+                  {pendingTwnCount > 0 && (
+                    <span className="px-2 py-0.5 bg-red-500 text-white font-mono font-black text-[9px] rounded-full">
+                      {pendingTwnCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
                   onClick={() => { handleTabChange('cadverts'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'cadverts' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'cadverts'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2818,7 +2913,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('csupport_tickets'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'csupport_tickets' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'csupport_tickets'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2836,7 +2933,9 @@ export default function CipherAdmin() {
                   onClick={() => { handleTabChange('csettings'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
                     "flex items-center justify-between w-full p-4 rounded-xl transition-all duration-300",
-                    activeTab === 'csettings' ? "bg-aura-lime text-aura-black font-black" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
+                    activeTab === 'csettings'
+                      ? isLight ? "bg-[#009e42] text-white font-black" : "bg-aura-lime text-aura-black font-black"
+                      : isLight ? "text-slate-700 hover:text-slate-950 hover:bg-slate-100 font-bold" : "text-aura-muted hover:text-white hover:bg-white/5 font-bold"
                   )}
                 >
                   <div className="flex items-center gap-3">
@@ -2846,7 +2945,7 @@ export default function CipherAdmin() {
                 </button>
               </div>
 
-              <div className="pt-6 border-t border-white/5">
+              <div className={cn('pt-6 border-t', isLight ? 'border-slate-200' : 'border-white/5')}>
                 <button
                   onClick={async () => {
                     setIsMobileAdminMenuOpen(false);
@@ -2864,60 +2963,246 @@ export default function CipherAdmin() {
         )}
       </AnimatePresence>
 
-      {/* Sidebar */}
-      <aside className="w-64 border-r border-white/5 flex flex-col p-6 hidden lg:flex">
-        <div className="flex items-center gap-3 mb-12">
-          <img src="https://i.imgur.com/nRbbYnS.png" alt="Cipher Terminal Logo" className="w-10 h-10 lg:w-12 lg:h-12 object-contain" />
-          <span className="text-sm font-black uppercase tracking-tighter">CIPHER TERMINAL</span>
+      {/* Desktop Horizontal Top Navbar with Categorized Dropdown Menus */}
+      <header
+        ref={desktopNavRef}
+        data-testid="admin-desktop-top-nav"
+        data-theme-mode={isLight ? 'light' : 'dark'}
+        className={cn(
+          'hidden lg:flex items-center justify-between gap-4 px-6 xl:px-8 h-16 backdrop-blur-xl border-b sticky top-0 z-[100] transition-colors duration-200',
+          isLight
+            ? 'bg-white/95 border-slate-200/90 text-slate-900 shadow-xs'
+            : 'bg-[#07090d]/95 border-white/10 text-white'
+        )}
+      >
+        <div className="flex items-center gap-3 shrink-0">
+          <img
+            src="https://i.imgur.com/nRbbYnS.png"
+            alt="Cipher Terminal Logo"
+            className="w-9 h-9 object-contain"
+          />
+          <span
+            className={cn(
+              'text-xs xl:text-sm font-black uppercase tracking-tighter whitespace-nowrap',
+              isLight ? 'text-slate-900' : 'text-white'
+            )}
+          >
+            CIPHER TERMINAL
+          </span>
         </div>
 
-        <nav className="flex-1 space-y-2">
-          <SidebarItem icon={<BarChart3 size={18} />} label="Analytics" active={activeTab === 'canalytics'} onClick={() => handleTabChange('canalytics')} />
-          <SidebarItem icon={<CreditCard size={18} />} label="Deposits" active={activeTab === 'cdeposits'} onClick={() => handleTabChange('cdeposits')} badge={pendingDepositsUnseenCount} />
-          <SidebarItem icon={<ArrowDownLeft size={18} />} label="Withdrawals" active={activeTab === 'cwithdrawals'} onClick={() => handleTabChange('cwithdrawals')} badge={pendingWithdrawalsUnseenCount} />
-          <SidebarItem icon={<Zap size={18} />} label="Investments" active={activeTab === 'cinvestments'} onClick={() => handleTabChange('cinvestments')} badge={pendingInvestmentsUnseenCount} />
-          <SidebarItem icon={<Cpu size={18} />} label="Mining" active={activeTab === 'cmining'} onClick={() => handleTabChange('cmining')} badge={pendingMiningCount} />
-          <SidebarItem icon={<Bot size={18} />} label="AI Marketplace" active={activeTab === 'caimarketplace'} onClick={() => handleTabChange('caimarketplace')} badge={pendingRobotUpgradesCount} />
-          <SidebarItem icon={<Users size={18} />} label="Users Control Panel" active={activeTab === 'cuser'} onClick={() => handleTabChange('cuser')} />
-          <SidebarItem icon={<UserMinus size={18} />} label="Inactive" active={activeTab === 'cinactiveusers'} onClick={() => handleTabChange('cinactiveusers')} />
-          <SidebarItem icon={<IdCard size={18} />} label="KYC Control" active={activeTab === 'ckycs'} onClick={() => handleTabChange('ckycs')} />
-          <SidebarItem icon={<ShieldCheck size={18} />} label="Security" active={activeTab === 'csecurity'} onClick={() => handleTabChange('csecurity')} />
-          <SidebarItem icon={<TrendingUp size={18} />} label="ROI Plans" active={activeTab === 'cplans'} onClick={() => handleTabChange('cplans')} />
-          <SidebarItem icon={<ShieldCheck size={18} />} label="401(k) Details" active={activeTab === 'cretirement'} onClick={() => handleTabChange('cretirement')} />
-          <SidebarItem icon={<Landmark size={18} />} label="Loans Management" active={activeTab === 'cloans'} onClick={() => handleTabChange('cloans')} />
-          <SidebarItem icon={<BarChart3 size={18} />} label="Securities & Markets" active={activeTab === 'csecurities'} onClick={() => handleTabChange('csecurities')} />
-          <SidebarItem icon={<Play size={18} />} label="UI Studio" active={activeTab === 'cui_editor'} onClick={() => handleTabChange('cui_editor')} />
-          <SidebarItem icon={<Mail size={18} />} label="Newsletter" active={activeTab === 'cnewsletter'} onClick={() => handleTabChange('cnewsletter')} />
-          <SidebarItem icon={<Mail size={18} />} label="Notifications" active={activeTab === 'cnotifications'} onClick={() => handleTabChange('cnotifications')} />
-          <SidebarItem icon={<History size={18} />} label="Transactions" active={activeTab === 'ctransactions'} onClick={() => handleTabChange('ctransactions')} />
-          <SidebarItem icon={<Coins size={18} />} label="TWN Token" active={activeTab === 'ctwn_token'} onClick={() => handleTabChange('ctwn_token')} badge={pendingTwnCount} />
-          <SidebarItem icon={<Megaphone size={18} />} label="Adverts" active={activeTab === 'cadverts'} onClick={() => handleTabChange('cadverts')} />
-          <SidebarItem icon={<MessageSquare size={18} />} label="Customer Support" active={activeTab === 'csupport_tickets'} onClick={() => handleTabChange('csupport_tickets')} badge={pendingSupportTicketsCount} />
-          <SidebarItem icon={<Settings size={18} />} label="Settings" active={activeTab === 'csettings'} onClick={() => handleTabChange('csettings')} />
+        <nav aria-label="Admin Top Navigation" className="flex items-center gap-1.5 xl:gap-2">
+          {[
+            {
+              key: 'core',
+              label: 'Analytics, Security & Settings',
+              icon: BarChart3,
+              badge: 0,
+              items: [
+                { tab: 'canalytics', label: 'Analytics', icon: BarChart3, badge: 0 },
+                { tab: 'csecurity', label: 'Security', icon: ShieldCheck, badge: 0 },
+                { tab: 'csettings', label: 'Settings', icon: Settings, badge: 0 },
+              ],
+            },
+            {
+              key: 'finance',
+              label: 'Financial Operations',
+              icon: CreditCard,
+              badge: pendingDepositsUnseenCount + pendingWithdrawalsUnseenCount + pendingInvestmentsUnseenCount,
+              items: [
+                { tab: 'cdeposits', label: 'Deposits', icon: CreditCard, badge: pendingDepositsUnseenCount },
+                { tab: 'cwithdrawals', label: 'Withdrawals', icon: ArrowDownLeft, badge: pendingWithdrawalsUnseenCount },
+                { tab: 'cinvestments', label: 'Investments', icon: Zap, badge: pendingInvestmentsUnseenCount },
+                { tab: 'ctransactions', label: 'Transactions', icon: History, badge: 0 },
+                { tab: 'cplans', label: 'ROI Plans', icon: TrendingUp, badge: 0 },
+              ],
+            },
+            {
+              key: 'users',
+              label: 'Users & Accounts',
+              icon: Users,
+              badge: 0,
+              items: [
+                { tab: 'cuser', label: 'Users Control Panel', icon: Users, badge: 0 },
+                { tab: 'cinactiveusers', label: 'Inactive', icon: UserMinus, badge: 0 },
+                { tab: 'ckycs', label: 'KYC Control', icon: IdCard, badge: 0 },
+                { tab: 'cretirement', label: '401(k) Details', icon: ShieldCheck, badge: 0 },
+                { tab: 'cloans', label: 'Loans Management', icon: Landmark, badge: 0 },
+              ],
+            },
+            {
+              key: 'markets',
+              label: 'Markets & Assets',
+              icon: Cpu,
+              badge: pendingMiningCount + pendingRobotUpgradesCount + pendingTwnCount,
+              items: [
+                { tab: 'csecurities', label: 'Securities & Markets', icon: BarChart3, badge: 0 },
+                { tab: 'caimarketplace', label: 'AI Marketplace', icon: Bot, badge: pendingRobotUpgradesCount },
+                { tab: 'cmining', label: 'Mining', icon: Cpu, badge: pendingMiningCount },
+                { tab: 'ctwn_token', label: 'TWN Token', icon: Coins, badge: pendingTwnCount },
+              ],
+            },
+            {
+              key: 'engagement',
+              label: 'Engagement & UI',
+              icon: Megaphone,
+              badge: 0,
+              items: [
+                { tab: 'cadverts', label: 'Adverts', icon: Megaphone, badge: 0 },
+                { tab: 'cnewsletter', label: 'Newsletter', icon: Mail, badge: 0 },
+                { tab: 'cnotifications', label: 'Notifications', icon: Mail, badge: 0 },
+                { tab: 'cui_editor', label: 'UI Studio', icon: Play, badge: 0 },
+              ],
+            },
+            {
+              key: 'support',
+              label: 'Customer Support',
+              icon: MessageSquare,
+              badge: pendingSupportTicketsCount,
+              items: [
+                { tab: 'csupport_tickets', subTab: 'live_support' as SupportDeskTab, label: 'Live Support', icon: MessageSquare, badge: pendingSupportTicketsCount },
+                { tab: 'csupport_tickets', subTab: 'tickets' as SupportDeskTab, label: 'Ticket', icon: MessageSquare, badge: 0 },
+                { tab: 'csupport_tickets', subTab: 'archive' as SupportDeskTab, label: 'Archived Conversations', icon: History, badge: 0 },
+                { tab: 'csupport_tickets', subTab: 'unanswered' as SupportDeskTab, label: 'Unanswered Questions', icon: MessageSquare, badge: 0 },
+                { tab: 'csupport_tickets', subTab: 'knowledge_base' as SupportDeskTab, label: 'Chatbot Knowledge Base', icon: MessageSquare, badge: 0 },
+                { tab: 'csupport_tickets', subTab: 'welcome_questions' as SupportDeskTab, label: 'Chatbot Welcome Questions', icon: MessageSquare, badge: 0 },
+                { tab: 'csupport_tickets', subTab: 'agents' as SupportDeskTab, label: 'Support Agents', icon: Users, badge: 0 },
+              ],
+            },
+          ].map((group) => {
+            const GroupIcon = group.icon;
+            const isGroupActive = group.items.some((item) => item.tab === activeTab);
+            const isDropdownOpen = openNavDropdown === group.key;
+            return (
+              <div key={group.key} className="relative">
+                <button
+                  type="button"
+                  data-testid={`admin-nav-dropdown-${group.key}`}
+                  aria-expanded={isDropdownOpen}
+                  onClick={() =>
+                    setOpenNavDropdown((prev) => (prev === group.key ? null : group.key))
+                  }
+                  className={cn(
+                    'flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer border whitespace-nowrap',
+                    isGroupActive || isDropdownOpen
+                      ? isLight
+                        ? 'bg-[#009e42] text-white border-[#009e42] shadow-sm'
+                        : 'bg-aura-lime text-aura-black border-aura-lime shadow-sm'
+                      : isLight
+                      ? 'bg-slate-100/85 text-slate-700 hover:text-slate-950 hover:bg-slate-200/80 border-slate-200/90'
+                      : 'bg-white/[0.03] text-white/80 hover:text-white hover:bg-white/[0.08] border-white/10'
+                  )}
+                >
+                  <GroupIcon size={14} className="shrink-0" />
+                  <span>{group.label}</span>
+                  {group.badge > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-mono font-black leading-none">
+                      {group.badge}
+                    </span>
+                  )}
+                  <ChevronDown
+                    size={13}
+                    className={cn('transition-transform duration-150 shrink-0', isDropdownOpen && 'rotate-180')}
+                  />
+                </button>
+
+                {isDropdownOpen && (
+                  <div
+                    role="menu"
+                    data-testid={`admin-nav-menu-${group.key}`}
+                    className={cn(
+                      'absolute top-full mt-2 min-w-[235px] rounded-2xl border p-1.5 space-y-0.5 z-[120]',
+                      isLight
+                        ? 'bg-white border-slate-200/95 text-slate-900 shadow-[0_18px_40px_rgba(15,23,42,0.14)]'
+                        : 'bg-[#0d1118] border-white/15 text-white shadow-2xl',
+                      group.key === 'support' ? 'right-0' : 'left-0'
+                    )}
+                  >
+                    {group.items.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isItemActive =
+                        activeTab === item.tab &&
+                        (!('subTab' in item) || supportSubTab === item.subTab);
+                      return (
+                        <button
+                          key={`${item.tab}_${'subTab' in item ? item.subTab : 'main'}`}
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            handleTabChange(
+                              item.tab,
+                              'subTab' in item ? item.subTab : undefined
+                            )
+                          }
+                          className={cn(
+                            'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer text-left',
+                            isItemActive
+                              ? isLight
+                                ? 'bg-emerald-50 text-[#008a39] border border-emerald-200/90'
+                                : 'bg-aura-lime/20 text-aura-lime border border-aura-lime/30'
+                              : isLight
+                              ? 'text-slate-700 hover:text-slate-950 hover:bg-slate-100 border border-transparent'
+                              : 'text-white/80 hover:text-white hover:bg-white/10 border border-transparent'
+                          )}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <ItemIcon size={14} className="shrink-0" />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.badge > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-mono font-black leading-none shrink-0">
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </nav>
 
-        <div className="pt-6 border-t border-white/5 space-y-2">
-          <button 
-            onClick={async () => { await logout(); navigate('/welcome'); }}
-            className="flex items-center gap-3 w-full p-4 rounded-xl text-red-400 hover:bg-red-400/10 transition-all font-bold"
-          >
-            <LogOut size={18} />
-            <span className="text-[10px] uppercase tracking-widest">Logout</span>
-          </button>
-        </div>
-      </aside>
+        <button
+          type="button"
+          onClick={async () => {
+            await logout();
+            navigate('/welcome');
+          }}
+          className={cn(
+            'flex items-center gap-2 px-3 py-2 rounded-xl border transition-all text-[10px] font-black uppercase tracking-widest cursor-pointer shrink-0',
+            isLight
+              ? 'text-red-600 hover:bg-red-50 border-red-200/90'
+              : 'text-red-400 hover:bg-red-500/15 border-red-500/20'
+          )}
+        >
+          <LogOut size={14} />
+          <span>Logout</span>
+        </button>
+      </header>
 
       {/* Main Content */}
-      <main ref={mainScrollRef} className="flex-1 min-w-0 p-6 lg:p-12 pt-24 lg:pt-12 overflow-y-auto max-h-screen">
+      <main ref={mainScrollRef} className="flex-1 min-w-0 p-6 lg:p-10 pt-24 lg:pt-10 overflow-y-auto">
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-12">
           <div>
-            <h1 className="text-4xl lg:text-3xl font-black tracking-[-0.05em] leading-[0.85] text-white font-serif italic mb-2 capitalize">
+            <h1 className={cn('text-4xl lg:text-3xl font-black tracking-[-0.05em] leading-[0.85] font-serif italic mb-2 capitalize', isLight ? 'text-slate-900' : 'text-white')}>
               {activeTab === 'cretirement' ? '401(k) Details' : activeTab === 'cloans' ? 'Loans Management' : activeTab === 'csecurities' ? 'Securities & Markets' : activeTab === 'cadverts' ? 'Global Advertising' : activeTab === 'csupport_tickets' ? 'Customer Support' : (activeTab === 'cuser' || activeTab === 'cinactiveusers') ? 'Users Control Panel' : activeTab.substring(1)}
             </h1>
-            <p className="text-aura-muted text-[10px] font-bold uppercase tracking-[0.3em]">System Level Access: root_alpha</p>
+            <p className={cn('text-[10px] font-bold uppercase tracking-[0.3em]', isLight ? 'text-slate-500' : 'text-aura-muted')}>
+              System Level Access: root_alpha
+            </p>
           </div>
           <div className="flex items-center gap-4">
-             <button onClick={fetchData} className="p-3 bg-white/5 rounded-xl text-aura-muted hover:text-aura-lime transition-all">
+             <button
+               onClick={fetchData}
+               className={cn(
+                 'p-3 rounded-xl transition-all cursor-pointer border',
+                 isLight
+                   ? 'bg-white border-slate-200 text-slate-600 hover:text-[#009e42] hover:bg-slate-50'
+                   : 'bg-white/5 border-transparent text-aura-muted hover:text-aura-lime'
+               )}
+             >
                 <History size={18} className={loading ? "animate-spin" : ""} />
              </button>
           </div>
@@ -3082,7 +3367,7 @@ export default function CipherAdmin() {
                         .map(inv => (
                         <div key={inv.id} className="p-4 bg-aura-lime/5 border border-aura-lime/10 rounded-2xl flex items-center justify-between">
                            <div className="flex items-center gap-3">
-                              <bot className="w-8 h-8 rounded-lg bg-aura-lime flex items-center justify-center text-aura-black"><Zap size={14} /></bot>
+                              <div className="w-8 h-8 rounded-lg bg-aura-lime flex items-center justify-center text-aura-black"><Zap size={14} /></div>
                               <div>
                                  <p className="text-[10px] font-black uppercase text-white truncate max-w-[100px]">{inv.user_name || 'Anon'}</p>
                                  <p className="text-[8px] text-aura-lime font-black uppercase tracking-widest">{inv.plan_name}</p>
@@ -4795,6 +5080,8 @@ export default function CipherAdmin() {
             seenSupportTicketIds={seenSupportTicketIds}
             setSeenSupportTicketIds={setSeenSupportTicketIds}
             adminUid={user?.uid}
+            initialSubTab={supportSubTab}
+            initialSubTabNonce={supportSubTabNonce}
           />
         )}
 

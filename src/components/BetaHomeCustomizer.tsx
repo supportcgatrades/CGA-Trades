@@ -839,7 +839,7 @@ export default function BetaHomeCustomizer({
           </Reorder.Group>
         ) : (
           /* Normal Functional State: Zero outlines, normal interaction */
-          <div className="space-y-2.5 sm:space-y-4 w-full">
+          <div className="space-y-3.5 sm:space-y-4 w-full">
             {visibleWidgetOrder.map(widgetId => (
               <div key={widgetId} className="w-full">
                 {renderWidgetContent(widgetId)}

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
-import { Activity, Clock, Bot, ChevronRight, PauseCircle } from 'lucide-react';
+import { Activity, Clock, Bot, ChevronRight, ChevronUp, ChevronDown, PauseCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { formatCurrency, cn } from '../lib/utils';
 import { CandlestickChart, TradingActivity } from './ROIEngineVisuals';
@@ -9,6 +9,7 @@ import {
   useLiveRoiCycleState,
   OFFLINE_ROBOT_IMAGE,
 } from '../services/roiCycleState';
+import { useMode } from '../contexts/ModeContext';
 
 interface ROIEngineStatsProps {
   investments: any[];
@@ -56,6 +57,97 @@ export const ROIEngineStats = React.memo(
       aiBadgeLabel,
       activeRobotImage,
     } = roiCycle;
+
+    const { mode, isBeta } = useMode();
+
+    // Collapsible Home Card State (collapsed by default at all times) + Preserved Height Measurement
+    const [isCollapsed, setIsCollapsed] = useState(true);
+    const [collapsedSlide, setCollapsedSlide] = useState<0 | 1>(0);
+    const [hasManualSwipe, setHasManualSwipe] = useState(false);
+    const [expandedHeightPx, setExpandedHeightPx] = useState<number | null>(null);
+    const homeCardRef = useRef<HTMLDivElement | null>(null);
+    const swipeStartXRef = useRef<number | null>(null);
+    const swipeDeltaXRef = useRef<number>(0);
+
+    // Always return to collapsed default when switching between CGA Beta and CGA Lite
+    useEffect(() => {
+      if (variant !== 'home') return;
+      setIsCollapsed(true);
+      setCollapsedSlide(0);
+      setHasManualSwipe(false);
+    }, [mode, variant]);
+
+    // Automatic 5-second horizontal transition from Bot/Activities (slide 0) to Earnings/Timer/Progress (slide 1)
+    useEffect(() => {
+      if (variant !== 'home' || !isCollapsed || collapsedSlide !== 0 || hasManualSwipe) {
+        return;
+      }
+      const timer = setTimeout(() => {
+        setCollapsedSlide(1);
+      }, 5000);
+      return () => clearTimeout(timer);
+    }, [variant, isCollapsed, collapsedSlide, hasManualSwipe]);
+
+    useEffect(() => {
+      if (variant !== 'home' || isCollapsed) return;
+      const el = homeCardRef.current;
+      if (!el) return;
+
+      const updateMeasuredHeight = () => {
+        const nextHeight = Math.round(el.getBoundingClientRect().height);
+        if (nextHeight > 0) {
+          setExpandedHeightPx(nextHeight);
+        }
+      };
+
+      updateMeasuredHeight();
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => updateMeasuredHeight());
+        ro.observe(el);
+        return () => ro.disconnect();
+      }
+      return undefined;
+    }, [variant, isCollapsed, isConfirmedActive, isPaused, operationalStatus]);
+
+    const handleToggleCollapse = (e: React.MouseEvent | React.KeyboardEvent) => {
+      e.stopPropagation();
+      if (!isCollapsed && homeCardRef.current) {
+        const currentH = Math.round(homeCardRef.current.getBoundingClientRect().height);
+        if (currentH > 0) setExpandedHeightPx(currentH);
+      }
+      setIsCollapsed((prev) => {
+        const next = !prev;
+        if (next) {
+          setCollapsedSlide(0);
+          setHasManualSwipe(false);
+        }
+        return next;
+      });
+    };
+
+    const handleSwipeTouchStart = (e: React.TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      swipeStartXRef.current = e.touches[0].clientX;
+      swipeDeltaXRef.current = 0;
+    };
+
+    const handleSwipeTouchMove = (e: React.TouchEvent) => {
+      if (swipeStartXRef.current === null || e.touches.length !== 1) return;
+      swipeDeltaXRef.current = e.touches[0].clientX - swipeStartXRef.current;
+    };
+
+    const handleSwipeTouchEnd = () => {
+      if (swipeStartXRef.current === null) return;
+      const deltaX = swipeDeltaXRef.current;
+      swipeStartXRef.current = null;
+      swipeDeltaXRef.current = 0;
+
+      if (Math.abs(deltaX) > 36) {
+        setHasManualSwipe(true);
+        setCollapsedSlide(deltaX < 0 ? 1 : 0);
+      }
+    };
 
     // =========================================================================
     // DASHBOARD VARIANT (Preserved cleanly for Dashboard.tsx)
@@ -405,368 +497,558 @@ export const ROIEngineStats = React.memo(
       );
     })();
 
-    const operationalSublabel = (() => {
-      switch (operationalStatus) {
-        case 'syncing':
-          return 'Syncing Engine...';
-        case 'offline':
-          return 'Bot Offline';
-        case 'paused':
-          return 'Paused by Admin';
-        case 'processing':
-          return 'Settling Cycle';
-        case 'analyzing':
-          return 'Scanning Markets';
-        case 'active':
-        default:
-          return 'Executing Trades';
-      }
-    })();
+    const clampedProgress = Math.min(
+      100,
+      Math.max(0, Number.isFinite(progress) ? progress : 0)
+    );
 
-    const ringRadius = 15;
-    const ringCircumference = 2 * Math.PI * ringRadius;
-    const ringDashOffset =
-      ringCircumference * (1 - Math.min(100, Math.max(0, progress)) / 100);
-
-    return (
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={() => navigate('/trading-overview')}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            navigate('/trading-overview');
-          }
-        }}
-        aria-label="Open full Trading Overview"
-        data-testid="home-live-trading-card"
-        className={cn(
-          'w-full border rounded-[26px] overflow-hidden flex flex-col p-4 sm:p-5 gap-3.5 relative group transition-all duration-300 cursor-pointer text-left select-none',
-          isLight
-            ? 'bg-white border-slate-200/80 shadow-[0_12px_36px_rgba(15,23,42,0.06)] hover:border-[#009e42]/40 hover:shadow-[0_16px_44px_rgba(0,158,66,0.10)]'
-            : 'bg-[#0B0D13]/92 border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.85)] hover:border-[#009e42]/45 backdrop-blur-md'
-        )}
-      >
-        {/* 1. TOP HEADER ROW: Activity Icon + Live Trading (Left) | Dynamic Robot Status Pill (Right) */}
-        <div className="flex items-center justify-between gap-2 w-full relative z-10">
-          <div className="flex items-center gap-2 min-w-0">
-            <Activity
-              size={19}
-              strokeWidth={2.4}
-              className="text-[#009e42] shrink-0"
-            />
-            <span
-              className={cn(
-                'text-[15px] sm:text-lg font-bold tracking-tight truncate',
-                isLight ? 'text-slate-900' : 'text-white'
-              )}
-            >
-              Live Trading
-            </span>
-          </div>
-          {activeStatusBadge}
-        </div>
-
-        {/* 2. RESTORED LIVE TERMINAL: Original AI Trading Robot + Background Candlestick Chart + Continuous Market Feed */}
+    const renderProgressTrack = (compact = false) => (
+      <div className={cn('relative z-10 w-full pt-4', compact ? 'mt-0.5' : '-mt-0.5')}>
         <div
-          className={cn(
-            'relative rounded-2xl border overflow-hidden p-3 sm:p-3.5 min-h-[118px] flex items-center justify-between gap-3 transition-colors',
-            isLight
-              ? 'bg-slate-50/75 border-slate-200/75'
-              : 'bg-[#090c12]/90 border-white/10'
-          )}
-        >
-          {/* Ambient Background Live Candlesticks */}
-          <div
-            aria-hidden="true"
-            className={cn(
-              'absolute inset-0 px-2 pt-3 pointer-events-none transition-opacity duration-500',
-              isConfirmedActive && !isPaused
-                ? isLight
-                  ? 'opacity-30'
-                  : 'opacity-45'
-                : 'opacity-15'
-            )}
-          >
-            <CandlestickChart count={26} />
-          </div>
-
-          {/* Left: Original AI Trading Robot Showcase */}
-          <div className="relative z-10 flex items-center gap-2.5 sm:gap-3 shrink-0">
-            <div className="relative">
-              <motion.div
-                animate={
-                  isConfirmedActive && !isPaused
-                    ? { y: [0, -3, 0] }
-                    : { y: 0 }
-                }
-                transition={{
-                  duration: 2.6,
-                  repeat: Infinity,
-                  ease: 'easeInOut',
-                }}
-                className={cn(
-                  'w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-2xl border flex items-center justify-center p-1.5 shadow-md overflow-hidden relative',
-                  isConfirmedActive && !isPaused
-                    ? isLight
-                      ? 'bg-white border-emerald-200/90 shadow-[0_8px_20px_rgba(0,158,66,0.14)]'
-                      : 'bg-[#111622] border-emerald-500/35 shadow-[0_8px_22px_rgba(0,158,66,0.22)]'
-                    : isLight
-                    ? 'bg-slate-100 border-slate-200'
-                    : 'bg-[#11141b] border-white/10'
-                )}
-              >
-                <img
-                  src={activeRobotImage}
-                  alt={robotName}
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                  decoding="async"
-                  data-testid="home-ai-robot-image"
-                  className={cn(
-                    'w-full h-full object-contain transition-all duration-300',
-                    isConfirmedActive && !isPaused
-                      ? 'drop-shadow-[0_6px_12px_rgba(0,158,66,0.25)] scale-105'
-                      : 'opacity-40 grayscale'
-                  )}
-                />
-              </motion.div>
-
-              {/* Corner Telemetry Pulse Dot */}
-              <div
-                className={cn(
-                  'absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 z-20',
-                  isLight ? 'border-white' : 'border-[#0B0D13]',
-                  operationalStatus === 'active'
-                    ? 'bg-[#009e42] shadow-[0_0_10px_#009e42]'
-                    : operationalStatus === 'paused' ||
-                      operationalStatus === 'processing' ||
-                      operationalStatus === 'analyzing'
-                    ? 'bg-amber-500'
-                    : 'bg-slate-400'
-                )}
-              >
-                {isConfirmedActive && !isPaused && (
-                  <span className="absolute inset-0 rounded-full bg-[#009e42] animate-ping opacity-75" />
-                )}
-              </div>
-            </div>
-
-            <div className="min-w-0 flex flex-col">
-              <span
-                data-testid="home-ai-robot-name"
-                className={cn(
-                  'text-xs sm:text-sm font-black tracking-tight leading-tight',
-                  isLight ? 'text-slate-900' : 'text-white'
-                )}
-              >
-                {robotName}
-              </span>
-              <span
-                className={cn(
-                  'text-[10px] font-bold uppercase tracking-wider mt-0.5',
-                  operationalStatus === 'active'
-                    ? 'text-[#009e42]'
-                    : operationalStatus === 'paused'
-                    ? 'text-amber-500'
-                    : isLight
-                    ? 'text-slate-500'
-                    : 'text-zinc-400'
-                )}
-              >
-                {operationalSublabel}
-              </span>
-              {progress > 0 && isConfirmedActive && (
-                <span
-                  className={cn(
-                    'text-[10px] font-mono font-semibold tabular-nums mt-1',
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  )}
-                >
-                  Cycle {progress.toFixed(1)}%
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Right: Continuous Live Market Executions (respecting marketHolidayService.ts) */}
-          <div className="relative z-10 flex-1 min-w-0 max-w-[180px] sm:max-w-[230px]">
-            {operationalStatus === 'syncing' ? (
-              <div className="space-y-1.5">
-                {[1, 2, 3].map((idx) => (
-                  <div
-                    key={idx}
-                    className={cn(
-                      'h-6 w-full rounded-xl animate-pulse',
-                      isLight ? 'bg-slate-200/70' : 'bg-white/5'
-                    )}
-                  />
-                ))}
-              </div>
-            ) : !isConfirmedActive ? (
-              <div
-                className={cn(
-                  'p-2.5 rounded-xl border text-right',
-                  isLight
-                    ? 'bg-white/85 border-slate-200 text-slate-600'
-                    : 'bg-[#0d1017]/85 border-white/10 text-zinc-400'
-                )}
-              >
-                <p
-                  className={cn(
-                    'text-[11px] font-bold leading-tight',
-                    isLight ? 'text-slate-800' : 'text-white/85'
-                  )}
-                >
-                  No Active Node
-                </p>
-                <p className="text-[10px] leading-snug mt-0.5">
-                  Activate an investment to launch live bot executions
-                </p>
-              </div>
-            ) : isPaused ? (
-              <div
-                className={cn(
-                  'p-2.5 rounded-xl border text-right',
-                  isLight
-                    ? 'bg-amber-50/90 border-amber-200 text-amber-800'
-                    : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
-                )}
-              >
-                <p className="text-[11px] font-bold leading-tight">
-                  Execution Paused
-                </p>
-                <p className="text-[10px] leading-snug mt-0.5 opacity-85">
-                  Yield accrual suspended for this account
-                </p>
-              </div>
-            ) : (
-              <TradingActivity variant="home" />
-            )}
-          </div>
-        </div>
-
-        {/* 3. BOTTOM STATS SPLIT: Real-Time Earnings (Left) | Time Remaining Ring & Clock (Right) */}
-        <div
-          className={cn(
-            'grid grid-cols-12 items-center pt-2.5 border-t relative z-10',
-            isLight ? 'border-slate-100' : 'border-white/10'
-          )}
-        >
-          {/* Left: Real-Time Earnings */}
-          <div className="col-span-6 pr-2 min-w-0">
-            <span
-              className={cn(
-                'text-[10px] font-bold uppercase tracking-wider block',
-                isLight ? 'text-slate-500' : 'text-zinc-400'
-              )}
-            >
-              Real-Time Earnings
-            </span>
-            <DynamicBalance
-              value={formatCurrency(liveEarnings)}
-              className="text-left font-black font-sans tracking-tight text-[#009e42] tabular-nums"
-              containerClassName="justify-start mt-0.5"
-              baseSizeMobile="text-xl"
-              baseSizeDesktop="lg:text-2xl"
-            />
-          </div>
-
-          {/* Right: Circular Countdown Ring + Time Remaining */}
-          <div
-            className={cn(
-              'col-span-6 pl-3 border-l flex items-center justify-end sm:justify-start gap-2.5 min-w-0',
-              isLight ? 'border-slate-100' : 'border-white/10'
-            )}
-          >
-            <div className="relative w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center shrink-0">
-              <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
-                <circle
-                  cx="18"
-                  cy="18"
-                  r={ringRadius}
-                  fill="none"
-                  stroke={isLight ? '#e2e8f0' : 'rgba(255,255,255,0.09)'}
-                  strokeWidth="2.5"
-                />
-                <circle
-                  cx="18"
-                  cy="18"
-                  r={ringRadius}
-                  fill="none"
-                  stroke="#009e42"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={ringDashOffset}
-                  className="transition-all duration-500 ease-out"
-                />
-              </svg>
-              <Clock size={14} className="absolute text-[#009e42]" />
-            </div>
-
-            <div className="flex flex-col text-left min-w-0">
-              <span
-                className={cn(
-                  'text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider leading-tight truncate',
-                  isLight ? 'text-slate-500' : 'text-zinc-400'
-                )}
-              >
-                Time Remaining
-              </span>
-              <span
-                className={cn(
-                  'text-sm sm:text-base font-black font-mono tabular-nums mt-0.5 tracking-tight',
-                  isLight ? 'text-slate-900' : 'text-white'
-                )}
-              >
-                {timeLeft}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* 4. FOOTER ROW: Expected Daily Returns + Click affordance to Full Trading Overview */}
-        <div
-          className={cn(
-            'flex items-center justify-between w-full pt-2.5 border-t relative z-10',
-            isLight ? 'border-slate-100' : 'border-white/10'
-          )}
+          className="absolute top-0 z-20 pointer-events-none select-none transition-all duration-500 ease-out"
+          style={{
+            left: `${clampedProgress}%`,
+            transform: `translateX(-${clampedProgress}%)`,
+          }}
         >
           <span
+            data-testid="roi-progress-tip-label"
             className={cn(
-              'text-[10px] sm:text-[11px] font-bold uppercase tracking-wider',
-              isLight ? 'text-slate-500' : 'text-zinc-400'
+              'text-[10.5px] font-mono font-black tabular-nums leading-none whitespace-nowrap',
+              isLight ? 'text-[#008a39]' : 'text-emerald-300'
             )}
           >
-            Expected Daily Returns
+            {clampedProgress.toFixed(1)}%
           </span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm sm:text-base font-black font-mono tabular-nums text-[#009e42]">
-              {formatCurrency(yieldSum)}
-            </span>
-            <ChevronRight
-              size={14}
-              className={cn(
-                'transition-transform group-hover:translate-x-0.5',
-                isLight ? 'text-slate-400' : 'text-zinc-500'
-              )}
-            />
-          </div>
         </div>
 
-        {/* Subtle Cycle Progress Track */}
         <div
           className={cn(
-            'h-1.5 rounded-full w-full overflow-hidden relative z-10 -mt-1',
+            'h-1.5 rounded-full w-full overflow-visible relative',
             isLight ? 'bg-slate-100' : 'bg-white/5'
           )}
         >
           <div
-            className="h-full bg-gradient-to-r from-[#009e42] to-emerald-400 rounded-full transition-all duration-500 ease-out"
-            style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-          />
+            className="h-full bg-gradient-to-r from-[#009e42] to-emerald-400 rounded-full transition-all duration-500 ease-out relative"
+            style={{ width: `${clampedProgress}%` }}
+          >
+            {clampedProgress > 0 && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-emerald-400 border-[1.5px] shadow-[0_0_8px_rgba(0,158,66,0.75)]',
+                  isLight ? 'border-white' : 'border-[#0B0D13]'
+                )}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+
+    const renderLiveTerminalBox = (compact = false) => (
+      <div
+        className={cn(
+          'relative rounded-2xl border overflow-hidden flex items-center justify-between gap-2.5 sm:gap-3.5 transition-colors',
+          compact ? 'p-2.5 min-h-[88px]' : 'p-2.5 sm:p-3.5 min-h-[104px] sm:min-h-[118px]',
+          isLight
+            ? 'bg-slate-50/75 border-slate-200/75'
+            : 'bg-[#090c12]/90 border-white/10'
+        )}
+      >
+        {/* Ambient Background Live Candlesticks */}
+        <div
+          aria-hidden="true"
+          className={cn(
+            'absolute inset-0 px-2 pt-3 pointer-events-none transition-opacity duration-500',
+            isConfirmedActive && !isPaused
+              ? isLight
+                ? 'opacity-30'
+                : 'opacity-45'
+              : 'opacity-15'
+          )}
+        >
+          <CandlestickChart count={compact ? 20 : 26} />
+        </div>
+
+        {/* Left: Original AI Trading Robot Showcase */}
+        <div className="relative z-10 flex flex-col items-center sm:flex-row sm:items-center gap-1 sm:gap-2.5 shrink-0">
+          <div className="relative">
+            <motion.div
+              animate={
+                isConfirmedActive && !isPaused
+                  ? { y: [0, -3, 0] }
+                  : { y: 0 }
+              }
+              transition={{
+                duration: 2.6,
+                repeat: Infinity,
+                ease: 'easeInOut',
+              }}
+              className={cn(
+                compact
+                  ? 'w-11 h-11 sm:w-14 sm:h-14 rounded-xl border flex items-center justify-center p-1 shadow-md overflow-hidden relative'
+                  : 'w-12 h-12 sm:w-[68px] sm:h-[72px] rounded-xl sm:rounded-2xl border flex items-center justify-center p-1 sm:p-1.5 shadow-md overflow-hidden relative',
+                isConfirmedActive && !isPaused
+                  ? isLight
+                    ? 'bg-white border-emerald-200/90 shadow-[0_8px_20px_rgba(0,158,66,0.14)]'
+                    : 'bg-[#111622] border-emerald-500/35 shadow-[0_8px_22px_rgba(0,158,66,0.22)]'
+                  : isLight
+                  ? 'bg-slate-100 border-slate-200'
+                  : 'bg-[#11141b] border-white/10'
+              )}
+            >
+              <img
+                src={activeRobotImage}
+                alt={robotName}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
+                data-testid="home-ai-robot-image"
+                className={cn(
+                  'w-full h-full object-contain transition-all duration-300',
+                  isConfirmedActive && !isPaused
+                    ? 'drop-shadow-[0_6px_12px_rgba(0,158,66,0.25)] scale-105'
+                    : 'opacity-40 grayscale'
+                )}
+              />
+            </motion.div>
+
+            {/* Corner Telemetry Pulse Dot */}
+            <div
+              className={cn(
+                'absolute -top-1 -right-1 w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border-2 z-20',
+                isLight ? 'border-white' : 'border-[#0B0D13]',
+                operationalStatus === 'active'
+                  ? 'bg-[#009e42] shadow-[0_0_10px_#009e42]'
+                  : operationalStatus === 'paused' ||
+                    operationalStatus === 'processing' ||
+                    operationalStatus === 'analyzing'
+                  ? 'bg-amber-500'
+                  : 'bg-slate-400'
+              )}
+            >
+              {isConfirmedActive && !isPaused && (
+                <span className="absolute inset-0 rounded-full bg-[#009e42] animate-ping opacity-75" />
+              )}
+            </div>
+          </div>
+
+          <span
+            data-testid="home-ai-robot-name"
+            className={cn(
+              'text-[10.5px] sm:text-sm font-black tracking-tight leading-tight text-center sm:text-left whitespace-nowrap',
+              isLight ? 'text-slate-900' : 'text-white'
+            )}
+          >
+            {robotName}
+          </span>
+        </div>
+
+        {/* Right: Continuous Live Market Executions */}
+        <div className="relative z-10 flex-1 min-w-0 sm:max-w-[260px]">
+          {operationalStatus === 'syncing' ? (
+            <div className="space-y-1.5">
+              {[1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className={cn(
+                    'h-6 w-full rounded-xl animate-pulse',
+                    isLight ? 'bg-slate-200/70' : 'bg-white/5'
+                  )}
+                />
+              ))}
+            </div>
+          ) : !isConfirmedActive ? (
+            <div
+              className={cn(
+                'p-2.5 rounded-xl border text-right',
+                isLight
+                  ? 'bg-white/85 border-slate-200 text-slate-600'
+                  : 'bg-[#0d1017]/85 border-white/10 text-zinc-400'
+              )}
+            >
+              <p
+                className={cn(
+                  'text-[11px] font-bold leading-tight',
+                  isLight ? 'text-slate-800' : 'text-white/85'
+                )}
+              >
+                No Active Node
+              </p>
+              <p className="text-[10px] leading-snug mt-0.5">
+                Activate an investment to launch live bot executions
+              </p>
+            </div>
+          ) : isPaused ? (
+            <div
+              className={cn(
+                'p-2.5 rounded-xl border text-right',
+                isLight
+                  ? 'bg-amber-50/90 border-amber-200 text-amber-800'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+              )}
+            >
+              <p className="text-[11px] font-bold leading-tight">
+                Execution Paused
+              </p>
+              <p className="text-[10px] leading-snug mt-0.5 opacity-85">
+                Yield accrual suspended for this account
+              </p>
+            </div>
+          ) : (
+            <TradingActivity variant="home" />
+          )}
+        </div>
+      </div>
+    );
+
+    return (
+      <div
+        className="w-full"
+        data-testid="home-live-trading-wrapper"
+        style={{
+          minHeight:
+            isCollapsed && expandedHeightPx
+              ? `${expandedHeightPx}px`
+              : undefined,
+        }}
+      >
+        <div
+          ref={homeCardRef}
+          role="button"
+          tabIndex={0}
+          onClick={() => navigate('/trading-overview')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('/trading-overview');
+            }
+          }}
+          aria-label="Open full Trading Overview"
+          data-testid="home-live-trading-card"
+          className={cn(
+            'w-full border rounded-[24px] sm:rounded-[26px] overflow-hidden flex flex-col relative group transition-all duration-300 cursor-pointer text-left select-none',
+            isCollapsed
+              ? 'p-3.5 sm:p-4 gap-2.5'
+              : 'p-3.5 sm:p-5 gap-3 sm:gap-3.5',
+            isLight
+              ? 'bg-white border-slate-200/80 shadow-[0_12px_36px_rgba(15,23,42,0.06)] hover:border-[#009e42]/40 hover:shadow-[0_16px_44px_rgba(0,158,66,0.10)]'
+              : 'bg-[#0B0D13]/92 border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.85)] hover:border-[#009e42]/45 backdrop-blur-md'
+          )}
+        >
+          {/* 1. TOP HEADER ROW: Activity Icon + Live Trading (Left) | Dynamic Robot Status + Collapse Toggle (Right) */}
+          <div className="flex items-start justify-between gap-2 w-full relative z-10">
+            <div className="flex items-start gap-2 min-w-0">
+              <Activity
+                size={18}
+                strokeWidth={2.4}
+                className="text-[#009e42] shrink-0 mt-0.5"
+              />
+              <div className="flex flex-col min-w-0">
+                <span
+                  className={cn(
+                    'text-[15px] sm:text-lg font-bold tracking-tight truncate leading-tight',
+                    isLight ? 'text-slate-900' : 'text-white'
+                  )}
+                >
+                  Live Trading
+                </span>
+                {isBeta && (
+                  <p
+                    data-testid="home-trading-overview-subtitle"
+                    className={cn(
+                      'text-[10px] sm:text-[11px] font-medium leading-tight truncate mt-0.5',
+                      isLight ? 'text-slate-500' : 'text-zinc-400'
+                    )}
+                  >
+                    Here is your trading overview for today
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeStatusBadge}
+              <button
+                type="button"
+                aria-expanded={!isCollapsed}
+                aria-label={isCollapsed ? 'Expand Live Trading card' : 'Collapse Live Trading card'}
+                data-testid="trading-card-collapse-toggle"
+                onClick={handleToggleCollapse}
+                className={cn(
+                  'w-7 h-7 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0',
+                  isLight
+                    ? 'bg-slate-100/90 hover:bg-slate-200/90 border-slate-200 text-slate-600'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
+                )}
+                title={isCollapsed ? 'Expand card' : 'Collapse card'}
+              >
+                {isCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+              </button>
+            </div>
+          </div>
+
+          {!isCollapsed ? (
+            <>
+              {/* 2. RESTORED LIVE TERMINAL: Original AI Trading Robot + Background Candlestick Chart + Continuous Market Feed */}
+              {renderLiveTerminalBox(false)}
+
+              {/* 3. BOTTOM STATS SPLIT: Real-Time Earnings (Left) | Time Remaining (Right) */}
+              <div
+                className={cn(
+                  'grid grid-cols-12 items-center pt-2.5 border-t relative z-10',
+                  isLight ? 'border-slate-100' : 'border-white/10'
+                )}
+              >
+                {/* Left: Real-Time Earnings */}
+                <div className="col-span-6 pr-2 min-w-0">
+                  <span
+                    className={cn(
+                      'text-[10px] font-bold uppercase tracking-wider block',
+                      isLight ? 'text-slate-500' : 'text-zinc-400'
+                    )}
+                  >
+                    Real-Time Earnings
+                  </span>
+                  <DynamicBalance
+                    value={formatCurrency(liveEarnings)}
+                    className="text-left font-black font-sans tracking-tight text-[#009e42] tabular-nums"
+                    containerClassName="justify-start mt-0.5"
+                    baseSizeMobile="text-xl"
+                    baseSizeDesktop="lg:text-2xl"
+                  />
+                </div>
+
+                {/* Right: Clean Clock Icon + Time Remaining */}
+                <div
+                  className={cn(
+                    'col-span-6 pl-3 border-l flex items-center justify-end sm:justify-start gap-2.5 min-w-0',
+                    isLight ? 'border-slate-100' : 'border-white/10'
+                  )}
+                >
+                  <div
+                    className={cn(
+                      'w-8 h-8 sm:w-9 sm:h-9 rounded-xl border flex items-center justify-center shrink-0',
+                      isLight
+                        ? 'bg-emerald-50/80 border-emerald-200/80'
+                        : 'bg-emerald-500/10 border-emerald-500/25'
+                    )}
+                  >
+                    <Clock size={15} className="text-[#009e42]" />
+                  </div>
+
+                  <div className="flex flex-col text-left min-w-0">
+                    <span
+                      className={cn(
+                        'text-[10.5px] sm:text-[11px] font-semibold tracking-normal leading-tight truncate',
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      )}
+                    >
+                      Time Remaining
+                    </span>
+                    <span
+                      className={cn(
+                        'text-sm sm:text-base font-black font-mono tabular-nums mt-0.5 tracking-tight',
+                        isLight ? 'text-slate-900' : 'text-white'
+                      )}
+                    >
+                      {timeLeft}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. FOOTER ROW: Expected Daily Return + Click affordance to Full Trading Overview */}
+              <div
+                className={cn(
+                  'flex items-center justify-between w-full pt-2.5 border-t relative z-10',
+                  isLight ? 'border-slate-100' : 'border-white/10'
+                )}
+              >
+                <span
+                  className={cn(
+                    'text-[10.5px] sm:text-[11px] font-semibold tracking-normal',
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  )}
+                >
+                  Expected Daily Return
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm sm:text-base font-black font-mono tabular-nums text-[#009e42]">
+                    {formatCurrency(yieldSum)}
+                  </span>
+                  <ChevronRight
+                    size={14}
+                    className={cn(
+                      'transition-transform group-hover:translate-x-0.5',
+                      isLight ? 'text-slate-400' : 'text-zinc-500'
+                    )}
+                  />
+                </div>
+              </div>
+
+              {/* Cycle Progress Track with Plain Endpoint Percentage Indicator */}
+              {renderProgressTrack(false)}
+            </>
+          ) : (
+            /* COLLAPSED VIEW: Compact 2-section Horizontally Swipeable Card */
+            <div
+              data-testid="trading-card-collapsed-view"
+              className="w-full relative z-10 space-y-2.5"
+              onTouchStart={handleSwipeTouchStart}
+              onTouchMove={handleSwipeTouchMove}
+              onTouchEnd={handleSwipeTouchEnd}
+            >
+              <div className="overflow-hidden w-full">
+                <div
+                  className="flex transition-transform duration-300 ease-out"
+                  style={{ transform: `translateX(-${collapsedSlide * 100}%)` }}
+                >
+                  {/* SLIDE 0: AI Trading Robot + Live Trading Executions */}
+                  <div className="w-full shrink-0" data-testid="collapsed-slide-bot">
+                    {renderLiveTerminalBox(true)}
+                  </div>
+
+                  {/* SLIDE 1: Real-Time Earnings, Countdown Timer & Cycle Progress */}
+                  <div
+                    className={cn(
+                      'w-full shrink-0 rounded-2xl border p-2.5 sm:p-3 flex flex-col justify-between gap-2 min-h-[88px]',
+                      isLight
+                        ? 'bg-slate-50/75 border-slate-200/75'
+                        : 'bg-[#090c12]/90 border-white/10'
+                    )}
+                    data-testid="collapsed-slide-earnings"
+                  >
+                    <div className="grid grid-cols-12 items-center gap-2">
+                      <div className="col-span-6 min-w-0">
+                        <span
+                          className={cn(
+                            'text-[9.5px] font-bold uppercase tracking-wider block',
+                            isLight ? 'text-slate-500' : 'text-zinc-400'
+                          )}
+                        >
+                          Real-Time Earnings
+                        </span>
+                        <DynamicBalance
+                          value={formatCurrency(liveEarnings)}
+                          className="text-left font-black font-sans tracking-tight text-[#009e42] tabular-nums"
+                          containerClassName="justify-start mt-0.5"
+                          baseSizeMobile="text-lg"
+                          baseSizeDesktop="lg:text-xl"
+                        />
+                      </div>
+
+                      <div
+                        className={cn(
+                          'col-span-6 pl-2.5 border-l flex items-center justify-end sm:justify-start gap-2 min-w-0',
+                          isLight ? 'border-slate-200/80' : 'border-white/10'
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'w-7 h-7 rounded-lg border flex items-center justify-center shrink-0',
+                            isLight
+                              ? 'bg-emerald-50/80 border-emerald-200/80'
+                              : 'bg-emerald-500/10 border-emerald-500/25'
+                          )}
+                        >
+                          <Clock size={13} className="text-[#009e42]" />
+                        </div>
+                        <div className="flex flex-col text-left min-w-0">
+                          <span
+                            className={cn(
+                              'text-[10px] font-semibold leading-tight truncate',
+                              isLight ? 'text-slate-500' : 'text-zinc-400'
+                            )}
+                          >
+                            Time Remaining
+                          </span>
+                          <span
+                            className={cn(
+                              'text-xs sm:text-sm font-black font-mono tabular-nums tracking-tight',
+                              isLight ? 'text-slate-900' : 'text-white'
+                            )}
+                          >
+                            {timeLeft}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className={cn(
+                        'flex items-center justify-between w-full pt-1.5 border-t',
+                        isLight ? 'border-slate-200/70' : 'border-white/10'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'text-[10px] font-semibold tracking-normal',
+                          isLight ? 'text-slate-500' : 'text-zinc-400'
+                        )}
+                      >
+                        Expected Daily Return
+                      </span>
+                      <span className="text-xs sm:text-sm font-black font-mono tabular-nums text-[#009e42]">
+                        {formatCurrency(yieldSum)}
+                      </span>
+                    </div>
+
+                    {renderProgressTrack(true)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact Swipe Indicator Dots + Accessible Slide Toggle */}
+              <div
+                className="flex items-center justify-between gap-2 pt-0.5"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Show AI Bot and live trades"
+                    onClick={() => {
+                      setHasManualSwipe(true);
+                      setCollapsedSlide(0);
+                    }}
+                    className={cn(
+                      'h-1.5 rounded-full transition-all cursor-pointer',
+                      collapsedSlide === 0
+                        ? 'w-5 bg-[#009e42]'
+                        : isLight
+                        ? 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                        : 'w-1.5 bg-white/25 hover:bg-white/40'
+                    )}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Show earnings and cycle countdown"
+                    onClick={() => {
+                      setHasManualSwipe(true);
+                      setCollapsedSlide(1);
+                    }}
+                    className={cn(
+                      'h-1.5 rounded-full transition-all cursor-pointer',
+                      collapsedSlide === 1
+                        ? 'w-5 bg-[#009e42]'
+                        : isLight
+                        ? 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                        : 'w-1.5 bg-white/25 hover:bg-white/40'
+                    )}
+                  />
+                </div>
+                <span
+                  className={cn(
+                    'text-[10px] font-semibold tracking-tight',
+                    isLight ? 'text-slate-400' : 'text-zinc-500'
+                  )}
+                >
+                  {collapsedSlide === 0 ? 'Swipe for Earnings →' : '← Swipe for Bot Feed'}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );

@@ -762,7 +762,7 @@ async function startServer() {
           adminDbClosureSupported = false;
         }
       });
-    }, 60 * 1000);
+    }, 30 * 1000);
   }
 
   if (process.env.NODE_ENV !== "production") {
