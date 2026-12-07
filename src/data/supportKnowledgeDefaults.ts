@@ -9,7 +9,7 @@ import {
   TRANSFERS_AUTHORITATIVE,
 } from './authoritativeAppContent';
 
-export const AUTHORITATIVE_KB_VERSION = '2026.12.03.1';
+export const AUTHORITATIVE_KB_VERSION = '2026.12.06.1';
 
 export const SUPPORT_KB_CATEGORIES = [
   'General Information',
@@ -316,31 +316,52 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     id: 'kb_getting_started',
     title: 'How do I get started on CGA Trades?',
     alternativeQuestions: [
+      'How can I get started with CGA Trades?',
       'How do I get started?',
+      'How do I start investing?',
+      "I'm new here, how do I begin?",
+      'What steps do I follow to invest?',
+      'How do I make my first investment?',
       'Getting started guide',
       'New user guide',
       'Where do I begin on CGA?',
       'How do I begin?',
     ],
     answer:
-      'Getting started on CGA Trades takes four quick steps:\n\n' +
-      '• **Step 1 — Account & Verification:** Create your account and complete email verification (or Google country/phone completion) to unlock your **$10 Welcome Bonus**.\n' +
-      '• **Step 2 — Security PIN:** Visit **Settings (`/settings`)** and set your **Transaction PIN** to protect future transfers and withdrawals.\n' +
-      '• **Step 3 — Deposit Funds:** Open **Fund / Deposit (`/fund/deposit`)** to add money to your **Funding Balance**.\n' +
-      '• **Step 4 — Activate Your Plan:** Go to **Invest (`/invest`)**, select a plan within your limits, and launch your 24-hour earning cycle.',
+      'Getting started with your investment on CGA Trades takes four clear steps:\n\n' +
+      '1. **Click Invest on the Dashboard:** Open the **Invest** option from your main dashboard.\n' +
+      '2. **Select Your Investment Amount:** Choose the amount you want to invest based on your preferred plan and its applicable minimum.\n' +
+      '3. **Proceed with the Investment:** Review your selection and proceed with the investment.\n' +
+      '4. **Complete Payment:** Finish payment using the payment method available for your registered country.',
     category: 'Getting Started',
-    keywords: ['getting started', 'get started', 'begin', 'new user', 'onboarding', 'first steps'],
+    keywords: [
+      'getting started',
+      'get started',
+      'begin',
+      'new here',
+      'new user',
+      'onboarding',
+      'first steps',
+      'first investment',
+      'steps to follow',
+      'start investing',
+    ],
     followUpEntryIds: [
-      'kb_account_registration',
-      'kb_account_verification',
-      'kb_how_to_deposit',
       'kb_how_to_invest',
-      'kb_security_protection',
+      'kb_investment_plans',
+      'kb_investment_limits',
+      'kb_investment_calculator_roi',
+    ],
+    followUpQuestions: [
+      'What are the available investment plans?',
+      'What are the investment plan limits?',
+      'How much can I earn daily and weekly?',
+      'How does compounding and auto-compound work?',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
-    dynamicContextType: 'none',
+    dynamicContextType: 'regional_deposits',
     authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 2,
   },
@@ -401,31 +422,47 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     id: 'kb_benefits_of_cga',
     title: 'What are the benefits of CGA Trades?',
     alternativeQuestions: [
+      'What are the benefits of CGA?',
       'What are the benefits?',
       'Benefits of CGA Trades',
+      'Benefits of CGA',
       'Why choose CGA Trades?',
       'Why should I invest with CGA?',
       'What advantages does CGA offer?',
+      'What perks does CGA offer?',
     ],
     answer:
-      'Key verified benefits inside CGA Trades include:\n\n' +
-      '• **Structured 24-Hour ROI Cycles:** Automated daily returns across **Regular**, **Premium**, and **Elite** tiers, with optional AI Bot optimization.\n' +
-      '• **Multi-Layered Rewards:** A **$10 Welcome Bonus** (automatically covering your first $10 AI Bot activation fee), **300% (3x) approved investment multiplier**, **2.00% instant cashback multiplier**, **5% Referral Bonus**, and **Daily Check-In Points**.\n' +
-      '• **Dual Interface Modes:** Switch effortlessly between **CGA Lite** (streamlined) and **CGA Beta** (advanced tickers, P2P transfers, Loans, and CGA Token).\n' +
-      '• **Diversified Financial Tools:** Access **Markets & Securities**, **CGA 401(k) Retirement (20% annual bonus)**, **Cloud Mining**, **Loans**, and **24/7 Customer Support**.',
+      'Here are the core benefits offered on CGA Trades:\n\n' +
+      '• **5% Referral Bonus:** Earn **5%** when someone registers using your referral link/code and activates their investment.\n' +
+      '• **$10 Welcome Bonus:** Receive a **$10 Welcome Bonus** upon registration and account verification.\n' +
+      '• **2% Investment Activation Bonus:** Claim a **2% bonus** on eligible investment activations.\n' +
+      '• **300% Investment Bonus:** Eligible approved investments receive the **300% investment multiplier**.\n' +
+      '• **Daily CGA Token Check-In / CGA Points:** Earn daily check-in **CGA Points**, which are intended to be converted into **CGA Tokens** in the future upon token launch.',
     category: 'Benefits of CGA Trades',
-    keywords: ['benefits', 'advantage', 'advantages', 'why choose cga', 'why cga', 'features'],
+    keywords: [
+      'benefits',
+      'benefit',
+      'advantage',
+      'advantages',
+      'perks',
+      'why choose cga',
+      'why cga',
+      '5% referral',
+      'welcome bonus',
+      '300% investment bonus',
+      'cga points',
+    ],
     followUpEntryIds: [
-      'kb_investment_plans',
-      'kb_rewards_system',
       'kb_referral_benefits',
-      'kb_account_management',
-      'kb_how_to_invest',
+      'kb_rewards_system',
+      'kb_investment_plans',
+      'kb_getting_started',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 4,
   },
   {
@@ -500,26 +537,24 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'What are the ROI rates?',
     ],
     answer:
-      'CGA Trades offers three 24-hour investment tiers on **Invest (`/invest`)** powered by live platform plan parameters:\n\n' +
-      '• **Regular Plan:** Base ROI **2.0% daily (Weekday)** / **1.0% (Weekend)** • Range: `$100 – $90,000` (`$10` minimum for Nigeria in **CGA Lite**) • Plan minWithdrawal parameter: `$3` • Activates **AI 2.0**.\n' +
-      '• **Premium Plan:** Base ROI **2.5% daily (Weekday)** / **1.5% (Weekend)** • Range: `$100,000 – $900,000` • Plan minWithdrawal parameter: `$15,000` • Activates **AI 2.5**.\n' +
-      '• **Elite Plan:** Base ROI **3.0% daily (Weekday)** / **1.5% (Weekend)** • Range: `$1,000,000 – $50,000,000` • Plan minWithdrawal parameter: `$30,000` • Activates **AI 3.0**.\n\n' +
-      'Every investment operates on a **24-hour harvest cycle**. Standard withdrawals on `/fund/withdraw` require a **`$200`** minimum Available Balance and apply a **`20%`** withdrawal fee.',
+      'CGA Trades offers three 24-hour investment plans:\n\n' +
+      '• **Regular Plan:** `$100–$90,000` (Base ROI **2.0% daily Weekday** / **1.0% Weekend**)\n' +
+      '• **Premium Plan:** `$100,000–$900,000` (Base ROI **2.5% daily Weekday** / **1.5% Weekend**)\n' +
+      '• **Elite Plan:** `$1,000,000–$15,000,000` (Base ROI **3.0% daily Weekday** / **1.5% Weekend**)\n\n' +
+      'Each plan runs on a **24-hour harvest cycle**. Select **Invest** on your dashboard to choose a plan and enter your investment amount.',
     category: 'Investment plans',
-    keywords: ['investment plans', 'plans', 'regular plan', 'premium plan', 'elite plan', 'roi', 'daily roi', 'limits and returns'],
+    keywords: ['investment plans', 'plans', 'regular plan', 'premium plan', 'elite plan', 'roi', 'daily roi', 'limits and returns', 'tiers', 'packages'],
     followUpEntryIds: [
       'kb_investment_limits',
       'kb_how_to_invest',
       'kb_investment_calculator_roi',
       'kb_investment_enquiries',
-      'kb_how_to_withdraw',
     ],
     followUpQuestions: [
       'What are the investment plan limits?',
       'How do I invest?',
       'How much can I earn daily and weekly?',
-      'How does compounding work?',
-      'How do I withdraw my funds?',
+      'How does compounding and auto-compound work?',
     ],
     isActive: true,
     publicationStatus: 'published',
@@ -541,17 +576,17 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'Plan limits',
     ],
     answer:
-      'CGA Trades investment minimums and maximums follow live platform plan settings and your registered account country and mode:\n\n' +
-      '• **Nigeria Registered Accounts:** Regular Plan **`$10 – $90,000`** (`$10` minimum in **CGA Lite**; `$100` minimum threshold in **CGA Beta**) | Premium Plan **`$100,000 – $900,000`** | Elite Plan **`$1,000,000 – $50,000,000`**.\n' +
-      '• **International (Outside Nigeria) Accounts:** Regular Plan **`$100 – $90,000`** | Premium Plan **`$100,000 – $900,000`** | Elite Plan **`$1,000,000 – $50,000,000`**.\n\n' +
-      'Plan-level withdrawal reference values are Regular `$3`, Premium `$15,000`, and Elite `$30,000` (standard `/fund/withdraw` portal minimum is `$200`).',
+      'Here are the current investment plan ranges on CGA Trades:\n\n' +
+      '• **Regular Plan:** `$100–$90,000`\n' +
+      '• **Premium Plan:** `$100,000–$900,000`\n' +
+      '• **Elite Plan:** `$1,000,000–$15,000,000`',
     category: 'Investment limits',
     keywords: ['limit', 'limits', 'minimum investment', 'maximum investment', 'minimum', 'maximum', 'threshold'],
     followUpEntryIds: [
       'kb_investment_plans',
       'kb_how_to_invest',
       'kb_investment_calculator_roi',
-      'kb_how_to_deposit',
+      'kb_investment_enquiries',
     ],
     isActive: true,
     publicationStatus: 'published',
@@ -565,40 +600,42 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     title: 'How do I invest on CGA Trades?',
     alternativeQuestions: [
       'How do I invest?',
+      'How do I invest on CGA?',
+      'How do I invest with CGA?',
       'How to invest',
       'I want to start investing',
       'I want to invest',
       'How can I get started investing?',
       'What is the investment process?',
+      'What steps do I follow to invest?',
+      'How do I make my first investment?',
       'How do I activate an investment plan?',
     ],
     answer:
-      'To start investing on CGA Trades:\n\n' +
-      '1. **Fund Your Wallet:** Open **Fund / Deposit (`/fund/deposit`)** and credit your **Funding Balance** using an eligible method for your country.\n' +
-      '2. **Select a Plan:** Go to **Invest (`/invest`)** and choose **Regular**, **Premium**, or **Elite** based on your investment amount.\n' +
-      '3. **Activate Investment Node:** Enter your capital amount and confirm. Note that funds sitting in **Funding Balance** do not generate ROI until activated into a plan.\n' +
-      '4. **First-Time AI Bot Fee:** On your first activation, your **$10 Welcome Bonus** covers the $10 AI Bot activation fee automatically without reducing your deposited capital.\n' +
-      '5. **Track Harvests:** Monitor your 24-hour cycle timer and harvested returns on your **Dashboard (`/dashboard`)**.',
+      'Follow these four steps to invest on CGA Trades:\n\n' +
+      '1. **Click Invest on the Dashboard:** Select the **Invest** option from your main dashboard.\n' +
+      '2. **Select Your Investment Amount:** Enter an amount matching your chosen plan and applicable minimum.\n' +
+      '3. **Proceed with the Investment:** Confirm your selected plan and proceed.\n' +
+      '4. **Complete Payment:** Complete payment using the eligible payment method for your registered country.',
     category: 'How to invest',
-    keywords: ['how to invest', 'invest', 'start investing', 'activate investment', 'activate plan', 'investment process'],
+    keywords: ['how to invest', 'invest', 'start investing', 'activate investment', 'activate plan', 'investment process', 'first investment'],
     followUpEntryIds: [
       'kb_investment_plans',
       'kb_investment_limits',
       'kb_investment_calculator_roi',
       'kb_investment_enquiries',
-      'kb_how_to_withdraw',
     ],
     followUpQuestions: [
       'What are the available investment plans?',
       'What are the investment plan limits?',
       'How much can I earn daily and weekly?',
-      'How does compounding work?',
-      'How do I withdraw my funds?',
+      'How does compounding and auto-compound work?',
     ],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
-    dynamicContextType: 'regional_limits',
+    dynamicContextType: 'regional_deposits',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 9,
   },
   {
@@ -615,9 +652,9 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       'Your returns follow the live CGA ROI engine (which truncates yields downward to 2 decimals, never rounding upward):\n\n' +
-      '• **Regular (`$100–$90,000`, or `$10+` Nigeria Lite):** **2.0%** per weekday (`$2.00` per `$100`) and **1.0%** per weekend day (`$1.00` per `$100`). Across 5 weekdays + 2 weekend days = **12.0% weekly** (`$12.00` per `$100`).\n' +
+      '• **Regular (`$100–$90,000`):** **2.0%** per weekday (`$2.00` per `$100`) and **1.0%** per weekend day (`$1.00` per `$100`). Across 5 weekdays + 2 weekend days = **12.0% weekly** (`$12.00` per `$100`).\n' +
       '• **Premium (`$100,000–$900,000`):** **2.5%** per weekday / **1.5%** per weekend day (**15.5% weekly**).\n' +
-      '• **Elite (`$1,000,000–$50,000,000`):** **3.0%** per weekday / **1.5%** per weekend day (**18.0% weekly**).\n\n' +
+      '• **Elite (`$1,000,000–$15,000,000`):** **3.0%** per weekday / **1.5%** per weekend day (**18.0% weekly**).\n\n' +
       '**Important Engine Rules:** Active AI Bots (**AI 1.8 / Free Bot = 0.5%**, **AI 2.0 = 2.0%**, **AI 2.5 = 2.5%**, **AI 3.0 = 3.0%**) or admin rate overrides determine your exact live rate. When an investment is approved with the **300% (3x) Investment Bonus**, your earning **Total Assets** base multiplies by 3x. Ask me with any specific dollar amount (e.g., `"How much will I earn if I invest $500?"`) for an exact calculation!',
     category: 'Investment',
     keywords: ['earn', 'daily return', 'weekly return', 'total return', 'roi work', 'calculate', 'profit', '300%'],
@@ -626,8 +663,8 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'kb_investment_plans',
       'kb_investment_limits',
       'kb_ai_marketplace',
-      'kb_how_to_withdraw',
     ],
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
@@ -1149,19 +1186,20 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'What is the 2% cashback multiplier?',
     ],
     answer:
-      'CGA Trades includes multiple verified reward programs accessible on **Rewards (`/rewards`)**, **Daily Points (`/daily-points`)**, and **Spin & Win (`/spin`)**:\n\n' +
-      '• **$10 Welcome Bonus:** Credited on signup/verification; automatically covers the **$10 AI Bot Activation fee** on your first investment without deducting from your deposit.\n' +
-      '• **2.00% Cashback Multiplier:** Claimable instantly on `/rewards` whenever a new investment node activates.\n' +
-      '• **Daily Check-In Points (`PTS`):** Claim **+1 PTS daily**. On `/rewards`, exchange PTS directly to your USD Reward Wallet at **`$0.10 per point`** (withdrawable starting at **`$10.00`** with Transaction PIN); on `/daily-points`, convert **10+ PTS** into CGA Token at **`1 PTS = 10 TWN`**.\n' +
-      '• **Spin & Win (`/spin`):** Spin for **`$1.00` per turn** (from Available Balance or Reward Balance) for cash prizes, Free Spins, or flagship prizes.',
+      'CGA Trades includes verified reward programs accessible on **Rewards (`/rewards`)** and **Daily Points (`/daily-points`)**:\n\n' +
+      '• **$10 Welcome Bonus:** Credited on signup/verification; automatically covers your initial AI Bot activation eligibility.\n' +
+      '• **2% Investment Activation Bonus:** Claimable on `/rewards` when your investment activates.\n' +
+      '• **Daily Check-In Points (`CGA Points`):** Claim daily check-in **CGA Points**, which are intended to be converted into **CGA Tokens** in the future upon token launch.\n' +
+      '• **300% Investment Bonus:** Approved investments receive the 300% investment multiplier.',
     category: 'Rewards',
-    keywords: ['rewards', 'reward', 'daily points', 'pts', 'cashback', '2%', 'spin', 'welcome bonus', '$10'],
+    keywords: ['rewards', 'reward', 'daily points', 'pts', 'cga points', 'cashback', '2%', 'welcome bonus', '$10'],
     followUpEntryIds: [
       'kb_referral_benefits',
+      'kb_benefits_of_cga',
       'kb_cga_token_twn',
       'kb_how_to_invest',
-      'kb_how_to_withdraw',
     ],
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
@@ -1577,6 +1615,14 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     id: 'kb_request_live_agent',
     title: 'Speak to a Live Customer Support Agent',
     alternativeQuestions: [
+      'Connect me to live support',
+      'Can someone attend to me?',
+      'I want to speak with an agent',
+      'I need a human agent',
+      'Support personnel, please',
+      'Connect me to a customer service personnel',
+      'Can I chat with support?',
+      'I need help from a real person',
       'I want to talk with customer support.',
       'I want to speak to customer support.',
       'I want to talk to live support.',
@@ -1591,7 +1637,7 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'I want to speak with a support representative.',
       'Connect me to customer care.',
     ],
-    answer: 'Connecting you to our live customer support queue.',
+    answer: 'Your request has been received. Connecting you to our live customer support team.',
     category: 'Requesting a live support agent',
     keywords: [
       'live agent',
@@ -1601,6 +1647,9 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'real person',
       'representative',
       'customer care',
+      'support personnel',
+      'customer service personnel',
+      'attend to me',
       'live chat',
       'live support',
     ],

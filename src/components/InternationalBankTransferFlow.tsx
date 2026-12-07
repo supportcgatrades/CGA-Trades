@@ -16,7 +16,9 @@ import {
 import {
   SUPPORT_BANK_REQUEST_EMAIL,
   buildBankTransferRequestMessage,
+  formatInvestmentPlanName,
   getEmailBankTransferUrl,
+  resolveInvestmentPlanByAmount,
   WhatsAppBankTransferDetails
 } from '../services/paymentRouting';
 import { useChatbot } from '../contexts/ChatbotContext';
@@ -63,8 +65,18 @@ export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFl
   const [copiedMessage, setCopiedMessage] = useState(false);
 
   const resolvedFlowType: 'fund' | 'invest' = flowType || (planName ? 'invest' : 'fund');
-  const emailUrl = getEmailBankTransferUrl(amountUsd, transferDetails);
-  const requestMessage = buildBankTransferRequestMessage(amountUsd, transferDetails);
+  const resolvedPlanLabel =
+    resolvedFlowType === 'invest'
+      ? resolveInvestmentPlanByAmount(amountUsd, planName || transferDetails?.planName || transferDetails?.plan)
+      : formatInvestmentPlanName(planName || transferDetails?.planName || transferDetails?.plan) ||
+        'Account Funding';
+  const effectiveTransferDetails: WhatsAppBankTransferDetails = {
+    ...transferDetails,
+    planName: resolvedPlanLabel,
+    flowType: resolvedFlowType,
+  };
+  const emailUrl = getEmailBankTransferUrl(amountUsd, effectiveTransferDetails);
+  const requestMessage = buildBankTransferRequestMessage(amountUsd, effectiveTransferDetails);
 
   const handleCopyMessage = () => {
     try {
@@ -126,16 +138,16 @@ export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFl
             ${amountUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
         </div>
-        {planName && (
+        {resolvedFlowType === 'invest' || planName ? (
           <div className="flex justify-between items-center text-xs">
             <span className="text-slate-500 dark:text-aura-muted font-bold uppercase tracking-wider text-[10px]">
               Allocation Plan:
             </span>
             <span className="text-slate-900 dark:text-white font-bold text-xs uppercase tracking-wide">
-              {planName}
+              {resolvedPlanLabel}
             </span>
           </div>
-        )}
+        ) : null}
       </div>
 
       {stage === 'contact' ? (
@@ -157,7 +169,7 @@ export const InternationalBankTransferFlow: React.FC<InternationalBankTransferFl
                 openBankTransferSupport({
                   amountUsd,
                   currency: 'USD',
-                  planName: planName || (resolvedFlowType === 'fund' ? 'Account Funding' : 'Investment Plan'),
+                  planName: resolvedPlanLabel,
                   transactionReference,
                   flowType: resolvedFlowType,
                 });

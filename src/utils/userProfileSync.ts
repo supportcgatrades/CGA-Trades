@@ -317,7 +317,12 @@ export async function ensureUserProfileInFirestore(
           safeUpdates.auth_provider = authProvider;
         }
         const existingPhoto = resolveUserProfilePhoto(existingData, null);
-        if (!existingPhoto && firebaseUser.photoURL && firebaseUser.photoURL.trim()) {
+        if (
+          !existingPhoto &&
+          existingData.photo_removed !== true &&
+          firebaseUser.photoURL &&
+          firebaseUser.photoURL.trim()
+        ) {
           safeUpdates.photoURL = firebaseUser.photoURL.trim();
         }
 

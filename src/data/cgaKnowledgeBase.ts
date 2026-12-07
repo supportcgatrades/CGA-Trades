@@ -34,8 +34,8 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
     summary:
       'Three tiered 24-hour investment plans (Regular, Premium, Elite) with region-specific minimums determined strictly by the user’s registered account country.',
     facts: [
-      'Nigeria Registered Accounts — Regular Plan: $10 – $90,000 ($10 minimum in Nigeria CGA Lite; $100 minimum threshold shown in Nigeria CGA Beta UI). Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.',
-      'International (Non-Nigeria) Registered Accounts — Regular Plan: $100 – $90,000. Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.',
+      'Nigeria Registered Accounts — Regular Plan: $100 – $90,000 (Nigerian users on CGA Lite can deposit from $10). Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $15,000,000.',
+      'International (Non-Nigeria) Registered Accounts — Regular Plan: $100 – $90,000. Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $15,000,000.',
       'Base Plan ROI Rates (when no bot or admin override supersedes): Regular = 2.0% weekday / 1.0% weekend; Premium = 2.5% weekday / 1.5% weekend; Elite = 3.0% weekday / 1.5% weekend.',
       'Minimum plan withdrawal thresholds: Regular $3, Premium $15,000, Elite $30,000.',
       'Cycle duration is 24 hours per harvest cycle; active AI bots or individual admin ROI overrides can set specific effective daily ROI rates.',
@@ -49,11 +49,11 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
     summary:
       'Payment options depend strictly on the user’s registered account country (never overridden by IP or phone code).',
     facts: [
-      'Nigeria Accounts: OPay Bank Transfer ONLY (Bank: OPay, Account Number: 6550002094, Account Name: TAVARI WAVE NETWORK/CGA TRADES, converted at live platform NGN/USD rate) plus Crypto (Bitcoin Native and USDT TRC20). No other Nigerian bank transfer provider is supported.',
-      'International (Non-Nigeria) Accounts: Crypto (Bitcoin Native and USDT TRC20) AND Bank Transfer Account Details Request via CGA Support Chat or email (support.cgatrades@gmail.com).',
+      'Nigeria Accounts: OPay Bank Transfer ONLY (Bank: OPay, Account Number: 6550002094, Account Name: TAVARI WAVE NETWORK/CGA TRADES, converted at live platform NGN/USD rate) plus Crypto (Bitcoin Native and USDT TRC20). Nigerian users never need to request a dedicated bank account.',
+      'International (Non-Nigeria) Accounts: Crypto (Bitcoin Native and USDT TRC20) AND requesting a dedicated bank account via the Request Account option or CGA Support.',
       'Official Crypto Deposit Addresses: Bitcoin (BTC Native Network): bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t | USDT (TRON TRC20 Network): TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG.',
       'USDT ERC20 is strictly NOT supported. Sending crypto on the wrong network results in permanent loss of funds.',
-      'Opening a Bank Transfer Account Details Request chat never marks any payment as paid or approved; the user must receive details from support, complete the transfer, and submit their Transaction ID for admin verification.',
+      'Opening a Request Account / Bank Transfer Account Details chat never marks any payment as paid or approved; the user must receive details from support, complete the transfer, and submit their Transaction ID for admin verification.',
     ],
   },
   {
@@ -258,7 +258,7 @@ const DEFAULT_PLAN_DEFINITIONS: LivePlanSummary[] = [
     id: 'elite',
     name: 'Elite Plan',
     min: 1000000,
-    max: 50000000,
+    max: 15000000,
     weekdayRoi: 0.03,
     weekendRoi: 0.015,
     cycleDurationHours: 24,
@@ -309,11 +309,14 @@ export function resolveLiveRegionalPlans(
           : rawMin
         : rawMin;
 
+    const rawMax = Number(raw?.max ?? fallback.max);
+    const cappedMax = id.includes('elite') ? Math.min(rawMax, 15000000) : rawMax;
+
     return {
       id: String(raw?.id || fallback.id),
       name: String(raw?.name || fallback.name),
       min: adjustedMin,
-      max: Number(raw?.max ?? fallback.max),
+      max: cappedMax,
       weekdayRoi: Number.isFinite(weekdayRoi) ? weekdayRoi : fallback.weekdayRoi,
       weekendRoi: Number.isFinite(weekendRoi) ? weekendRoi : fallback.weekendRoi,
       cycleDurationHours: Number(raw?.cycle_duration_hours ?? raw?.cycleDurationHours ?? 24),
@@ -332,16 +335,42 @@ export function resolveLiveRegionalPlans(
   return normalized;
 }
 
+export function hasKnownProfileCountry(profile?: any | null): boolean {
+  if (!profile || typeof profile !== 'object') return false;
+  const rawCountry = String(
+    profile?.country ||
+      profile?.countryName ||
+      profile?.registered_country ||
+      profile?.account_country ||
+      ''
+  ).trim();
+  const rawCode = String(
+    profile?.country_code ||
+      profile?.countryCode ||
+      profile?.registered_country_code ||
+      profile?.isoCode ||
+      ''
+  ).trim();
+
+  const invalidCountry = /^(unknown|visitor.*|not\s+specified|none|n\/a|global|country\s+not\s+confirmed)$/i;
+  if (rawCountry && !invalidCountry.test(rawCountry)) return true;
+  if (rawCode && !/^(unknown|n\/a|gl|global)$/i.test(rawCode)) return true;
+  return false;
+}
+
 export function getRegionalPlanLimitsSummary(
   profile?: any | null,
   interfaceMode: 'lite' | 'beta' = 'lite',
   plans?: any[] | null
 ) {
-  const isNigeria = isNigeriaProfile(profile);
-  const countryName = String(
-    profile?.country || profile?.countryName || (isNigeria ? 'Nigeria' : 'International')
-  ).trim();
-  const livePlans = resolveLiveRegionalPlans(plans, profile, interfaceMode);
+  const isCountryKnown = hasKnownProfileCountry(profile);
+  const isNigeria = isCountryKnown && isNigeriaProfile(profile);
+  const countryName = isCountryKnown
+    ? String(
+        profile?.country || profile?.countryName || (isNigeria ? 'Nigeria' : 'International')
+      ).trim()
+    : 'Country not confirmed';
+  const livePlans = resolveLiveRegionalPlans(plans, isCountryKnown ? profile : null, interfaceMode);
 
   const regular = livePlans.find((p) => p.id.toLowerCase().includes('regular')) || DEFAULT_PLAN_DEFINITIONS[0];
   const premium = livePlans.find((p) => p.id.toLowerCase().includes('premium')) || DEFAULT_PLAN_DEFINITIONS[1];
@@ -352,11 +381,16 @@ export function getRegionalPlanLimitsSummary(
       ? Number(plans.find((p: any) => String(p?.id || p?.name || '').toLowerCase().includes('regular'))?.min ?? 100)
       : 100;
 
-  if (isNigeria) {
+  if (isCountryKnown && isNigeria) {
+    const regularLine =
+      interfaceMode === 'lite'
+        ? 'Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
+        : `Regular Plan: $100–$90,000.`;
     return {
       isNigeria: true,
+      isCountryKnown: true,
       countryName,
-      regularMin: 10,
+      regularMin: interfaceMode === 'lite' ? 10 : Math.max(100, baseRegularMin),
       regularBetaMin: Math.max(100, baseRegularMin),
       regularMax: regular.max,
       premiumMin: premium.min,
@@ -364,28 +398,27 @@ export function getRegionalPlanLimitsSummary(
       eliteMin: elite.min,
       eliteMax: elite.max,
       summaryText:
-        `Registered Country: ${countryName} (Nigeria). ` +
-        `${regular.name}: $${regular.min.toLocaleString()} – $${regular.max.toLocaleString()} ($10 minimum in CGA Lite; $${Math.max(100, baseRegularMin).toLocaleString()} threshold in CGA Beta; currently ${interfaceMode.toUpperCase()}). ` +
-        `${premium.name}: $${premium.min.toLocaleString()} – $${premium.max.toLocaleString()}. ` +
-        `${elite.name}: $${elite.min.toLocaleString()} – $${elite.max.toLocaleString()}.`,
+        `${regularLine} ` +
+        `${premium.name}: $${premium.min.toLocaleString()}–$${premium.max.toLocaleString()}. ` +
+        `${elite.name}: $${elite.min.toLocaleString()}–$${elite.max.toLocaleString()}.`,
     };
   }
 
   return {
     isNigeria: false,
+    isCountryKnown,
     countryName,
-    regularMin: regular.min,
-    regularBetaMin: regular.min,
+    regularMin: Math.max(100, regular.min),
+    regularBetaMin: Math.max(100, regular.min),
     regularMax: regular.max,
     premiumMin: premium.min,
     premiumMax: premium.max,
     eliteMin: elite.min,
     eliteMax: elite.max,
     summaryText:
-      `Registered Country: ${countryName || 'International'} (Outside Nigeria). ` +
-      `${regular.name}: $${regular.min.toLocaleString()} – $${regular.max.toLocaleString()}. ` +
-      `${premium.name}: $${premium.min.toLocaleString()} – $${premium.max.toLocaleString()}. ` +
-      `${elite.name}: $${elite.min.toLocaleString()} – $${elite.max.toLocaleString()}.`,
+      `Regular Plan: $${Math.max(100, regular.min).toLocaleString()}–$${regular.max.toLocaleString()}. ` +
+      `${premium.name}: $${premium.min.toLocaleString()}–$${premium.max.toLocaleString()}. ` +
+      `${elite.name}: $${elite.min.toLocaleString()}–$${elite.max.toLocaleString()}.`,
   };
 }
 
@@ -474,24 +507,29 @@ export interface SafeUserContextInput {
 
 export function buildSafeUserContext(input: SafeUserContextInput) {
   const { isAuthenticated, uid, profile, activeInvestments = [], plans = null, interfaceMode = 'lite', browserTimeZone } = input;
-  const livePlans = resolveLiveRegionalPlans(plans, profile, interfaceMode);
+  const isCountryKnown = Boolean(isAuthenticated && profile && hasKnownProfileCountry(profile));
+  const livePlans = resolveLiveRegionalPlans(plans, isCountryKnown ? profile : null, interfaceMode);
 
   if (!isAuthenticated || !profile) {
     return {
       isAuthenticated: false,
+      isCountryKnown: false,
       interfaceMode,
-      country: 'Visitor (Country not yet verified on an account)',
+      country: 'Country not confirmed',
       isNigeria: false,
       emailVerified: false,
       welcomeBonusStatus: 'Available upon registration and email verification ($10 Welcome Bonus).',
       livePlans,
       planLimits: getRegionalPlanLimitsSummary(null, interfaceMode, plans),
       withdrawalSchedule: getRegionalWithdrawalSchedule(null, browserTimeZone),
+      paymentMethodsAllowed: [] as string[],
     };
   }
 
-  const isNigeria = isNigeriaProfile(profile);
-  const countryName = String(profile.country || profile.countryName || (isNigeria ? 'Nigeria' : 'Unknown')).trim();
+  const isNigeria = isCountryKnown && isNigeriaProfile(profile);
+  const countryName = isCountryKnown
+    ? String(profile.country || profile.countryName || (isNigeria ? 'Nigeria' : profile.countryCode || profile.country_code || 'International')).trim()
+    : 'Country not confirmed';
   const isVerified = Boolean(profile.email_verified || profile.is_google_user);
   const hasWelcomeCredited = Boolean(profile.bonus_credited || profile.signup_bonus_credited);
   const hasWelcomeDeducted = Boolean(profile.welcome_bonus_deducted);
@@ -505,8 +543,15 @@ export function buildSafeUserContext(input: SafeUserContextInput) {
     welcomeBonusStatus = 'Account is verified; welcome bonus eligibility is active ($10 upon signup/verification).';
   }
 
+  const paymentMethodsAllowed = !isCountryKnown
+    ? []
+    : isNigeria
+    ? ['OPay Nigerian Bank Transfer (6550002094 - TAVARI WAVE NETWORK/CGA TRADES)', 'Crypto (Bitcoin BTC Native or USDT TRC20)']
+    : ['Crypto (Bitcoin BTC Native or USDT TRC20)', 'Dedicated Bank Account Request (click Request Account on the deposit screen)'];
+
   return {
     isAuthenticated: true,
+    isCountryKnown,
     uid: uid || profile.uid || '',
     publicId: profile.public_id || '',
     name: profile.name || 'Partner',
@@ -532,11 +577,9 @@ export function buildSafeUserContext(input: SafeUserContextInput) {
     activeBot: profile.active_robot || 'Free AI Bot',
     activeInvestmentsCount: activeInvestments.length,
     livePlans,
-    planLimits: getRegionalPlanLimitsSummary(profile, interfaceMode, plans),
-    withdrawalSchedule: getRegionalWithdrawalSchedule(profile, browserTimeZone),
-    paymentMethodsAllowed: isNigeria
-      ? ['OPay Bank Transfer (6550002094 - TAVARI WAVE NETWORK/CGA TRADES)', 'Bitcoin (BTC Native)', 'USDT (TRC20)']
-      : ['Bitcoin (BTC Native)', 'USDT (TRC20)', 'Bank Transfer Account Details Request via CGA Support Chat or support.cgatrades@gmail.com'],
+    planLimits: getRegionalPlanLimitsSummary(isCountryKnown ? profile : null, interfaceMode, plans),
+    withdrawalSchedule: getRegionalWithdrawalSchedule(isCountryKnown ? profile : null, browserTimeZone),
+    paymentMethodsAllowed,
   };
 }
 
@@ -607,9 +650,13 @@ export function detectHumanAgentIntent(text: string): boolean {
   if (!normalized) return false;
 
   const patterns = [
-    /\b(live|human|real|actual)\s+(agent|person|support|representative|rep|staff|admin|operator|someone)\b/,
-    /\b(speak|talk|chat|connect|transfer|escalate|hand\s*over|handover|put\s+me\s+through)\b.{0,30}\b(agent|human|person|representative|support\s*team|admin|someone|staff|operator|customer\s*service|customer\s*support|support\s*desk)\b/,
-    /\b(need|want|get)\b.{0,25}\b(live\s+agent|real\s+person|human\s+support|human\s+help|live\s+support|admin\s+help|customer\s+service|customer\s+support)\b/,
+    /\b(live|human|real|actual)\s+(agent|person|support|representative|rep|staff|admin|operator|someone|personnel)\b/,
+    /\b(support|customer\s*service|customer\s*support|service)\s+personnel\b/,
+    /\b(can|could|may)\s+(someone|anyone|an?\s*agent)\s+(attend\s+to\s+me|assist\s+me|help\s+me)\b/,
+    /\battend\s+to\s+me\b/,
+    /\b(speak|talk|chat|connect|transfer|escalate|hand\s*over|handover|put\s+me\s+through)\b.{0,35}\b(agent|human|person|representative|support\s*team|support|admin|someone|staff|operator|personnel|customer\s*service|customer\s*support|support\s*desk)\b/,
+    /\b(need|want|get)\b.{0,25}\b(live\s+agent|real\s+person|human\s+support|human\s+help|live\s+support|admin\s+help|customer\s+service|customer\s+support|support\s+personnel|an?\s+agent)\b/,
+    /\bhelp\s+from\s+(a\s+)?(real\s+person|human|live\s+agent|support\s+agent)\b/,
     /\brequest\s+(live\s+)?(agent|human|support\s+agent)\b/,
     /\bi\s+want\s+to\s+talk\s+to\s+someone\b/,
     /\bcan\s+an\s+admin\b/,

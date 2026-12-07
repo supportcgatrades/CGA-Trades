@@ -1,22 +1,36 @@
-import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
-import { storage } from '../lib/firebase';
+import { auth } from '../lib/firebase';
 
 export const ALLOWED_SUPPORT_IMAGE_MIMES = new Set([
   'image/jpeg',
   'image/jpg',
   'image/png',
   'image/webp',
+  'image/gif',
 ]);
 
-export const MAX_RAW_SUPPORT_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB raw input
-export const MAX_COMPRESSED_SUPPORT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB stored object
+export const ALLOWED_SUPPORT_DOCUMENT_MIMES = new Set([
+  'application/pdf',
+  'text/plain',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+
+export const ALLOWED_SUPPORT_ATTACHMENT_MIMES = new Set([
+  ...ALLOWED_SUPPORT_IMAGE_MIMES,
+  ...ALLOWED_SUPPORT_DOCUMENT_MIMES,
+]);
+
+export const MAX_RAW_SUPPORT_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB raw image input
+export const MAX_COMPRESSED_SUPPORT_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB stored object
+export const MAX_SUPPORT_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB stored file
 
 export interface SupportImageAttachmentMetadata {
+  attachmentId?: string;
   messageId: string;
   ticketId: string;
   senderId: string;
   senderRole: 'user' | 'admin';
-  messageType: 'image';
+  messageType: 'image' | 'file';
   storagePath: string;
   url: string;
   fileName: string;
@@ -33,21 +47,36 @@ export interface PreparedSupportImage {
   fileName: string;
   mimeType: string;
   fileSize: number;
-  width: number;
-  height: number;
-  previewUrl: string;
+  width?: number;
+  height?: number;
+  previewUrl?: string;
+  messageType: 'image' | 'file';
 }
+
+export type PreparedSupportAttachment = PreparedSupportImage;
 
 function inferMimeFromFile(file: File): string {
   const explicit = String(file.type || '').toLowerCase().trim();
-  if (ALLOWED_SUPPORT_IMAGE_MIMES.has(explicit)) {
-    return explicit === 'image/jpg' ? 'image/jpeg' : explicit;
+  if (explicit === 'image/jpg') return 'image/jpeg';
+  if (ALLOWED_SUPPORT_ATTACHMENT_MIMES.has(explicit)) {
+    return explicit;
   }
   const lowerName = String(file.name || '').toLowerCase();
   if (lowerName.endsWith('.png')) return 'image/png';
   if (lowerName.endsWith('.webp')) return 'image/webp';
+  if (lowerName.endsWith('.gif')) return 'image/gif';
   if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
+  if (lowerName.endsWith('.pdf')) return 'application/pdf';
+  if (lowerName.endsWith('.txt')) return 'text/plain';
+  if (lowerName.endsWith('.doc')) return 'application/msword';
+  if (lowerName.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
   return explicit;
+}
+
+export function isImageMimeType(mimeType: string): boolean {
+  return String(mimeType || '').toLowerCase().startsWith('image/');
 }
 
 export function validateSupportImageFile(file: File): { valid: boolean; mimeType: string; error?: string } {
@@ -59,7 +88,7 @@ export function validateSupportImageFile(file: File): { valid: boolean; mimeType
     return {
       valid: false,
       mimeType,
-      error: 'Unsupported image format. Please upload a JPG, JPEG, PNG, or WebP image.',
+      error: 'Unsupported image format. Please upload a JPG, JPEG, PNG, WebP, or GIF image.',
     };
   }
   if (file.size <= 0) {
@@ -75,26 +104,114 @@ export function validateSupportImageFile(file: File): { valid: boolean; mimeType
   return { valid: true, mimeType };
 }
 
+export function validateSupportAttachmentFile(file: File): {
+  valid: boolean;
+  mimeType: string;
+  kind: 'image' | 'file';
+  error?: string;
+} {
+  if (!file) {
+    return { valid: false, mimeType: '', kind: 'file', error: 'No file was selected.' };
+  }
+  const mimeType = inferMimeFromFile(file);
+  const isImage = ALLOWED_SUPPORT_IMAGE_MIMES.has(mimeType);
+  const isDoc = ALLOWED_SUPPORT_DOCUMENT_MIMES.has(mimeType);
+  if (!isImage && !isDoc) {
+    return {
+      valid: false,
+      mimeType,
+      kind: 'file',
+      error:
+        'Unsupported file format. Accepted formats: JPG, PNG, WebP, GIF, PDF, TXT, DOC, or DOCX.',
+    };
+  }
+  if (file.size <= 0) {
+    return { valid: false, mimeType, kind: isImage ? 'image' : 'file', error: 'Selected file is empty.' };
+  }
+  const maxAllowed =
+    isImage && mimeType !== 'image/gif' ? MAX_RAW_SUPPORT_IMAGE_BYTES : MAX_SUPPORT_ATTACHMENT_BYTES;
+  if (file.size > maxAllowed) {
+    return {
+      valid: false,
+      mimeType,
+      kind: isImage ? 'image' : 'file',
+      error: isImage
+        ? 'Image file exceeds the maximum upload limit. Please select a file under 10 MB.'
+        : 'Document exceeds the 10 MB maximum file size limit.',
+    };
+  }
+  return { valid: true, mimeType, kind: isImage ? 'image' : 'file' };
+}
+
+function getExtensionForMime(mimeType: string, rawName: string): string {
+  switch (mimeType) {
+    case 'image/png':
+      return 'png';
+    case 'image/webp':
+      return 'webp';
+    case 'image/gif':
+      return 'gif';
+    case 'application/pdf':
+      return 'pdf';
+    case 'text/plain':
+      return 'txt';
+    case 'application/msword':
+      return 'doc';
+    case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+      return 'docx';
+    case 'image/jpeg':
+    case 'image/jpg':
+      return 'jpg';
+    default: {
+      const m = String(rawName || '').toLowerCase().match(/\.([a-z0-9]{2,6})$/);
+      return m ? m[1] : 'bin';
+    }
+  }
+}
+
 function sanitizeAttachmentFileName(rawName: string, mimeType: string): string {
-  const ext =
-    mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
-  const base = String(rawName || 'receipt')
+  const ext = getExtensionForMime(mimeType, rawName);
+  const base = String(rawName || 'attachment')
     .replace(/\.[^/.]+$/, '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 48);
-  return `${base || 'payment_evidence'}.${ext}`;
+    .slice(0, 64);
+  return `${base || 'support_attachment'}.${ext}`;
+}
+
+export function formatAttachmentByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /**
- * Compresses & scales image conservatively (max 1440px, quality 0.86) so bank slips,
- * receipts, and transaction IDs stay sharp and readable while preventing oversized uploads.
+ * Prepares either an image (conservatively optimized for crisp receipt readability)
+ * or a document (PDF/TXT/DOC/DOCX) for real binary backend upload.
  */
-export async function prepareReadableSupportImage(file: File): Promise<PreparedSupportImage> {
-  const validation = validateSupportImageFile(file);
+export async function prepareSupportAttachmentFile(file: File): Promise<PreparedSupportImage> {
+  const validation = validateSupportAttachmentFile(file);
   if (!validation.valid) {
-    throw new Error(validation.error || 'Invalid image file.');
+    throw new Error(validation.error || 'Invalid attachment file.');
+  }
+
+  // Non-image documents & animated GIFs preserve their exact binary contents
+  if (validation.kind === 'file' || validation.mimeType === 'image/gif') {
+    if (file.size > MAX_SUPPORT_ATTACHMENT_BYTES) {
+      throw new Error('Attachment exceeds the 10 MB upload limit.');
+    }
+    const previewUrl =
+      validation.kind === 'image' ? URL.createObjectURL(file) : undefined;
+    return {
+      blob: file,
+      fileName: sanitizeAttachmentFileName(file.name, validation.mimeType),
+      mimeType: validation.mimeType,
+      fileSize: file.size,
+      previewUrl,
+      messageType: validation.kind,
+    };
   }
 
   const dataUrl: string = await new Promise((resolve, reject) => {
@@ -125,8 +242,6 @@ export async function prepareReadableSupportImage(file: File): Promise<PreparedS
     targetH = maxDim;
   }
 
-  // Keep PNG if PNG & modest size (receipt screenshots with crisp UI text stay crystal clear),
-  // otherwise JPEG 0.86 or WebP 0.86
   const outputMime =
     validation.mimeType === 'image/webp'
       ? 'image/webp'
@@ -134,7 +249,6 @@ export async function prepareReadableSupportImage(file: File): Promise<PreparedS
       ? 'image/png'
       : 'image/jpeg';
 
-  // If no resize needed and already <= 900 KB in target format, keep original binary crispness
   if (targetW === origW && targetH === origH && file.size <= 900_000 && validation.mimeType === outputMime) {
     const previewUrl = URL.createObjectURL(file);
     return {
@@ -145,6 +259,7 @@ export async function prepareReadableSupportImage(file: File): Promise<PreparedS
       width: origW,
       height: origH,
       previewUrl,
+      messageType: 'image',
     };
   }
 
@@ -171,7 +286,7 @@ export async function prepareReadableSupportImage(file: File): Promise<PreparedS
   });
 
   if (blob.size > MAX_COMPRESSED_SUPPORT_IMAGE_BYTES) {
-    throw new Error('Processed image exceeds 5 MB storage limit. Please upload a cropped receipt or screenshot.');
+    throw new Error('Processed image exceeds the 10 MB upload limit. Please select a smaller file.');
   }
 
   const previewUrl = URL.createObjectURL(blob);
@@ -183,12 +298,21 @@ export async function prepareReadableSupportImage(file: File): Promise<PreparedS
     width: targetW,
     height: targetH,
     previewUrl,
+    messageType: 'image',
   };
 }
 
 /**
- * Uploads compressed binary image to Firebase Storage (NEVER Firestore base64)
- * and returns structured metadata for persistence in `support_tickets/{ticketId}/messages/{messageId}`.
+ * Backward-compatible alias for preparing support images or files.
+ */
+export async function prepareReadableSupportImage(file: File): Promise<PreparedSupportImage> {
+  return prepareSupportAttachmentFile(file);
+}
+
+/**
+ * Uploads binary attachment to the authenticated server endpoint (`/api/support/attachments/upload`)
+ * and returns structured metadata for persistence in `support_tickets/{ticketId}/messages/{messageId}`
+ * (never storing raw base64 strings inside Firestore messages).
  */
 export async function uploadSupportAttachmentToStorage(params: {
   ticketId: string;
@@ -197,57 +321,111 @@ export async function uploadSupportAttachmentToStorage(params: {
   senderRole: 'user' | 'admin';
   prepared: PreparedSupportImage;
   onProgress?: (percent: number) => void;
+  idToken?: string;
 }): Promise<SupportImageAttachmentMetadata> {
   const { ticketId, messageId, senderId, senderRole, prepared, onProgress } = params;
-  const safePathName = `${messageId}_${prepared.fileName}`;
-  const storagePath = `support_attachments/${ticketId}/${safePathName}`;
-  const fileRef = storageRef(storage, storagePath);
+  const resolvedToken = params.idToken || (await auth.currentUser?.getIdToken());
+  if (!resolvedToken) {
+    throw new Error('Authentication session expired. Please sign in again to upload attachments.');
+  }
 
-  await new Promise<void>((resolve, reject) => {
-    const task = uploadBytesResumable(fileRef, prepared.blob, {
-      contentType: prepared.mimeType,
-      customMetadata: {
-        ticketId,
-        messageId,
-        senderId,
-        senderRole,
-      },
-    });
+  if (onProgress) onProgress(12);
 
-    task.on(
-      'state_changed',
-      (snapshot) => {
-        if (onProgress && snapshot.totalBytes > 0) {
-          const pct = Math.min(99, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
-          onProgress(pct);
-        }
-      },
-      (err) => {
-        reject(err);
-      },
-      () => {
-        if (onProgress) onProgress(100);
-        resolve();
+  const uploadResponse = await new Promise<{
+    attachmentId: string;
+    ticketId: string;
+    senderId: string;
+    storagePath: string;
+    url: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+    uploadedAtMs: number;
+    uploadStatus: 'uploaded';
+  }>((resolve, reject) => {
+    if (typeof XMLHttpRequest === 'undefined') {
+      fetch('/api/support/attachments/upload', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resolvedToken}`,
+          'Content-Type': prepared.mimeType,
+          'X-Ticket-Id': ticketId,
+          'X-Message-Id': messageId,
+          'X-Sender-Role': senderRole,
+          'X-File-Name': encodeURIComponent(prepared.fileName),
+          'X-Mime-Type': prepared.mimeType,
+        },
+        body: prepared.blob,
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || data?.message || 'Attachment upload failed.');
+          }
+          if (onProgress) onProgress(100);
+          resolve(data);
+        })
+        .catch(reject);
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/support/attachments/upload', true);
+    xhr.setRequestHeader('Authorization', `Bearer ${resolvedToken}`);
+    xhr.setRequestHeader('Content-Type', prepared.mimeType);
+    xhr.setRequestHeader('X-Ticket-Id', ticketId);
+    xhr.setRequestHeader('X-Message-Id', messageId);
+    xhr.setRequestHeader('X-Sender-Role', senderRole);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(prepared.fileName));
+    xhr.setRequestHeader('X-Mime-Type', prepared.mimeType);
+
+    xhr.upload.onprogress = (evt) => {
+      if (onProgress && evt.lengthComputable && evt.total > 0) {
+        const pct = Math.min(95, Math.max(15, Math.round((evt.loaded / evt.total) * 100)));
+        onProgress(pct);
       }
-    );
+    };
+
+    xhr.onload = () => {
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        parsed = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && parsed?.url) {
+        if (onProgress) onProgress(100);
+        resolve(parsed);
+      } else {
+        reject(new Error(parsed?.error || parsed?.message || `Upload failed (HTTP ${xhr.status}).`));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading attachment. Please check your connection and try again.'));
+    };
+
+    xhr.send(prepared.blob);
   });
 
-  const url = await getDownloadURL(fileRef);
-
   return {
+    attachmentId: uploadResponse.attachmentId,
     messageId,
-    ticketId,
-    senderId,
+    ticketId: uploadResponse.ticketId || ticketId,
+    senderId: uploadResponse.senderId || senderId,
     senderRole,
-    messageType: 'image',
-    storagePath,
-    url,
-    fileName: prepared.fileName,
-    mimeType: prepared.mimeType,
-    fileSize: prepared.fileSize,
+    messageType:
+      prepared.messageType === 'file' || !isImageMimeType(uploadResponse.mimeType || prepared.mimeType)
+        ? 'file'
+        : 'image',
+    storagePath: uploadResponse.storagePath,
+    url: uploadResponse.url,
+    fileName: uploadResponse.fileName || prepared.fileName,
+    mimeType: uploadResponse.mimeType || prepared.mimeType,
+    fileSize: uploadResponse.fileSize || prepared.fileSize,
     width: prepared.width,
     height: prepared.height,
-    uploadedAtMs: Date.now(),
+    uploadedAtMs: uploadResponse.uploadedAtMs || Date.now(),
     uploadStatus: 'uploaded',
   };
 }
@@ -384,4 +562,3 @@ export async function prepareAgentProfileDataUrl(file: File): Promise<PreparedAg
 
   return selectFittingAgentAvatarCandidate(candidates);
 }
-

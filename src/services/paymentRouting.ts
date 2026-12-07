@@ -256,6 +256,42 @@ export function formatInvestmentPlanName(plan?: any | null): string {
   return withoutSuffix.charAt(0).toUpperCase() + withoutSuffix.slice(1);
 }
 
+/**
+ * Deterministic plan resolver for investment bank-transfer account requests.
+ * Matches exact investment tiers (Regular: $100–$90,000, Premium: $100,000–$900,000,
+ * Elite: $1,000,000–$50,000,000) and never returns "Account Funding" for invest flows.
+ */
+export function resolveInvestmentPlanByAmount(
+  amountUsd: number | string,
+  explicitPlan?: any | null
+): string {
+  const formattedExplicit = formatInvestmentPlanName(explicitPlan);
+  const explicitLower = formattedExplicit.toLowerCase();
+  if (
+    formattedExplicit &&
+    explicitLower !== 'account funding' &&
+    explicitLower !== 'investment plan'
+  ) {
+    if (explicitLower === 'regular' || explicitLower === 'premium' || explicitLower === 'elite') {
+      return explicitLower.charAt(0).toUpperCase() + explicitLower.slice(1);
+    }
+    return formattedExplicit;
+  }
+
+  const numeric =
+    typeof amountUsd === 'number'
+      ? amountUsd
+      : Number(String(amountUsd ?? '').replace(/,/g, '').trim());
+
+  if (Number.isFinite(numeric)) {
+    if (numeric >= 1_000_000) return 'Elite';
+    if (numeric >= 100_000) return 'Premium';
+    if (numeric >= 10) return 'Regular';
+  }
+
+  return 'Regular';
+}
+
 export interface WhatsAppBankTransferDetails {
   profile?: any | null;
   user?: any | null;
@@ -265,6 +301,26 @@ export interface WhatsAppBankTransferDetails {
   publicUserId?: string | null;
   country?: string | null;
   planName?: string | null;
+  flowType?: 'fund' | 'invest';
+}
+
+function resolveTransferRequestPlanLabel(
+  amount: number | string,
+  details?: WhatsAppBankTransferDetails
+): string {
+  if (details?.flowType === 'invest') {
+    return resolveInvestmentPlanByAmount(amount, details?.planName || details?.plan);
+  }
+  const explicit =
+    formatInvestmentPlanName(details?.planName) ||
+    formatInvestmentPlanName(details?.plan);
+  if (explicit && explicit.toLowerCase() !== 'investment plan') {
+    return explicit;
+  }
+  if (details?.flowType === 'fund') {
+    return 'Account Funding';
+  }
+  return 'Account Funding';
 }
 
 export function buildBankTransferRequestMessage(
@@ -306,13 +362,7 @@ export function buildBankTransferRequestMessage(
     'Not Specified'
   ).trim() || 'Not Specified';
 
-  const investmentPlan = String(
-    details?.planName
-      ? formatInvestmentPlanName(details.planName)
-      : details?.plan
-      ? formatInvestmentPlanName(details?.plan)
-      : 'Account Funding'
-  ).trim() || 'Account Funding';
+  const investmentPlan = resolveTransferRequestPlanLabel(amount, details);
 
   return [
     `Hi, my name is ${fullName}.`,
@@ -339,13 +389,7 @@ export function getEmailBankTransferUrl(
   details?: WhatsAppBankTransferDetails
 ): string {
   const formattedAmount = formatTransferAmount(amount);
-  const investmentPlan = String(
-    details?.planName
-      ? formatInvestmentPlanName(details.planName)
-      : details?.plan
-      ? formatInvestmentPlanName(details?.plan)
-      : 'Account Funding'
-  ).trim() || 'Account Funding';
+  const investmentPlan = resolveTransferRequestPlanLabel(amount, details);
   const subject = `Bank Transfer Details Request - ${investmentPlan} ($${formattedAmount})`;
   const message = buildBankTransferRequestMessage(amount, details);
   return `mailto:${SUPPORT_BANK_REQUEST_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;

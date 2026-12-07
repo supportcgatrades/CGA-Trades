@@ -41,9 +41,21 @@ import LoanIcon from '../Loans/LoanIcon';
 
 interface CipherLoansAdminProps {
   currentUserEmail?: string;
+  canApprove?: boolean;
+  canReject?: boolean;
+  canEdit?: boolean;
+  canManage?: boolean;
 }
 
-export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: CipherLoansAdminProps) {
+export default function CipherLoansAdmin({
+  currentUserEmail = 'cipher_root',
+  canApprove = true,
+  canReject = true,
+  canEdit = true,
+  canManage = true,
+}: CipherLoansAdminProps) {
+  const canModifyReview = canApprove || canReject || canEdit || canManage;
+  const canDisburseLoan = canApprove || canManage;
   const [applications, setApplications] = useState<LoanApplication[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [auditLogs, setAuditLogs] = useState<LoanAuditLog[]>([]);
@@ -141,6 +153,18 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
   // Handle Review Submission
   const handleSaveReview = async () => {
     if (!selectedApp) return;
+    if (!canModifyReview) {
+      toast.error('View-only access: you do not have permission to review loans.');
+      return;
+    }
+    if (reviewDecision === 'Offer Available' && !(canApprove || canEdit || canManage)) {
+      toast.error('You do not have permission to approve loan offers.');
+      return;
+    }
+    if (reviewDecision === 'Declined' && !(canReject || canEdit || canManage)) {
+      toast.error('You do not have permission to decline loan applications.');
+      return;
+    }
 
     setIsProcessing(true);
     try {
@@ -169,6 +193,10 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
   // Handle Loan Disbursement
   const handleExecuteDisbursement = async () => {
     if (!appToDisburse) return;
+    if (!canDisburseLoan) {
+      toast.error('You do not have permission to disburse loans.');
+      return;
+    }
 
     setIsDisbursing(true);
     try {
@@ -377,10 +405,10 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
                         onClick={() => setSelectedApp(app)}
                         className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                       >
-                        Review
+                        {canModifyReview ? 'Review' : 'Inspect'}
                       </button>
 
-                      {app.status === 'Accepted' && (
+                      {app.status === 'Accepted' && canDisburseLoan && (
                         <button
                           onClick={() => setAppToDisburse(app)}
                           className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold rounded-lg transition-all shadow-md shadow-emerald-500/20 cursor-pointer"
@@ -606,12 +634,13 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
                     <select
                       value={reviewDecision}
                       onChange={(e) => setReviewDecision(e.target.value)}
-                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs text-white focus:outline-none focus:border-aura-lime cursor-pointer"
+                      disabled={!canModifyReview}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs text-white focus:outline-none focus:border-aura-lime cursor-pointer disabled:opacity-50"
                     >
-                      <option value="Under Review" className="bg-[#0b0e14]">Under Review</option>
-                      <option value="Additional Information Required" className="bg-[#0b0e14]">Additional Info Required</option>
-                      <option value="Offer Available" className="bg-[#0b0e14]">Offer Available (Approve with Terms)</option>
-                      <option value="Declined" className="bg-[#0b0e14]">Declined</option>
+                      {(canEdit || canManage) && <option value="Under Review" className="bg-[#0b0e14]">Under Review</option>}
+                      {(canEdit || canManage) && <option value="Additional Information Required" className="bg-[#0b0e14]">Additional Info Required</option>}
+                      {(canApprove || canEdit || canManage) && <option value="Offer Available" className="bg-[#0b0e14]">Offer Available (Approve with Terms)</option>}
+                      {(canReject || canEdit || canManage) && <option value="Declined" className="bg-[#0b0e14]">Declined</option>}
                     </select>
                   </div>
 
@@ -623,7 +652,8 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
                       type="number"
                       value={approvedAmount}
                       onChange={(e) => setApprovedAmount(e.target.value)}
-                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-mono font-bold text-white focus:outline-none focus:border-aura-lime"
+                      disabled={!canModifyReview}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-mono font-bold text-white focus:outline-none focus:border-aura-lime disabled:opacity-50"
                     />
                   </div>
 
@@ -635,7 +665,8 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
                       type="number"
                       value={approvedTerm}
                       onChange={(e) => setApprovedTerm(e.target.value)}
-                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-mono font-bold text-white focus:outline-none focus:border-aura-lime"
+                      disabled={!canModifyReview}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-mono font-bold text-white focus:outline-none focus:border-aura-lime disabled:opacity-50"
                     />
                   </div>
 
@@ -648,7 +679,8 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
                       step="0.1"
                       value={approvedRate}
                       onChange={(e) => setApprovedRate(e.target.value)}
-                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-mono font-bold text-white focus:outline-none focus:border-aura-lime"
+                      disabled={!canModifyReview}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-mono font-bold text-white focus:outline-none focus:border-aura-lime disabled:opacity-50"
                     />
                   </div>
                 </div>
@@ -661,8 +693,9 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
                     rows={2}
                     value={reviewNotes}
                     onChange={(e) => setReviewNotes(e.target.value)}
+                    disabled={!canModifyReview}
                     placeholder="Provide notes visible to user and recorded in the audit log..."
-                    className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs text-white focus:outline-none focus:border-aura-lime"
+                    className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs text-white focus:outline-none focus:border-aura-lime disabled:opacity-50"
                   />
                 </div>
               </div>
@@ -673,25 +706,27 @@ export default function CipherLoansAdmin({ currentUserEmail = 'cipher_root' }: C
                   type="button"
                   onClick={() => setSelectedApp(null)}
                   disabled={isProcessing}
-                  className="w-1/3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold cursor-pointer"
+                  className={canModifyReview ? "w-1/3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold cursor-pointer" : "w-full py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold cursor-pointer"}
                 >
-                  Cancel
+                  {canModifyReview ? 'Cancel' : 'Close'}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleSaveReview}
-                  disabled={isProcessing}
-                  className="flex-1 py-2.5 rounded-xl bg-aura-lime hover:bg-lime-400 text-black text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-lime-500/20 disabled:opacity-50"
-                >
-                  {isProcessing ? (
-                    <span>Saving Decision...</span>
-                  ) : (
-                    <>
-                      <CheckCircle2 size={15} />
-                      <span>Commit Underwriting Decision</span>
-                    </>
-                  )}
-                </button>
+                {canModifyReview && (
+                  <button
+                    type="button"
+                    onClick={handleSaveReview}
+                    disabled={isProcessing}
+                    className="flex-1 py-2.5 rounded-xl bg-aura-lime hover:bg-lime-400 text-black text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-lime-500/20 disabled:opacity-50"
+                  >
+                    {isProcessing ? (
+                      <span>Saving Decision...</span>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={15} />
+                        <span>Commit Underwriting Decision</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             </motion.div>
           </div>

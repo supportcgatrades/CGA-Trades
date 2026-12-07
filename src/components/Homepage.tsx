@@ -47,6 +47,7 @@ import { db, auth } from '../lib/firebase';
 import { toast } from 'sonner';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { broadcastActivity } from '../lib/activity_logger';
+import { claimDailyCheckIn } from '../services/dailyCheckInService';
 import { useTradingOverviewData } from '../services/tradingOverviewService';
 
 import TopInvestorsSection from './TopInvestorsSection';
@@ -332,132 +333,34 @@ export default function Homepage() {
   const handleDailyClaim = async (e?: React.MouseEvent | React.TouchEvent) => {
     if (e) e.stopPropagation();
     if (!user || isClaimingRef.current || claimStatus !== 'idle') return;
-    
-    // Check network connectivity first
+
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       toast.error("Network unavailable. Please reconnect and try again.");
       return;
     }
-    
+
     isClaimingRef.current = true;
     setClaimStatus('claiming');
     const toastId = toast.loading("Processing check-in...");
-    
+
     try {
-      if (!auth.currentUser && auth.authStateReady) {
-        await auth.authStateReady();
-      }
-      const activeUser = auth.currentUser || user;
-      if (!activeUser?.uid) {
-        throw new Error("Authentication required. Please sign in to claim.");
-      }
-
-      const now = new Date();
-      const nowIso = now.toISOString();
-      const currentTodayDateStr = [
-        now.getFullYear(), 
-        String(now.getMonth() + 1).padStart(2, '0'), 
-        String(now.getDate()).padStart(2, '0')
-      ].join('-');
-
-      const yesterdayDate = new Date(now);
-      yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-      const yStr = [
-        yesterdayDate.getFullYear(), 
-        String(yesterdayDate.getMonth() + 1).padStart(2, '0'), 
-        String(yesterdayDate.getDate()).padStart(2, '0')
-      ].join('-');
-
-      const userRef = doc(db, 'users', activeUser.uid);
-
-      await runTransaction(db, async (transaction) => {
-        const userSnap = await transaction.get(userRef);
-        if (!userSnap.exists()) {
-          throw new Error("Core profile record does not exist on CGA Trades protocol.");
-        }
-
-        const userData = userSnap.data();
-        const existingWithdrawMethods = userData.withdraw_methods || {};
-        
-        // Retrieve current reward tracking state nested under withdraw_methods
-        const currentStreak = existingWithdrawMethods.current_streak || 0;
-        const lastCheckIn = existingWithdrawMethods.last_check_in || '';
-        const claimedDatesList = existingWithdrawMethods.claimed_dates || userData.claimed_dates || [];
-        const claimedDatesSet = new Set(claimedDatesList);
-
-        // Check if already claimed today
-        if (claimedDatesSet.has(currentTodayDateStr)) {
-          throw new Error("Already signed attendance for today.");
-        }
-
-        const lastCheckInDateOnly = lastCheckIn ? lastCheckIn.split('T')[0] : '';
-
-        // Calculate new streak
-        let newStreak = 1;
-        if (lastCheckIn) {
-          if (lastCheckInDateOnly === yStr) {
-            newStreak = currentStreak + 1;
-          } else if (lastCheckInDateOnly === currentTodayDateStr) {
-            newStreak = currentStreak;
-          } else {
-            newStreak = 1;
-          }
-        }
-
-        const newClaimedDates = [...claimedDatesList, currentTodayDateStr];
-        const newPointsBalance = (existingWithdrawMethods.points_balance || userData.points_balance || 0) + 1;
-        const newTotalClaimedDays = (existingWithdrawMethods.total_claimed_days || 0) + 1;
-
-        // Perform transaction write update
-        transaction.update(userRef, {
-          points_balance: newPointsBalance,
-          withdraw_methods: {
-            ...existingWithdrawMethods,
-            points_balance: newPointsBalance,
-            total_claimed_days: newTotalClaimedDays,
-            current_streak: newStreak,
-            last_check_in: nowIso,
-            claimed_dates: newClaimedDates
-          }
-        });
-
-        // Write Transaction Log
-        const txRef = doc(collection(db, 'transactions'));
-        transaction.set(txRef, {
-          user_id: activeUser.uid,
-          type: 'points_gain',
-          amount: 1,
-          status: 'approved',
-          created_at: nowIso,
-          description: 'Daily Check-In Incentive'
-        });
-
-        // Write Notification Log
-        const notifRef = doc(collection(db, 'notifications'));
-        transaction.set(notifRef, {
-          user_id: activeUser.uid,
-          type: 'success',
-          title: 'Daily Check-In Successful',
-          message: 'Successfully checked in today! 1 Point has been credited to your balance.',
-          read: false,
-          created_at: nowIso
-        });
+      const result = await claimDailyCheckIn({
+        fallbackUid: user.uid,
+        notificationMessage: 'Successfully checked in today! 1 Point has been credited to your balance.',
       });
 
       toast.success("Successfully checked-in today! +1 CGA Point credited.", { id: toastId });
       setClaimStatus('claimed');
       try {
         if (typeof window !== 'undefined') {
-          sessionStorage.setItem('cga_daily_claim_session_dismissed', currentTodayDateStr);
+          sessionStorage.setItem('cga_daily_claim_session_dismissed', result.dateKey);
         }
       } catch {}
-      
-      // Close popup immediately upon authoritative success
+
       setTimeout(() => {
         setShowCheckInPopup(false);
         closePopup('daily-check-in');
       }, 500);
-
     } catch (err: any) {
       console.error("Daily claim error:", err);
       setClaimStatus('idle');
@@ -471,7 +374,7 @@ export default function Homepage() {
         setShowCheckInPopup(false);
         closePopup('daily-check-in');
       } else {
-        toast.error(err.message || "Failed to process check-in. Please try again.", { id: toastId });
+        toast.error(err?.message || "Failed to process check-in. Please try again.", { id: toastId });
       }
     } finally {
       isClaimingRef.current = false;

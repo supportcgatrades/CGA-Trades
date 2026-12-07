@@ -61,7 +61,8 @@ import {
   isNigeriaRegion, 
   isAccountCountryNigeria,
   NIGERIA_BANK_ACCOUNTS, 
-  fetchPaymentEligibility
+  fetchPaymentEligibility,
+  resolveInvestmentPlanByAmount
 } from '../services/paymentRouting';
 import { NigeriaBankTransferFlow } from './NigeriaBankTransferFlow';
 import {
@@ -1561,7 +1562,7 @@ export default function Invest() {
                         <InternationalBankTransferFlow
                           amountUsd={confirmedAmount}
                           amountLabel="Amount to invest:"
-                          planName={selectedPlan.name}
+                          planName={resolveInvestmentPlanByAmount(confirmedAmount, selectedPlan?.name)}
                           flowType="invest"
                           stage={intlBankStage}
                           contactChannel={intlBankContactChannel}
@@ -1583,7 +1584,9 @@ export default function Invest() {
                           transferDetails={{
                             profile,
                             user,
-                            plan: selectedPlan
+                            plan: selectedPlan,
+                            planName: resolveInvestmentPlanByAmount(confirmedAmount, selectedPlan?.name),
+                            flowType: 'invest',
                           }}
                         />
                       </div>

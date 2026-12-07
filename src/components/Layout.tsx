@@ -63,6 +63,7 @@ import { toast } from 'sonner';
 import MarketTicker from './MarketTicker';
 import Footer from './Footer';
 import ChatbotLauncher from './Chatbot/ChatbotLauncher';
+import AdminPortalFloatingButton from './Admin/AdminPortalFloatingButton';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
 
@@ -2757,6 +2758,30 @@ export default function Layout() {
       <AnimatePresence>
         {(location.pathname === '/home' || location.pathname === '/') && (
           <React.Fragment key="floating-controls-wrapper">
+            {/* Desktop and Tablet: Floating Delegated Admin Portal Launcher on opposite bottom-left */}
+            <motion.div
+              key="desktop-admin-portal-container"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="hidden md:block fixed left-8 bottom-8 z-[110] pointer-events-auto"
+            >
+              <AdminPortalFloatingButton />
+            </motion.div>
+
+            {/* Mobile Bottom Left: Floating Delegated Admin Portal Launcher opposite Chatbot */}
+            <motion.div
+              key="mobile-admin-portal-container"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="md:hidden fixed left-4 bottom-[calc(80px+env(safe-area-inset-bottom,0px))] z-[450] pointer-events-auto"
+            >
+              <AdminPortalFloatingButton />
+            </motion.div>
+
             {/* Desktop and Tablet: Floating CGA AI Support Launcher at the bottom right side */}
             <motion.div 
               key="desktop-chatbot-container"

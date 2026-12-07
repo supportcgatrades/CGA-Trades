@@ -19,16 +19,20 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
     }
 
-    function isCipher() {
+    function isPrimaryCipher() {
       return isSignedIn() && (
         request.auth.uid == '3yV3rfcUzob5v9ltfVcMw0PL6tQ2' ||
         request.auth.token.email == 'support@tavariwave.network' ||
         request.auth.token.email == 'contact.cga.usa@gmail.com' ||
         request.auth.token.email == 'tavariwavenetwork@gmail.com' ||
         request.auth.token.email == 'unusualactivitiesteam@gmail.com' ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'cipher')
       );
+    }
+
+    function isCipher() {
+      return isPrimaryCipher();
     }
 
     function isSuspended(data) {
@@ -41,9 +45,100 @@ service cloud.firestore {
 
     function isStatusActive(uid) {
       return !exists(/databases/$(database)/documents/users/$(uid)) || (
-        get(/databases/$(database)/documents/users/$(uid)).data.get('suspended', false) != true && 
+        get(/databases/$(database)/documents/users/$(uid)).data.get('suspended', false) != true &&
         get(/databases/$(database)/documents/users/$(uid)).data.get('banned', false) != true
       );
+    }
+
+    function hasAdminAssignmentDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admin_assignments/$(request.auth.uid));
+    }
+
+    function adminAssignmentData() {
+      return get(/databases/$(database)/documents/admin_assignments/$(request.auth.uid)).data;
+    }
+
+    function hasActiveDelegatedAdmin() {
+      return hasAdminAssignmentDoc() &&
+             isStatusActive(request.auth.uid) &&
+             adminAssignmentData().get('status', '') == 'active' &&
+             (
+               adminAssignmentData().get('isUnlimited', false) == true ||
+               (
+                 adminAssignmentData().get('expiresAt', null) is timestamp &&
+                 request.time < adminAssignmentData().expiresAt
+               )
+             );
+    }
+
+    function hasDelegatedAction(moduleKey, action) {
+      return hasActiveDelegatedAdmin() && (
+        adminAssignmentData().get('fullAccess', false) == true ||
+        (
+          adminAssignmentData().get('permissions', {}).get(moduleKey, {}).get('enabled', false) == true &&
+          (
+            (action == 'view' && adminAssignmentData().get('permissions', {}).get(moduleKey, {}).get('actions', {}).get('view', true) != false) ||
+            (action != 'view' && adminAssignmentData().get('permissions', {}).get(moduleKey, {}).get('actions', {}).get(action, false) == true)
+          )
+        )
+      );
+    }
+
+    function canAdmin(moduleKey, action) {
+      return isPrimaryCipher() || hasDelegatedAction(moduleKey, action);
+    }
+
+    function canAdminSupportTicket(ticketId, action) {
+      return isPrimaryCipher() || (
+        hasDelegatedAction('csupport_tickets', action) && (
+          adminAssignmentData().get('fullAccess', false) == true ||
+          adminAssignmentData().get('supportScope', 'none') == 'all' ||
+          (
+            adminAssignmentData().get('supportScope', 'none') == 'selected' &&
+            ticketId in adminAssignmentData().get('allowedSupportTicketIds', [])
+          )
+        )
+      );
+    }
+
+    function hasAnyUserMutationDelegation() {
+      return hasDelegatedAction('cuser', 'edit') ||
+             hasDelegatedAction('cuser', 'manage') ||
+             hasDelegatedAction('cinactiveusers', 'edit') ||
+             hasDelegatedAction('ckycs', 'approve') ||
+             hasDelegatedAction('ckycs', 'reject') ||
+             hasDelegatedAction('cdeposits', 'approve') ||
+             hasDelegatedAction('cwithdrawals', 'approve') ||
+             hasDelegatedAction('cwithdrawals', 'reject') ||
+             hasDelegatedAction('cinvestments', 'approve') ||
+             hasDelegatedAction('cinvestments', 'manage') ||
+             hasDelegatedAction('cmining', 'approve') ||
+             hasDelegatedAction('caimarketplace', 'approve') ||
+             hasDelegatedAction('ctwn_token', 'approve') ||
+             hasDelegatedAction('ctwn_token', 'reject') ||
+             hasDelegatedAction('cloans', 'approve') ||
+             hasDelegatedAction('csecurities', 'approve') ||
+             hasDelegatedAction('cretirement', 'edit');
+    }
+
+    function isValidAdminAssignment(data, userId) {
+      return data.keys().hasAll([
+               'uid', 'userEmail', 'userName', 'status', 'fullAccess',
+               'supportScope', 'durationPreset', 'isUnlimited', 'sessionVersion'
+             ]) &&
+             data.uid == userId &&
+             data.userEmail is string &&
+             data.userName is string &&
+             data.status in ['active', 'expired', 'deactivated', 'terminated'] &&
+             data.fullAccess is bool &&
+             data.isUnlimited is bool &&
+             data.supportScope in ['none', 'all', 'selected'] &&
+             data.sessionVersion is number &&
+             data.sessionVersion >= 1 &&
+             (
+               data.isUnlimited == true ||
+               data.get('expiresAt', null) is timestamp
+             );
     }
 
     // --- VALIDATION HELPERS ---
@@ -220,13 +315,103 @@ service cloud.firestore {
              isAdditiveUpdate('referrals_count', incoming_data, existing_data);
     }
 
+    function wmPoints(data) {
+      return data.get('withdraw_methods', {}).get('points_balance', data.get('points_balance', 0));
+    }
+
+    function maxNum(a, b) {
+      return a > b ? a : b;
+    }
+
+    function isValidOwnerPointsMutation(incoming_data, existing_data, userId) {
+      return (
+        (
+          incoming_data.get('points_balance', existing_data.get('points_balance', 0)) >= 0 &&
+          wmPoints(incoming_data) >= 0 &&
+          wmPoints(incoming_data) <= maxNum(wmPoints(existing_data), existing_data.get('points_balance', 0)) &&
+          (
+            incoming_data.get('points_balance', existing_data.get('points_balance', 0)) <= existing_data.get('points_balance', 0) ||
+            incoming_data.get('points_balance', 0) == wmPoints(incoming_data)
+          )
+        ) ||
+        (
+          incoming_data.get('points_balance', 0) == wmPoints(existing_data) + 1 &&
+          wmPoints(incoming_data) == wmPoints(existing_data) + 1 &&
+          incoming_data.get('withdraw_methods', {}).get('last_claimed_date', '') is string &&
+          incoming_data.get('withdraw_methods', {}).get('last_claimed_date', '').matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+          !(incoming_data.get('withdraw_methods', {}).get('last_claimed_date', '') in existing_data.get('withdraw_methods', {}).get('claimed_dates', [])) &&
+          !exists(/databases/$(database)/documents/daily_check_ins/$(userId + '_' + incoming_data.get('withdraw_methods', {}).get('last_claimed_date', ''))) &&
+          existsAfter(/databases/$(database)/documents/daily_check_ins/$(userId + '_' + incoming_data.get('withdraw_methods', {}).get('last_claimed_date', '')))
+        )
+      );
+    }
+
     // --- COLLECTIONS ---
+
+    match /daily_check_ins/{claimId} {
+      allow get: if isSignedIn() && (
+        isPrimaryCipher() ||
+        claimId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      );
+      allow list: if isSignedIn() && (isPrimaryCipher() || resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                    isStatusActive(request.auth.uid) &&
+                    incoming().keys().hasAll(['uid', 'dateKey', 'pointsAwarded', 'claimedAt']) &&
+                    incoming().keys().hasOnly(['uid', 'dateKey', 'pointsAwarded', 'streakAfterClaim', 'claimedAt']) &&
+                    incoming().uid == request.auth.uid &&
+                    incoming().dateKey is string &&
+                    incoming().dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+                    claimId == (request.auth.uid + '_' + incoming().dateKey) &&
+                    incoming().pointsAwarded == 1 &&
+                    !exists(/databases/$(database)/documents/daily_check_ins/$(claimId));
+      allow update, delete: if isPrimaryCipher();
+    }
+
+    match /admin_assignments/{userId} {
+      allow get: if isPrimaryCipher() || isOwner(userId);
+      allow list: if isPrimaryCipher();
+      allow create, update: if isPrimaryCipher() && isValidId(userId) && isValidAdminAssignment(incoming(), userId);
+      allow delete: if isPrimaryCipher();
+    }
+
+    match /admin_sessions/{userId} {
+      allow get: if isPrimaryCipher() || isOwner(userId);
+      allow list: if isPrimaryCipher();
+      allow create, update: if isPrimaryCipher() || (
+        isOwner(userId) &&
+        hasActiveDelegatedAdmin() &&
+        incoming().uid == userId &&
+        incoming().keys().hasOnly([
+          'uid', 'sessionId', 'sessionVersion', 'state',
+          'startedAt', 'startedAtMs', 'lastSeenAt', 'lastSeenAtMs',
+          'endedAtMs', 'currentTab', 'userAgent'
+        ]) &&
+        incoming().state in ['active', 'ended'] &&
+        incoming().sessionVersion == adminAssignmentData().sessionVersion
+      );
+      allow delete: if isPrimaryCipher();
+    }
+
+    match /admin_access_logs/{id} {
+      allow get, list: if isPrimaryCipher();
+      allow create: if isPrimaryCipher() || (
+        hasActiveDelegatedAdmin() &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().targetUid == request.auth.uid &&
+        incoming().action in ['session_started', 'session_ended']
+      );
+      allow update, delete: if false;
+    }
 
     match /users/{userId} {
       allow get: if isSignedIn(); 
       allow list: if true; // Required for unauthenticated referral code checking during signup
-      allow create: if isOwner(userId) && isSignedIn() && (incoming().get('role', 'user') == 'user' || isCipher()); 
-      allow update: if (isCipher() || 
+      allow create: if isOwner(userId) && isSignedIn() && (incoming().get('role', 'user') == 'user' || isPrimaryCipher()); 
+      allow update: if (isPrimaryCipher() || 
+                       (hasActiveDelegatedAdmin() &&
+                        hasAnyUserMutationDelegation() &&
+                        !incoming().diff(existing()).affectedKeys().hasAny(['role', 'uid']) &&
+                        existing().get('role', 'user') != 'cipher') ||
                        (isOwner(userId) && 
                         incoming().diff(existing()).affectedKeys().hasOnly([
                           'migration_status', 'original_assets_before_upgrade', 'remaining_upgraded_assets', 'total_invested', 'roi_cycle_start'
@@ -243,8 +428,9 @@ service cloud.firestore {
                         !isSuspended(existing()) && 
                         !isBanned(incoming()) && 
                         !isBanned(existing()) && 
+                        isValidOwnerPointsMutation(incoming(), existing(), userId) &&
                         incoming().diff(existing()).affectedKeys().hasOnly([
-                          'name', 'username', 'email', 'phone', 'photoURL', 'transfer_pin', 'transaction_pin', 
+                          'name', 'username', 'email', 'phone', 'photoURL', 'photoStoragePath', 'photo_removed', 'transfer_pin', 'transaction_pin', 
                           'push_notifications', 'available_balance', 'funding_balance', 'total_earnings', 
                           'total_invested', 'roi_cycle_start', 'referral_earnings', 'active_referrals', 
                           'referrals_count', 'withdraw_methods', 'last_rebook', 'roi_disabled', 
@@ -267,86 +453,135 @@ service cloud.firestore {
                       );
       
       match /beneficiaries/{benId} {
-        allow get, list: if isSignedIn() && (request.auth.uid == userId || isCipher());
-        allow write: if isSignedIn() && (request.auth.uid == userId || isCipher()) && isStatusActive(userId);
+        allow get, list: if isSignedIn() && (request.auth.uid == userId || canAdmin('cuser', 'view'));
+        allow write: if isSignedIn() && (request.auth.uid == userId || isPrimaryCipher()) && isStatusActive(userId);
       }
     }
 
     match /transactions/{id} {
-      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isSignedIn() && (
-        isCipher() || 
-        incoming().user_id == request.auth.uid || 
-        incoming().get('user_id', '') == request.auth.uid ||
-        (incoming().keys().hasAny(['sender_id']) && incoming().sender_id == request.auth.uid)
+      allow get: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid ||
+        canAdmin('ctransactions', 'view') ||
+        canAdmin('caimarketplace', 'view') ||
+        canAdmin('ctwn_token', 'view') ||
+        canAdmin('cuser', 'view') ||
+        canAdmin('canalytics', 'view')
       );
-      allow update: if isCipher() || (isSignedIn() && (resource.data.user_id == request.auth.uid || incoming().user_id == request.auth.uid));
-      allow delete: if isCipher();
+      allow list: if canAdmin('ctransactions', 'view') ||
+                     canAdmin('caimarketplace', 'view') ||
+                     canAdmin('ctwn_token', 'view') ||
+                     canAdmin('cuser', 'view') ||
+                     canAdmin('canalytics', 'view') ||
+                     (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isSignedIn() && (
+        incoming().get('user_id', '') == request.auth.uid ||
+        (incoming().keys().hasAny(['sender_id']) && incoming().sender_id == request.auth.uid) ||
+        isPrimaryCipher() ||
+        canAdmin('cdeposits', 'approve') ||
+        canAdmin('cwithdrawals', 'approve') ||
+        canAdmin('cinvestments', 'approve') ||
+        canAdmin('cmining', 'approve') ||
+        canAdmin('caimarketplace', 'approve') ||
+        canAdmin('ctwn_token', 'approve')
+      );
+      allow update: if (isSignedIn() && (resource.data.user_id == request.auth.uid || incoming().user_id == request.auth.uid)) ||
+                       isPrimaryCipher() ||
+                       canAdmin('caimarketplace', 'approve') ||
+                       canAdmin('caimarketplace', 'reject') ||
+                       canAdmin('ctwn_token', 'approve') ||
+                       canAdmin('ctwn_token', 'reject');
+      allow delete: if isPrimaryCipher();
     }
 
     match /notifications/{id} {
-      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('cnotifications', 'view'));
+      allow list: if (isSignedIn() && resource.data.user_id == request.auth.uid) || canAdmin('cnotifications', 'view');
       allow create: if isSignedIn() && (
-        isCipher() || 
-        incoming().user_id == request.auth.uid || 
+        incoming().get('user_id', '') == request.auth.uid ||
         (incoming().keys().hasAny(['sender_id']) && incoming().sender_id == request.auth.uid) ||
+        isPrimaryCipher() ||
+        canAdmin('cnotifications', 'create') ||
+        canAdmin('cdeposits', 'approve') ||
+        canAdmin('cdeposits', 'reject') ||
+        canAdmin('cwithdrawals', 'approve') ||
+        canAdmin('cwithdrawals', 'reject') ||
+        canAdmin('cinvestments', 'approve') ||
+        canAdmin('cinvestments', 'reject') ||
+        canAdmin('cmining', 'approve') ||
+        canAdmin('cmining', 'reject') ||
+        canAdmin('caimarketplace', 'approve') ||
+        canAdmin('caimarketplace', 'reject') ||
+        canAdmin('ctwn_token', 'approve') ||
+        canAdmin('ctwn_token', 'reject') ||
+        canAdmin('cloans', 'approve') ||
+        canAdmin('cloans', 'reject') ||
         (exists(/databases/$(database)/documents/users/$(incoming().user_id)) && 
          get(/databases/$(database)/documents/users/$(incoming().user_id)).data.get('referred_by', '') == request.auth.uid)
       );
-      allow update: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow delete: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
+      allow update: if isSignedIn() && (resource.data.user_id == request.auth.uid || isPrimaryCipher());
+      allow delete: if isSignedIn() && (resource.data.user_id == request.auth.uid || isPrimaryCipher());
     }
 
     match /deposits/{id} {
-      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('cdeposits', 'view') || canAdmin('canalytics', 'view'));
+      allow list: if canAdmin('cdeposits', 'view') || canAdmin('canalytics', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid && isStatusActive(request.auth.uid);
-      allow update: if isCipher();
-      allow delete: if isCipher();
+      allow update: if canAdmin('cdeposits', 'approve') || canAdmin('cdeposits', 'reject');
+      allow delete: if isPrimaryCipher();
     }
 
     match /mining_upgrades/{id} {
-      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('cmining', 'view') || canAdmin('canalytics', 'view'));
+      allow list: if canAdmin('cmining', 'view') || canAdmin('canalytics', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid && isStatusActive(request.auth.uid);
-      allow update: if isCipher() || (
+      allow update: if canAdmin('cmining', 'approve') || canAdmin('cmining', 'reject') || (
         isSignedIn() && 
         resource.data.user_id == request.auth.uid && 
         incoming().user_id == resource.data.user_id && 
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activated_at', 'is_mining_subscription', 'is_consumed_subscription', 'consumed_at', 'updated_at'])
       );
-      allow delete: if isCipher();
+      allow delete: if isPrimaryCipher();
     }
 
     match /withdrawals/{id} {
-      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('cwithdrawals', 'view') || canAdmin('canalytics', 'view'));
+      allow list: if canAdmin('cwithdrawals', 'view') || canAdmin('canalytics', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid;
-      allow update, delete: if isCipher();
+      allow update: if canAdmin('cwithdrawals', 'approve') || canAdmin('cwithdrawals', 'reject');
+      allow delete: if isPrimaryCipher();
     }
 
     match /investments/{id} {
       allow get: if isSignedIn() && (
         resource.data.user_id == request.auth.uid || 
-        isCipher() || 
+        canAdmin('cinvestments', 'view') ||
+        canAdmin('canalytics', 'view') ||
+        canAdmin('cuser', 'view') ||
+        canAdmin('cinactiveusers', 'view') ||
+        canAdmin('cnotifications', 'view') ||
         (exists(/databases/$(database)/documents/users/$(resource.data.user_id)) && 
          get(/databases/$(database)/documents/users/$(resource.data.user_id)).data.get('referred_by', '') == request.auth.uid)
       );
-      allow list: if isCipher() || (isSignedIn() && (
-        resource.data.user_id == request.auth.uid ||
-        (exists(/databases/$(database)/documents/users/$(resource.data.user_id)) && 
-         get(/databases/$(database)/documents/users/$(resource.data.user_id)).data.get('referred_by', '') == request.auth.uid)
-      ));
+      allow list: if canAdmin('cinvestments', 'view') ||
+                     canAdmin('canalytics', 'view') ||
+                     canAdmin('cuser', 'view') ||
+                     canAdmin('cinactiveusers', 'view') ||
+                     canAdmin('cnotifications', 'view') ||
+                     (isSignedIn() && (
+                       resource.data.user_id == request.auth.uid ||
+                       (exists(/databases/$(database)/documents/users/$(resource.data.user_id)) && 
+                        get(/databases/$(database)/documents/users/$(resource.data.user_id)).data.get('referred_by', '') == request.auth.uid)
+                     ));
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid && isValidInvestment(incoming()) && isStatusActive(request.auth.uid);
-      allow update: if isCipher() || 
+      allow update: if canAdmin('cinvestments', 'approve') ||
+                    canAdmin('cinvestments', 'reject') ||
+                    canAdmin('cinvestments', 'manage') ||
                     (isSignedIn() && 
                      resource.data.user_id == request.auth.uid && 
                      incoming().user_id == resource.data.user_id && 
                      incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amount', 'updated_at'])) ||
                     (isSignedIn() && resource.data.user_id == request.auth.uid && incoming().user_id == resource.data.user_id && isStatusActive(request.auth.uid) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activated_at', 'last_sync', 'total_earned', 'referral_bonus_processed', 'dailyRoi', 'amount', 'updated_at']));
-      allow delete: if isCipher();
+      allow delete: if isPrimaryCipher();
     }
 
     function isValidSupportAttachment(data) {
@@ -362,6 +597,9 @@ service cloud.firestore {
           'uploadStatus'
         ]) &&
         data.attachment.keys().hasOnly([
+          'attachmentId',
+          'ticketId',
+          'senderId',
           'storagePath',
           'url',
           'fileName',
@@ -372,6 +610,9 @@ service cloud.firestore {
           'width',
           'height'
         ]) &&
+        (!data.attachment.keys().hasAny(['attachmentId']) || (data.attachment.attachmentId is string && data.attachment.attachmentId.size() >= 3 && data.attachment.attachmentId.size() <= 128)) &&
+        (!data.attachment.keys().hasAny(['ticketId']) || (data.attachment.ticketId is string && data.attachment.ticketId.size() >= 3 && data.attachment.ticketId.size() <= 128)) &&
+        (!data.attachment.keys().hasAny(['senderId']) || (data.attachment.senderId is string && data.attachment.senderId.size() >= 3 && data.attachment.senderId.size() <= 128)) &&
         data.attachment.storagePath is string &&
         data.attachment.storagePath.size() >= 10 &&
         data.attachment.storagePath.size() <= 512 &&
@@ -379,14 +620,23 @@ service cloud.firestore {
         data.attachment.url is string &&
         data.attachment.url.size() >= 10 &&
         data.attachment.url.size() <= 2048 &&
-        data.attachment.url.matches('^https://.*') &&
+        data.attachment.url.matches('^(https://|/api/support/attachments/).*') &&
         data.attachment.fileName is string &&
         data.attachment.fileName.size() >= 1 &&
         data.attachment.fileName.size() <= 180 &&
-        data.attachment.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        data.attachment.mimeType in [
+          'image/jpeg',
+          'image/png',
+          'image/webp',
+          'image/gif',
+          'application/pdf',
+          'text/plain',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ] &&
         data.attachment.fileSize is number &&
         data.attachment.fileSize > 0 &&
-        data.attachment.fileSize <= 5242880 &&
+        data.attachment.fileSize <= 10485760 &&
         data.attachment.uploadedAtMs is number &&
         data.attachment.uploadStatus == 'uploaded' &&
         (!data.attachment.keys().hasAny(['width']) || (data.attachment.width is number && data.attachment.width > 0)) &&
@@ -405,12 +655,17 @@ service cloud.firestore {
     }
 
     match /support_tickets/{id} {
-      allow get: if isCipher() || (
+      allow get: if canAdminSupportTicket(id, 'view') || (
         isSignedIn() &&
         resource.data.userId == request.auth.uid &&
         (isTicketDeleted(resource.data) || !isTicketArchived(resource.data))
       );
-      allow list: if isCipher() || (
+      allow list: if isPrimaryCipher() ||
+        (hasDelegatedAction('csupport_tickets', 'view') && (
+          adminAssignmentData().get('fullAccess', false) == true ||
+          adminAssignmentData().get('supportScope', 'none') == 'all' ||
+          (adminAssignmentData().get('supportScope', 'none') == 'selected' && id in adminAssignmentData().get('allowedSupportTicketIds', []))
+        )) || (
         isSignedIn() &&
         resource.data.userId == request.auth.uid &&
         resource.data.status in ['open', 'pending', 'queued', 'assigned', 'resolved', 'reopened', 'in-progress', 'closed', 'deleted']
@@ -489,7 +744,7 @@ service cloud.firestore {
           ])
         )
       );
-      allow update: if isCipher() || (
+      allow update: if canAdminSupportTicket(id, 'edit') || canAdminSupportTicket(id, 'manage') || (
         isSignedIn() &&
         resource.data.userId == request.auth.uid &&
         incoming().userId == resource.data.userId &&
@@ -517,6 +772,7 @@ service cloud.firestore {
               'resolutionPromptPending',
               'hasAttachments',
               'lastCustomerActivityAtMs',
+              'inactivityWarningSent',
               'inactivityWarningSentAtMs',
               'inactivityWarningSentForActivityMs',
               'updated_at'
@@ -588,14 +844,65 @@ service cloud.firestore {
               'autoClosedAtMs',
               'updated_at'
             ])
+          ) ||
+          (
+            existing().get('inactivityWarningSent', false) == false &&
+            (
+              (
+                existing().get('lastAgentActivityAtMs', 0) is number &&
+                existing().get('lastAgentActivityAtMs', 0) > 0 &&
+                request.time.toMillis() >= existing().get('lastAgentActivityAtMs', 0) + 60000
+              ) ||
+              (
+                existing().get('lastSenderType', '') == 'ai' &&
+                existing().updated_at is timestamp &&
+                request.time.toMillis() >= existing().updated_at.toMillis() + 60000
+              )
+            ) &&
+            incoming().get('inactivityWarningSent', false) == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'inactivityWarningSent',
+              'inactivityWarningSentAtMs',
+              'inactivityWarningSentForActivityMs',
+              'lastMessage',
+              'lastSenderType',
+              'unreadForUser',
+              'updated_at'
+            ])
+          ) ||
+          (
+            existing().get('inactivityWarningSent', false) == true &&
+            existing().get('inactivityWarningSentAtMs', 0) is number &&
+            existing().get('inactivityWarningSentAtMs', 0) > 0 &&
+            request.time.toMillis() >= existing().get('inactivityWarningSentAtMs', 0) + 60000 &&
+            incoming().status == 'closed' &&
+            incoming().get('resolutionReason', '') == 'inactivity_timeout' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'closedAt',
+              'closedAtMs',
+              'autoClosedAt',
+              'autoClosedAtMs',
+              'resolutionReason',
+              'resolvedByRole',
+              'resolvedByName',
+              'lastMessage',
+              'lastSenderType',
+              'unreadForUser',
+              'unreadForAdmin',
+              'customerTypingUntilMs',
+              'agentTypingUntilMs',
+              'vaTypingUntilMs',
+              'updated_at'
+            ])
           )
         )
       );
-      allow delete: if isCipher();
+      allow delete: if isPrimaryCipher() || canAdminSupportTicket(id, 'delete');
 
       match /messages/{messageId} {
         allow get: if isValidId(id) && isValidId(messageId) && (
-          isCipher() ||
+          canAdminSupportTicket(id, 'view') ||
           (
             isSignedIn() &&
             get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
@@ -604,7 +911,7 @@ service cloud.firestore {
           )
         );
         allow list: if isValidId(id) && (
-          isCipher() ||
+          canAdminSupportTicket(id, 'view') ||
           (
             isSignedIn() &&
             get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
@@ -615,10 +922,12 @@ service cloud.firestore {
         allow create: if isValidId(id) && isValidId(messageId) &&
           incoming().ticketId == id &&
           incoming().text is string && incoming().text.trim().size() >= 1 && incoming().text.size() <= 8000 &&
-          incoming().get('messageType', 'text') in ['text', 'image'] &&
+          incoming().get('messageType', 'text') in ['text', 'image', 'file'] &&
           isValidSupportAttachment(incoming()) &&
           (
-            isCipher() ||
+            canAdminSupportTicket(id, 'edit') ||
+            canAdminSupportTicket(id, 'create') ||
+            canAdminSupportTicket(id, 'manage') ||
             (
               get(/databases/$(database)/documents/support_tickets/$(id)).data.status != 'closed' &&
               !isTicketDeleted(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
@@ -645,14 +954,15 @@ service cloud.firestore {
               )
             )
           );
-        allow update, delete: if isCipher();
+        allow update, delete: if canAdminSupportTicket(id, 'delete') || canAdminSupportTicket(id, 'manage');
       }
     }
 
     match /support_queue/{ticketId} {
-      allow get, list: if isCipher() || isSignedIn();
+      allow get, list: if canAdmin('csupport_tickets', 'view') || isSignedIn();
       allow create, update: if isValidId(ticketId) && (
-        isCipher() ||
+        canAdminSupportTicket(ticketId, 'edit') ||
+        canAdminSupportTicket(ticketId, 'manage') ||
         (
           isSignedIn() &&
           incoming().ownerUid == request.auth.uid &&
@@ -669,33 +979,33 @@ service cloud.firestore {
           incoming().keys().hasOnly(['ticketId', 'ownerUid', 'status', 'category', 'isGuest', 'queueEntryTime', 'updatedAt'])
         )
       );
-      allow delete: if isCipher();
+      allow delete: if canAdminSupportTicket(ticketId, 'delete') || canAdminSupportTicket(ticketId, 'manage');
     }
 
     match /support_knowledge_base/{entryId} {
-      allow get: if isCipher() || (
+      allow get: if canAdmin('csupport_tickets', 'view') || (
         resource != null &&
         resource.data.isActive == true &&
         (!resource.data.keys().hasAny(['publicationStatus']) || resource.data.publicationStatus == 'published')
       );
-      allow list: if isCipher() || resource.data.isActive == true;
-      allow create: if isCipher() &&
+      allow list: if canAdmin('csupport_tickets', 'view') || resource.data.isActive == true;
+      allow create: if (canAdmin('csupport_tickets', 'create') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(entryId) &&
                     isValidKnowledgeEntry(incoming()) &&
                     incoming().id == entryId &&
                     incoming().createdAt == request.time &&
                     incoming().updatedAt == request.time;
-      allow update: if isCipher() &&
+      allow update: if (canAdmin('csupport_tickets', 'edit') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(entryId) &&
                     isValidKnowledgeEntry(incoming()) &&
                     incoming().id == existing().id &&
                     incoming().createdAt == existing().createdAt &&
                     incoming().updatedAt == request.time;
-      allow delete: if isCipher();
+      allow delete: if canAdmin('csupport_tickets', 'delete') || canAdmin('csupport_tickets', 'manage');
     }
 
     match /support_unanswered_questions/{questionId} {
-      allow get, list: if isCipher();
+      allow get, list: if canAdmin('csupport_tickets', 'view');
       allow create: if isValidId(questionId) &&
                     isValidUnansweredQuestion(incoming()) &&
                     incoming().id == questionId &&
@@ -719,96 +1029,106 @@ service cloud.firestore {
                         incoming().get('guestSessionId', '').size() >= 6
                       )
                     );
-      allow update: if isCipher() &&
+      allow update: if (canAdmin('csupport_tickets', 'edit') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(questionId) &&
                     isValidUnansweredQuestion(incoming()) &&
                     incoming().id == existing().id &&
                     incoming().createdAt == existing().createdAt &&
                     incoming().updatedAt == request.time;
-      allow delete: if isCipher();
+      allow delete: if canAdmin('csupport_tickets', 'delete') || canAdmin('csupport_tickets', 'manage');
     }
 
     match /support_welcome_questions/{questionId} {
-      allow get: if isCipher() || (resource != null && resource.data.isActive == true);
-      allow list: if isCipher() || resource.data.isActive == true;
-      allow create: if isCipher() &&
+      allow get: if canAdmin('csupport_tickets', 'view') || (resource != null && resource.data.isActive == true);
+      allow list: if canAdmin('csupport_tickets', 'view') || resource.data.isActive == true;
+      allow create: if (canAdmin('csupport_tickets', 'create') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(questionId) &&
                     isValidWelcomeQuestion(incoming()) &&
                     incoming().id == questionId &&
                     incoming().createdAt == request.time &&
                     incoming().updatedAt == request.time;
-      allow update: if isCipher() &&
+      allow update: if (canAdmin('csupport_tickets', 'edit') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(questionId) &&
                     isValidWelcomeQuestion(incoming()) &&
                     incoming().id == existing().id &&
                     incoming().createdAt == existing().createdAt &&
                     incoming().updatedAt == request.time;
-      allow delete: if isCipher();
+      allow delete: if canAdmin('csupport_tickets', 'delete') || canAdmin('csupport_tickets', 'manage');
     }
 
     match /support_kb_categories/{catId} {
-      allow get: if isCipher() || (resource != null && resource.data.isActive == true);
-      allow list: if isCipher() || resource.data.isActive == true;
-      allow create: if isCipher() &&
+      allow get: if canAdmin('csupport_tickets', 'view') || (resource != null && resource.data.isActive == true);
+      allow list: if canAdmin('csupport_tickets', 'view') || resource.data.isActive == true;
+      allow create: if (canAdmin('csupport_tickets', 'create') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(catId) &&
                     isValidKbCategory(incoming()) &&
                     incoming().id == catId &&
                     incoming().createdAt == request.time &&
                     incoming().updatedAt == request.time;
-      allow update: if isCipher() &&
+      allow update: if (canAdmin('csupport_tickets', 'edit') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(catId) &&
                     isValidKbCategory(incoming()) &&
                     incoming().id == existing().id &&
                     incoming().createdAt == existing().createdAt &&
                     incoming().updatedAt == request.time;
-      allow delete: if isCipher();
+      allow delete: if canAdmin('csupport_tickets', 'delete') || canAdmin('csupport_tickets', 'manage');
     }
 
     match /support_agents/{agentId} {
-      allow get: if isCipher() || (resource != null && resource.data.isActive == true);
-      allow list: if isCipher() || resource.data.isActive == true;
-      allow create: if isCipher() &&
+      allow get: if canAdmin('csupport_tickets', 'view') || (resource != null && resource.data.isActive == true);
+      allow list: if canAdmin('csupport_tickets', 'view') || resource.data.isActive == true;
+      allow create: if (canAdmin('csupport_tickets', 'create') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(agentId) &&
                     isValidSupportAgent(incoming()) &&
                     incoming().id == agentId &&
                     incoming().createdAt == request.time &&
                     incoming().updatedAt == request.time;
-      allow update: if isCipher() &&
+      allow update: if (canAdmin('csupport_tickets', 'edit') || canAdmin('csupport_tickets', 'manage')) &&
                     isValidId(agentId) &&
                     isValidSupportAgent(incoming()) &&
                     incoming().id == existing().id &&
                     incoming().createdAt == existing().createdAt &&
                     incoming().updatedAt == request.time;
-      allow delete: if isCipher();
+      allow delete: if canAdmin('csupport_tickets', 'delete') || canAdmin('csupport_tickets', 'manage');
     }
 
     match /settings/{settingId} {
       allow read: if true;
-      allow write: if isCipher();
+      allow write: if isPrimaryCipher() ||
+        (settingId == 'system' && (canAdmin('csettings', 'edit') || canAdmin('csettings', 'manage') || canAdmin('caimarketplace', 'edit'))) ||
+        (settingId == 'roi_config' && canAdmin('cuser', 'manage')) ||
+        (settingId == 'adverts' && (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage'))) ||
+        (settingId == 'ui_config' && (canAdmin('cui_editor', 'edit') || canAdmin('cui_editor', 'manage'))) ||
+        (settingId == 'market_holiday_overrides' && (canAdmin('cuser', 'manage') || canAdmin('csecurities', 'edit'))) ||
+        (settingId == 'support_inactivity_config' && canAdmin('csupport_tickets', 'manage'));
     }
 
     match /market_holiday_audit_logs/{id} {
-      allow read, write: if isCipher();
+      allow read: if canAdmin('cuser', 'view') || canAdmin('csecurities', 'view');
+      allow create, update: if canAdmin('cuser', 'manage') || canAdmin('csecurities', 'edit');
+      allow delete: if isPrimaryCipher();
     }
 
     match /ui_versions/{id} {
-      allow read, write: if isCipher();
+      allow read: if canAdmin('cui_editor', 'view');
+      allow create: if canAdmin('cui_editor', 'create') || canAdmin('cui_editor', 'manage');
+      allow update, delete: if isPrimaryCipher();
     }
 
     match /audit_logs/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher();
-      allow create: if isSignedIn() && incoming().user_id == request.auth.uid;
+      allow get: if canAdmin('csecurity', 'view') || canAdmin('cuser', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('csecurity', 'view') || canAdmin('cuser', 'view');
+      allow create: if isSignedIn() && (incoming().user_id == request.auth.uid || hasActiveDelegatedAdmin());
     }
 
     match /users/{userId}/devices/{deviceId} {
-      allow read: if isCipher() || isOwner(userId);
-      allow write: if isCipher() || isOwner(userId);
+      allow read: if canAdmin('cuser', 'view') || canAdmin('csecurity', 'view') || isOwner(userId);
+      allow write: if isPrimaryCipher() || isOwner(userId);
     }
 
     match /investment_plans/{id} {
       allow read: if true;
-      allow write: if isCipher();
+      allow write: if canAdmin('cplans', 'edit') || canAdmin('cplans', 'manage');
     }
 
     match /verification_codes/{id} {
@@ -818,13 +1138,13 @@ service cloud.firestore {
     }
 
     match /referral_claims/{id} {
-      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isPrimaryCipher());
+      allow list: if isPrimaryCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && isValidReferralClaim(incoming()) && (
         incoming().user_id == request.auth.uid || 
         incoming().partner_uid == request.auth.uid
       );
-      allow update: if isCipher() || (
+      allow update: if isPrimaryCipher() || (
         isSignedIn() && 
         resource.data.user_id == request.auth.uid && 
         incoming().user_id == resource.data.user_id &&
@@ -832,117 +1152,117 @@ service cloud.firestore {
         incoming().status == 'claimed' &&
         isValidReferralClaim(incoming())
       );
-      allow delete: if isCipher();
+      allow delete: if isPrimaryCipher();
     }
 
     match /newsletter_subscribers/{id} {
-      allow read: if isCipher();
+      allow read: if canAdmin('cnewsletter', 'view');
       allow create: if true;
-      allow update, delete: if isCipher();
+      allow update, delete: if isPrimaryCipher();
     }
 
     // --- CGA RETIREMENT & 401(k) ISOLATED RULES ---
     match /retirement_accounts/{userId} {
-      allow get: if isCipher() || isOwner(userId);
-      allow list: if isCipher();
+      allow get: if canAdmin('cretirement', 'view') || isOwner(userId);
+      allow list: if canAdmin('cretirement', 'view');
       allow create: if isOwner(userId);
-      allow update: if isCipher() || isOwner(userId);
-      allow delete: if isCipher();
+      allow update: if canAdmin('cretirement', 'edit') || canAdmin('cretirement', 'manage') || isOwner(userId);
+      allow delete: if isPrimaryCipher();
     }
 
     match /retirement_investments/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid;
-      allow update: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow delete: if isCipher();
+      allow update: if canAdmin('cretirement', 'edit') || canAdmin('cretirement', 'manage') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow delete: if isPrimaryCipher();
     }
 
     match /retirement_bonuses/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isCipher() || (isSignedIn() && incoming().user_id == request.auth.uid);
-      allow update: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow delete: if isCipher();
+      allow get: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if canAdmin('cretirement', 'edit') || canAdmin('cretirement', 'manage') || (isSignedIn() && incoming().user_id == request.auth.uid);
+      allow update: if canAdmin('cretirement', 'edit') || canAdmin('cretirement', 'manage') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow delete: if isPrimaryCipher();
     }
 
     match /retirement_transactions/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid;
-      allow update, delete: if isCipher();
+      allow update, delete: if isPrimaryCipher();
     }
 
     match /retirement_audit_logs/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isSignedIn() && (isCipher() || incoming().user_id == request.auth.uid);
-      allow update, delete: if isCipher();
+      allow get: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cretirement', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isSignedIn() && (canAdmin('cretirement', 'edit') || canAdmin('cretirement', 'manage') || incoming().user_id == request.auth.uid);
+      allow update, delete: if isPrimaryCipher();
     }
 
     match /loan_applications/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid;
-      allow update: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow delete: if isCipher();
+      allow update: if canAdmin('cloans', 'approve') || canAdmin('cloans', 'reject') || canAdmin('cloans', 'edit') || canAdmin('cloans', 'manage') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow delete: if isPrimaryCipher();
     }
 
     match /loans/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isCipher();
-      allow update: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow delete: if isCipher();
+      allow get: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if canAdmin('cloans', 'approve') || canAdmin('cloans', 'manage');
+      allow update: if canAdmin('cloans', 'approve') || canAdmin('cloans', 'reject') || canAdmin('cloans', 'edit') || canAdmin('cloans', 'manage') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow delete: if isPrimaryCipher();
     }
 
     match /loan_transactions/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isSignedIn() && (isCipher() || incoming().user_id == request.auth.uid);
-      allow update, delete: if isCipher();
+      allow get: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isSignedIn() && (canAdmin('cloans', 'approve') || canAdmin('cloans', 'manage') || incoming().user_id == request.auth.uid);
+      allow update, delete: if isPrimaryCipher();
     }
 
     match /loan_audit_logs/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isSignedIn() && (isCipher() || incoming().user_id == request.auth.uid);
-      allow update, delete: if isCipher();
+      allow get: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('cloans', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isSignedIn() && (canAdmin('cloans', 'approve') || canAdmin('cloans', 'reject') || canAdmin('cloans', 'edit') || canAdmin('cloans', 'manage') || incoming().user_id == request.auth.uid);
+      allow update, delete: if isPrimaryCipher();
     }
 
     // --- CGA SECURITIES (STOCKS, BONDS, MUTUAL FUNDS) RULES ---
     match /securities_orders/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if canAdmin('csecurities', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('csecurities', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid;
-      allow update: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid && (
+      allow update: if canAdmin('csecurities', 'approve') || canAdmin('csecurities', 'reject') || canAdmin('csecurities', 'edit') || (isSignedIn() && resource.data.user_id == request.auth.uid && (
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updated_at', 'notes']) &&
         incoming().status == 'cancelled'
       ));
-      allow delete: if isCipher();
+      allow delete: if isPrimaryCipher();
     }
 
     match /securities_holdings/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isSignedIn() && (incoming().user_id == request.auth.uid || isCipher());
-      allow update: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow delete: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow get: if canAdmin('csecurities', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('csecurities', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isSignedIn() && (incoming().user_id == request.auth.uid || canAdmin('csecurities', 'approve') || canAdmin('csecurities', 'edit'));
+      allow update: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('csecurities', 'approve') || canAdmin('csecurities', 'edit'));
+      allow delete: if isPrimaryCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
     }
 
     match /securities_watchlist/{id} {
-      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow list: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
+      allow get: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('csecurities', 'view'));
+      allow list: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('csecurities', 'view'));
       allow create: if isSignedIn() && incoming().user_id == request.auth.uid;
-      allow update: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
-      allow delete: if isSignedIn() && (resource.data.user_id == request.auth.uid || isCipher());
+      allow update: if isSignedIn() && (resource.data.user_id == request.auth.uid || canAdmin('csecurities', 'edit'));
+      allow delete: if isSignedIn() && (resource.data.user_id == request.auth.uid || isPrimaryCipher());
     }
 
     match /securities_audit_logs/{id} {
-      allow get: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow list: if isCipher() || (isSignedIn() && resource.data.user_id == request.auth.uid);
-      allow create: if isSignedIn() && (isCipher() || incoming().user_id == request.auth.uid);
-      allow update, delete: if isCipher();
+      allow get: if canAdmin('csecurities', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow list: if canAdmin('csecurities', 'view') || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isSignedIn() && (canAdmin('csecurities', 'approve') || canAdmin('csecurities', 'reject') || canAdmin('csecurities', 'edit') || incoming().user_id == request.auth.uid);
+      allow update, delete: if isPrimaryCipher();
     }
   }
 }

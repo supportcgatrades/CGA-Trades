@@ -139,15 +139,31 @@ function RootEntryHandler() {
 }
 
 function CipherProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, profile, loading, profileLoaded, isCipher: authIsCipher } = useAuth();
-  const isCipher = authIsCipher || isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
+  const {
+    user,
+    profile,
+    loading,
+    profileLoaded,
+    isCipher: authIsCipher,
+    delegatedAdminLoaded,
+    hasAdminPortalAccess,
+  } = useAuth();
+  const isPrimaryCipher =
+    authIsCipher ||
+    isCipherAdmin(user) ||
+    (auth.currentUser && isCipherAdmin(auth.currentUser)) ||
+    profile?.role === 'cipher';
 
-  if (loading || (auth.currentUser && !user) || ((user || auth.currentUser) && !isCipher && !profileLoaded)) {
+  if (
+    loading ||
+    (auth.currentUser && !user) ||
+    ((user || auth.currentUser) && !isPrimaryCipher && (!profileLoaded || !delegatedAdminLoaded))
+  ) {
     return <PremiumLoader />;
   }
 
-  if ((!user && !auth.currentUser) || !isCipher) {
-    return <Navigate to="/" replace />;
+  if ((!user && !auth.currentUser) || (!isPrimaryCipher && !hasAdminPortalAccess)) {
+    return <Navigate to={user || auth.currentUser ? '/home' : '/'} replace />;
   }
 
   return <>{children}</>;

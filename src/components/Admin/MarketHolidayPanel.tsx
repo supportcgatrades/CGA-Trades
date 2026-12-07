@@ -41,7 +41,7 @@ const TRADITIONAL_MARKET_OPTIONS: Array<{ id: Exclude<MarketId, 'CRYPTO'>; label
   { id: 'COMMODITIES', label: 'Commodities & Metals (COMEX / LBMA)' },
 ];
 
-export default function MarketHolidayPanel() {
+export default function MarketHolidayPanel({ canEdit = true }: { canEdit?: boolean }) {
   const [overrides, setOverrides] = useState<ManualMarketOverride[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
@@ -101,6 +101,10 @@ export default function MarketHolidayPanel() {
 
   const handleAddOverride = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) {
+      toast.error('You do not have permission to modify market holiday overrides.');
+      return;
+    }
     if (!overrideDate || !reason.trim()) {
       toast.error('Please enter a market-local date and a clear reason for the closure override.');
       return;
@@ -141,6 +145,7 @@ export default function MarketHolidayPanel() {
   };
 
   const handleToggleOverride = async (target: ManualMarketOverride) => {
+    if (!canEdit) return;
     setIsSaving(true);
     try {
       const updated = overrides.map((o) =>
@@ -166,6 +171,7 @@ export default function MarketHolidayPanel() {
   };
 
   const handleDeleteOverride = async (target: ManualMarketOverride) => {
+    if (!canEdit) return;
     setIsSaving(true);
     try {
       const updated = overrides.filter((o) => o.id !== target.id);
@@ -442,6 +448,7 @@ export default function MarketHolidayPanel() {
             <ShieldCheck size={14} className="text-emerald-400" />
           </div>
 
+          {canEdit && (
           <form onSubmit={handleAddOverride} className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <select
@@ -506,6 +513,7 @@ export default function MarketHolidayPanel() {
               </button>
             </div>
           </form>
+          )}
 
           {overrides.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-white/10">
@@ -530,9 +538,10 @@ export default function MarketHolidayPanel() {
                       <button
                         type="button"
                         onClick={() => handleToggleOverride(ov)}
-                        disabled={isSaving}
+                        disabled={!canEdit || isSaving}
                         className={cn(
-                          'px-2 py-1 rounded-lg text-[10px] font-bold uppercase cursor-pointer border',
+                          'px-2 py-1 rounded-lg text-[10px] font-bold uppercase border',
+                          canEdit ? 'cursor-pointer' : 'opacity-60 cursor-default',
                           ov.active
                             ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                             : 'bg-white/5 text-white/45 border-white/10'
@@ -540,15 +549,17 @@ export default function MarketHolidayPanel() {
                       >
                         {ov.active ? 'Active' : 'Paused'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteOverride(ov)}
-                        disabled={isSaving}
-                        className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
-                        title="Remove override"
-                      >
-                        <Trash2 size={12} />
-                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteOverride(ov)}
+                          disabled={isSaving}
+                          className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
+                          title="Remove override"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

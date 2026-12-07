@@ -30,6 +30,7 @@ import {
   onSnapshot
 } from 'firebase/firestore';
 import { toast } from 'sonner';
+import { claimDailyCheckIn } from '../services/dailyCheckInService';
 
 const REFERENCE_PRICE = 0.00446;
 
@@ -121,15 +122,9 @@ export default function DailyPointsHub() {
     }
   };
 
-  // Check In Handler matching the exact prior layout & atomic database protection rules
+  // Check In Handler using atomic dailyCheckInService
   const handleDailyCheckIn = async () => {
     if (isCheckingIn) return;
-    if (!auth.currentUser && auth.authStateReady) {
-      await auth.authStateReady();
-    }
-    const authUser = auth.currentUser || user;
-    if (!authUser || !authUser.uid) return;
-    
     const hasClaimedToday = claimedDatesSet.has(todayStr);
     if (hasClaimedToday) {
       toast.error("You have already checked in today.");
@@ -137,85 +132,16 @@ export default function DailyPointsHub() {
     }
 
     setIsCheckingIn(true);
-    const toastId = toast.loading("Processing atomic ledger attestation...");
+    const toastId = toast.loading("Processing daily check-in...");
     try {
-      const nowIso = new Date().toISOString();
-      const userRef = doc(db, 'users', authUser.uid);
-      
-      await runTransaction(db, async (transaction) => {
-        const userSnap = await transaction.get(userRef);
-        if (!userSnap.exists()) {
-          throw new Error("Core profile record does not exist on Capital Growth Alliance protocol.");
-        }
-
-        const userData = userSnap.data();
-        const existingWithdrawMethods = userData.withdraw_methods || {};
-        const currentStreak = existingWithdrawMethods.current_streak || 0;
-        const lastCheckIn = existingWithdrawMethods.last_check_in || '';
-        const claimedDatesList = existingWithdrawMethods.claimed_dates || userData.claimed_dates || [];
-        const claimedDatesSetLocal = new Set(claimedDatesList);
-
-        if (claimedDatesSetLocal.has(todayStr)) {
-          throw new Error("Safety protocol triggered: Attestation already signed for this cycle.");
-        }
-
-        const yesterdayDate = new Date();
-        yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-        const yStr = [yesterdayDate.getFullYear(), String(yesterdayDate.getMonth() + 1).padStart(2, '0'), String(yesterdayDate.getDate()).padStart(2, '0')].join('-');
-        const lastCheckInDateOnly = lastCheckIn ? lastCheckIn.split('T')[0] : '';
-
-        let newStreak = 1;
-        if (lastCheckIn) {
-          if (lastCheckInDateOnly === yStr) {
-            newStreak = currentStreak + 1;
-          } else if (lastCheckInDateOnly === todayStr) {
-            newStreak = currentStreak;
-          } else {
-            newStreak = 1;
-          }
-        }
-
-        const newClaimedDates = [...claimedDatesList, todayStr];
-        const newPointsBalance = (existingWithdrawMethods.points_balance || userData.points_balance || 0) + 1;
-        const newTotalClaimedDays = (existingWithdrawMethods.total_claimed_days || 0) + 1;
-
-        transaction.update(userRef, {
-          points_balance: newPointsBalance,
-          withdraw_methods: {
-            ...existingWithdrawMethods,
-            points_balance: newPointsBalance,
-            total_claimed_days: newTotalClaimedDays,
-            current_streak: newStreak,
-            last_check_in: nowIso,
-            claimed_dates: newClaimedDates
-          }
-        });
-
-        const txRef = doc(collection(db, 'transactions'));
-        transaction.set(txRef, {
-          user_id: authUser.uid,
-          type: 'points_gain',
-          amount: 1,
-          status: 'approved',
-          created_at: nowIso,
-          description: 'Daily Check-In Incentive'
-        });
-
-        const notifRef = doc(collection(db, 'notifications'));
-        transaction.set(notifRef, {
-          user_id: authUser.uid,
-          type: 'success',
-          title: 'Daily Check-In Successful',
-          message: 'Successfully checked in! +1 Daily Point has been credited.',
-          read: false,
-          created_at: nowIso
-        });
+      await claimDailyCheckIn({
+        fallbackUid: user?.uid,
+        notificationMessage: 'Successfully checked in! +1 Daily Point has been credited.',
       });
-
       toast.success("Successfully checked-in today! +1 CGA Point credited.", { id: toastId });
     } catch (err: any) {
       console.error(err);
-      toast.error(err.message || "Daily check-in failed.", { id: toastId });
+      toast.error(err?.message || "Daily check-in failed.", { id: toastId });
     } finally {
       setIsCheckingIn(false);
     }
@@ -258,6 +184,7 @@ export default function DailyPointsHub() {
 
         transaction.update(userRef, {
           twn_balance: newTwnBalance,
+          points_balance: 0,
           withdraw_methods: {
             ...existingWithdrawMethods,
             points_balance: 0 // Converted all points to liquid TWN

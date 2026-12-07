@@ -65,6 +65,7 @@ import {
   addDoc,
   increment,
   getDoc,
+  serverTimestamp,
   runTransaction,
   where,
   orderBy,
@@ -74,13 +75,19 @@ import {
 import { db, fetchAllUsersRest } from '../../lib/firebase';
 import { useAuth, getRoiByAmountDynamic, calculateExpectedDailyRoi, isLegacyUser, getEffectiveRoiRate } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { logAudit } from '../../lib/auth_security';
 import CipherRetirementAdmin from './CipherRetirementAdmin';
 import CipherLoansAdmin from './CipherLoansAdmin';
 import CipherSecuritiesReports from './CipherSecuritiesReports';
 import CipherCustomerSupport, { type SupportDeskTab } from './CipherCustomerSupport';
 import MarketHolidayPanel from './MarketHolidayPanel';
+import AdministrationPortal from './AdministrationPortal';
+import {
+  formatRemainingTime,
+  getFirstAllowedAdminTab,
+} from '../../utils/adminPermissions';
+import type { AdminAction, AdminModuleKey } from '../../types/adminAccess';
 
 // --- HELPERS & COMPONENTS ---
 
@@ -139,9 +146,10 @@ const AdminNotificationItem = ({ email, username, date, type }: { email: string,
 interface GlobalRoiControlsProps {
   roiConfig: any;
   onSave: (botKey: string, percentage: number) => Promise<void>;
+  canEdit?: boolean;
 }
 
-function GlobalRoiControls({ roiConfig, onSave }: GlobalRoiControlsProps) {
+function GlobalRoiControls({ roiConfig, onSave, canEdit = true }: GlobalRoiControlsProps) {
   const bots = [
     { name: 'Free AI Bot', key: 'free_bot', defaultVal: 0.005 },
     { name: 'AI Bot 1.8', key: 'ai_1_8', defaultVal: 0.005 },
@@ -175,6 +183,7 @@ function GlobalRoiControls({ roiConfig, onSave }: GlobalRoiControlsProps) {
               botKey={bot.key}
               currentPercentage={currentPercentage}
               onSave={onSave}
+              canEdit={canEdit}
             />
           );
         })}
@@ -183,7 +192,7 @@ function GlobalRoiControls({ roiConfig, onSave }: GlobalRoiControlsProps) {
   );
 }
 
-function SingleBotControl({ name, botKey, currentPercentage, onSave }: { name: string, botKey: string, currentPercentage: number, onSave: (botKey: string, percentage: number) => Promise<void>, key?: any }) {
+function SingleBotControl({ name, botKey, currentPercentage, onSave, canEdit = true }: { name: string, botKey: string, currentPercentage: number, onSave: (botKey: string, percentage: number) => Promise<void>, canEdit?: boolean, key?: any }) {
   const [val, setVal] = useState<string>(currentPercentage.toFixed(2));
   const [isSaving, setIsSaving] = useState(false);
 
@@ -259,7 +268,7 @@ function SingleBotControl({ name, botKey, currentPercentage, onSave }: { name: s
           </div>
           <button
             onClick={handleSaveClick}
-            disabled={isSaving}
+            disabled={isSaving || !canEdit}
             className="px-3 py-2 bg-primary hover:bg-primary/90 text-white font-black uppercase tracking-wider text-[9px] rounded-xl disabled:opacity-30 transition-all flex items-center justify-center min-w-[50px] cursor-pointer"
           >
             {isSaving ? (
@@ -277,9 +286,10 @@ function SingleBotControl({ name, botKey, currentPercentage, onSave }: { name: s
 interface IndividualRoiOverrideProps {
   userValue: any;
   onSaveOverride: (userId: string, enabled: boolean, percentage: number) => Promise<void>;
+  canEdit?: boolean;
 }
 
-function IndividualRoiOverride({ userValue, onSaveOverride }: IndividualRoiOverrideProps) {
+function IndividualRoiOverride({ userValue, onSaveOverride, canEdit = true }: IndividualRoiOverrideProps) {
   const isEnabled = userValue.roi_override_enabled === true;
   const currentOverrideDecimal = typeof userValue.roi_override === 'number' ? userValue.roi_override : 0.005;
   const currentPercentage = currentOverrideDecimal * 100;
@@ -392,7 +402,7 @@ function IndividualRoiOverride({ userValue, onSaveOverride }: IndividualRoiOverr
 
         <button
           onClick={handleSaveClick}
-          disabled={isSaving}
+          disabled={isSaving || !canEdit}
           className="w-full py-3 bg-primary hover:bg-primary/90 text-white font-black uppercase tracking-widest text-[9px] rounded-xl disabled:opacity-30 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:shadow-primary/10"
         >
           {isSaving ? (
@@ -415,10 +425,11 @@ interface AdminROIEngineCardProps {
   plans: any[];
   onSaveOverride: (userId: string, enabled: boolean, percentage: number) => Promise<void>;
   globalRoiConfig?: any;
+  canEdit?: boolean;
   key?: any;
 }
 
-function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride, globalRoiConfig }: AdminROIEngineCardProps) {
+function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride, globalRoiConfig, canEdit = true }: AdminROIEngineCardProps) {
   const activeCount = userInvestments.length;
   const lastValidRoiRef = React.useRef<number>(0);
 
@@ -777,11 +788,11 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
                 {/* Save changes button */}
                 <button
                   onClick={handleSaveClick}
-                  disabled={isSaving}
+                  disabled={isSaving || !canEdit}
                   className={cn(
                     "w-full py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all duration-300 flex items-center justify-center gap-2 border",
-                    isSaving
-                      ? "bg-white/5 border-white/5 text-aura-muted cursor-not-allowed"
+                    isSaving || !canEdit
+                      ? "bg-white/5 border-white/5 text-aura-muted cursor-not-allowed opacity-50"
                       : "bg-white/5 hover:bg-aura-lime hover:text-aura-black hover:border-aura-lime border-white/10 text-white shadow-lg"
                   )}
                 >
@@ -854,11 +865,43 @@ function StatCard({ label, value, icon: Icon, color, onClick }: { label: string,
 }
 
 export default function CipherAdmin() {
-  const { user, profile, logout, plans, isCipher: authIsCipher } = useAuth();
+  const {
+    user,
+    profile,
+    logout,
+    plans,
+    isCipher: authIsCipher,
+    isPrimaryCipher,
+    delegatedAdmin,
+    delegatedAdminLoaded,
+    delegatedAdminStatus,
+    hasDelegatedAdminAccess,
+    canAdminModule,
+    canAdminSupportTicket,
+  } = useAuth();
   const { isLight } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const mainScrollRef = useRef<HTMLElement>(null);
-  const [activeTab, setActiveTab] = useState<'canalytics' | 'cdeposits' | 'cwithdrawals' | 'cinvestments' | 'cuser' | 'cinactiveusers' | 'ckycs' | 'csecurity' | 'cplans' | 'cui_editor' | 'cnewsletter' | 'cnotifications' | 'ctransactions' | 'csettings' | 'cadverts' | 'ctwn_token' | 'csupport_tickets' | 'cmining' | 'caimarketplace' | 'cretirement' | 'cloans' | 'csecurities'>('canalytics');
+
+  const canAct = (mod: AdminModuleKey, action: AdminAction = 'view') =>
+    isPrimaryCipher || canAdminModule(mod, action);
+
+  const delegatedSessionIdRef = useRef<string>(
+    `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  );
+  const enteredSessionVersionRef = useRef<number | null>(null);
+  const sessionStartedLoggedRef = useRef<boolean>(false);
+  const evictionHandledRef = useRef<boolean>(false);
+
+  const [activeTab, setActiveTab] = useState<AdminModuleKey>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const urlTab = sp.get('tab') as AdminModuleKey | null;
+      if (urlTab) return urlTab;
+    } catch {}
+    return 'canalytics';
+  });
   const [supportSubTab, setSupportSubTab] = useState<SupportDeskTab>('live_support');
   const [supportSubTabNonce, setSupportSubTabNonce] = useState(0);
   const [openNavDropdown, setOpenNavDropdown] = useState<string | null>(null);
@@ -950,6 +993,137 @@ export default function CipherAdmin() {
       clearTimeout(timeout);
     };
   }, [logout, navigate]);
+
+  // Delegated Admin: URL ?tab= validation, automatic module redirection & immediate session eviction
+  useEffect(() => {
+    if (isPrimaryCipher) return;
+    if (!delegatedAdminLoaded) return;
+
+    const sessionVersionMismatch =
+      enteredSessionVersionRef.current !== null &&
+      delegatedAdmin &&
+      delegatedAdmin.sessionVersion !== enteredSessionVersionRef.current;
+
+    if (!hasDelegatedAdminAccess || sessionVersionMismatch) {
+      if (!evictionHandledRef.current) {
+        evictionHandledRef.current = true;
+        if (delegatedAdminStatus === 'terminated' || sessionVersionMismatch) {
+          toast.error('Your administrative session was terminated.');
+        } else if (delegatedAdminStatus === 'expired') {
+          toast.error('Your delegated admin access has expired.');
+        } else if (delegatedAdminStatus === 'deactivated') {
+          toast.error('Your delegated admin access has been deactivated.');
+        } else {
+          toast.error('Administrative access is unavailable.');
+        }
+        navigate('/home', { replace: true });
+      }
+      return;
+    }
+
+    evictionHandledRef.current = false;
+    if (enteredSessionVersionRef.current === null && delegatedAdmin) {
+      enteredSessionVersionRef.current = delegatedAdmin.sessionVersion || 1;
+    }
+
+    const firstAllowed = getFirstAllowedAdminTab({
+      isPrimaryCipher: false,
+      delegatedAdmin,
+    });
+
+    if (!firstAllowed) {
+      if (!evictionHandledRef.current) {
+        evictionHandledRef.current = true;
+        toast.error('No administrative modules are assigned to your account.');
+        navigate('/home', { replace: true });
+      }
+      return;
+    }
+
+    const urlTab = new URLSearchParams(location.search).get('tab') as AdminModuleKey | null;
+    if (urlTab) {
+      if (canAdminModule(urlTab, 'view')) {
+        if (activeTab !== urlTab) {
+          setActiveTab(urlTab);
+        }
+      } else {
+        toast.error('Access restricted for your admin role.');
+        setActiveTab(firstAllowed);
+        navigate('/cipher', { replace: true });
+      }
+    } else if (!canAdminModule(activeTab, 'view')) {
+      setActiveTab(firstAllowed);
+    }
+  }, [
+    isPrimaryCipher,
+    delegatedAdminLoaded,
+    hasDelegatedAdminAccess,
+    delegatedAdminStatus,
+    delegatedAdmin,
+    location.search,
+    activeTab,
+    canAdminModule,
+    navigate,
+  ]);
+
+  // Delegated Admin: Real-time session presence heartbeat & session access logs
+  useEffect(() => {
+    if (isPrimaryCipher || !hasDelegatedAdminAccess || !user?.uid || !delegatedAdmin) {
+      return;
+    }
+
+    const uid = user.uid;
+    const sessionRef = doc(db, 'admin_sessions', uid);
+    const sessionId = delegatedSessionIdRef.current;
+    const sessionVersion = delegatedAdmin.sessionVersion || 1;
+    const startedAtMs = Date.now();
+
+    const writeHeartbeat = (state: 'active' | 'ended') => {
+      const now = Date.now();
+      const payload: Record<string, any> = {
+        uid,
+        sessionId,
+        sessionVersion,
+        state,
+        startedAt: serverTimestamp(),
+        startedAtMs,
+        lastSeenAt: serverTimestamp(),
+        lastSeenAtMs: now,
+        currentTab: activeTab,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : 'web',
+      };
+      if (state === 'ended') {
+        payload.endedAtMs = now;
+      }
+      void setDoc(sessionRef, payload, { merge: true }).catch(() => {});
+    };
+
+    writeHeartbeat('active');
+
+    if (!sessionStartedLoggedRef.current) {
+      sessionStartedLoggedRef.current = true;
+      void addDoc(collection(db, 'admin_access_logs'), {
+        targetUid: uid,
+        targetName: profile?.name || user.displayName || 'Delegated Admin',
+        targetEmail: user.email || '',
+        actorUid: uid,
+        actorEmail: user.email || '',
+        action: 'session_started',
+        summary: `Opened delegated admin session (${delegatedAdmin.durationLabel || 'Scoped'})`,
+        createdAt: serverTimestamp(),
+        createdAtMs: Date.now(),
+      }).catch(() => {});
+    }
+
+    const interval = window.setInterval(() => {
+      writeHeartbeat('active');
+    }, 45000);
+
+    return () => {
+      window.clearInterval(interval);
+      writeHeartbeat('ended');
+    };
+  }, [isPrimaryCipher, hasDelegatedAdminAccess, user?.uid, user?.email, delegatedAdmin?.sessionVersion, activeTab]);
 
   const [users, setUsers] = useState<any[]>([]);
   const [isRefreshingUsers, setIsRefreshingUsers] = useState(false);
@@ -1363,7 +1537,27 @@ export default function CipherAdmin() {
     return Array.from(map.values());
   };
 
+  const canViewAnyUsersDirectory =
+    isPrimaryCipher ||
+    canAct('cuser', 'view') ||
+    canAct('cinactiveusers', 'view') ||
+    canAct('ckycs', 'view') ||
+    canAct('canalytics', 'view') ||
+    canAct('cnotifications', 'view') ||
+    canAct('cdeposits', 'view') ||
+    canAct('cwithdrawals', 'view') ||
+    canAct('cinvestments', 'view') ||
+    canAct('cmining', 'view') ||
+    canAct('caimarketplace', 'view') ||
+    canAct('ctwn_token', 'view') ||
+    canAct('cretirement', 'view') ||
+    canAct('cloans', 'view') ||
+    canAct('csecurities', 'view') ||
+    (canAct('csupport_tickets', 'view') &&
+      (delegatedAdmin?.fullAccess === true || delegatedAdmin?.supportScope === 'all'));
+
   const handleRefreshUsers = async (silent = false) => {
+    if (!canViewAnyUsersDirectory) return;
     if (isRefreshingUsers) return;
     setIsRefreshingUsers(true);
     try {
@@ -1395,215 +1589,336 @@ export default function CipherAdmin() {
   };
 
   useEffect(() => {
-    const CIPHER_UID = '3yV3rfcUzob5v9ltfVcMw0PL6tQ2';
-    const CIPHER_EMAILS = [
-      'support@tavariwave.network',
-      'contact.cga.usa@gmail.com',
-      'tavariwavenetwork@gmail.com',
-      'unusualactivitiesteam@gmail.com'
-    ];
-    
-    const isCipher = authIsCipher || user?.uid === CIPHER_UID || (user?.email && CIPHER_EMAILS.includes(user.email.toLowerCase())) || profile?.role === 'cipher';
+    const canAccessTerminal = isPrimaryCipher || hasDelegatedAdminAccess;
+    if (!canAccessTerminal) return;
 
-    if (!isCipher) return;
-    
-    // Real-time listeners for data sync
-    const unsubscribeTransactions = onSnapshot(query(collection(db, 'transactions'), orderBy('created_at', 'desc'), limit(500)), 
-      (snap) => {
-        setTransactions(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-      },
-      (err) => console.error("Transactions sync failed:", err.message)
-    );
-    const unsubscribeAiUpgrades = onSnapshot(query(collection(db, 'transactions'), where('type', '==', 'ai_upgrade'), orderBy('created_at', 'desc')), 
-      (snap) => {
-        setAiUpgrades(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-      },
-      (err) => console.error("AI Upgrades sync failed:", err.message)
-    );
-    const unsubscribeSettings = onSnapshot(doc(db, 'settings', 'system'), 
-      (doc) => {
-        if (doc.exists()) {
-          const data = doc.data();
-          setExchangeRate(data.usd_to_ngn_rate || 1400);
-          setWithdrawExchangeRate(data.usd_to_ngn_withdrawal_rate || data.usd_to_ngn_rate || 1400);
-          setMaintenanceMode(!!data.maintenance_mode);
-          setMaintenanceTitle(data.maintenance_title || "System Upgrading");
-          setMaintenanceMessage(data.maintenance_message || "We are updating our nodes. Normal services will resume shortly.");
-          setMaintenanceEta(data.maintenance_eta || "");
-          setWithdrawalSystemBusy(!!data.withdrawal_system_busy);
-          setEnableWalletUpgradePayment(data.enable_wallet_upgrade_payment !== undefined ? !!data.enable_wallet_upgrade_payment : true);
-        }
-      },
-      (err) => console.error("System settings sync failed:", err.message)
-    );
+    const unsubs: Array<() => void> = [];
 
-    const unsubscribeUsers = onSnapshot(collection(db, 'users'), 
-      (snap) => {
-        const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setUsers(list);
-        setUsersSyncError(null);
-      },
-      async (err) => {
-        console.error("Users list sync failed:", err.message);
-        setUsersSyncError(`Live user stream interrupted (${err.message}). Using REST sync fallback.`);
-        const token = await user?.getIdToken().catch(() => undefined);
-        const restList = await fetchAllUsersRest(token, 8000).catch(() => null);
-        if (restList) setUsers(restList);
-      }
-    );
-
-    // Parallel REST reconciliation on mount so freshly registered global users always appear immediately
-    void (async () => {
-      try {
-        const token = await user?.getIdToken().catch(() => undefined);
-        const restList = await fetchAllUsersRest(token, 8000);
-        if (restList && restList.length > 0) {
-          setUsers((prev) => mergeUserCollections(prev, restList));
-        }
-      } catch {}
-    })();
-
-    const unsubscribeDeposits = onSnapshot(query(collection(db, 'deposits'), orderBy('created_at', 'desc')), 
-      (snap) => {
-        const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setDeposits(list);
-      },
-      (err) => console.error("Deposits sync failed:", err.message)
-    );
-
-    const unsubscribeMining = onSnapshot(query(collection(db, 'mining_upgrades'), orderBy('created_at', 'desc')), 
-      (snap) => {
-        const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setMiningUpgrades(list);
-      },
-      (err) => console.error("Mining upgrades sync failed:", err.message)
-    );
-
-    const unsubscribeWithdrawals = onSnapshot(query(collection(db, 'withdrawals'), orderBy('created_at', 'desc')), 
-      (snap) => {
-        const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setWithdrawals(list);
-      },
-      (err) => console.error("Withdrawals sync failed:", err.message)
-    );
-
-    const unsubscribeInvestments = onSnapshot(query(collection(db, 'investments'), orderBy('created_at', 'desc')), 
-      (snap) => {
-        const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setInvestments(list);
-      },
-      (err) => console.error("Investments sync failed:", err.message)
-    );
-
-    const unsubscribeSupportTickets = onSnapshot(query(collection(db, 'support_tickets'), orderBy('created_at', 'desc')), 
-      (snap) => {
-        const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }) as any);
-        setSupportTickets(list);
-      },
-      (err) => console.error("Support tickets sync failed:", err.message)
-    );
-
-    const unsubscribeAudit = onSnapshot(query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'), limit(50)), 
-      (snap) => {
-        const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setSecurityLogs(list);
-      },
-      (err) => console.error("Audit logs sync failed:", err.message)
-    );
-
-    const unsubscribeUI = onSnapshot(doc(db, 'settings', 'ui_config'), 
-      (snap) => {
-        if (snap.exists()) setUiConfig(snap.data());
-      },
-      (err) => console.error("UI Config sync failed:", err.message)
-    );
-
-    const unsubscribeRoiConfig = onSnapshot(doc(db, 'settings', 'roi_config'),
-      (snap) => {
-        if (snap.exists()) setRoiConfig(snap.data());
-      },
-      (err) => console.error("ROI Config sync failed:", err.message)
-    );
-
-    const unsubscribeUIVersions = onSnapshot(query(collection(db, 'ui_versions'), orderBy('timestamp', 'desc'), limit(50)), 
-      (snap) => {
-        setUiVersions(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-      },
-      (err) => console.error("UI Versions sync failed:", err.message)
-    );
-
-    const unsubscribeAdverts = onSnapshot(doc(db, 'settings', 'adverts'),
-      (snap) => {
-        setIsAdvertsLoading(false);
-        if (snap.exists()) {
-          const data = snap.data();
-          setAdverts(data.adverts || []);
-        } else {
-          setAdverts([]);
-        }
-      },
-      (err) => {
-        setIsAdvertsLoading(false);
-        console.error("Adverts sync failed:", err.message);
-      }
-    );
-
-    let unsubscribeNewsletterSubscribers: (() => void) | undefined;
-
-    if (isCipher) {
-      try {
-        unsubscribeNewsletterSubscribers = onSnapshot(collection(db, 'newsletter_subscribers'),
+    const allowTransactions = isPrimaryCipher || canAct('ctransactions') || canAct('cuser') || canAct('canalytics') || canAct('ctwn_token');
+    if (allowTransactions) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'transactions'), orderBy('created_at', 'desc'), limit(500)),
           (snap) => {
-            const list = snap.docs.map(doc => {
-              const data = doc.data();
-              let created_at: any = null;
-              if (data.created_at) {
-                if (typeof data.created_at.toDate === 'function') {
-                  created_at = data.created_at.toDate().toISOString();
-                } else if (data.created_at.seconds) {
-                  created_at = new Date(data.created_at.seconds * 1000).toISOString();
-                } else {
-                  created_at = data.created_at;
-                }
-              }
-              return {
-                id: doc.id,
-                email: data.email,
-                created_at
-              };
-            });
-            list.sort((a, b) => {
-              const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-              const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-              return timeB - timeA;
-            });
-            setSubscribers(list);
+            setTransactions(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
           },
-          (err) => console.warn("Newsletter subscribers sync notice:", err.message)
+          (err) => console.error("Transactions sync failed:", err.message)
+        )
+      );
+    } else {
+      setTransactions([]);
+    }
+
+    const allowAiUpgrades = isPrimaryCipher || canAct('caimarketplace') || canAct('ctransactions') || canAct('canalytics');
+    if (allowAiUpgrades) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'transactions'), where('type', '==', 'ai_upgrade'), orderBy('created_at', 'desc')),
+          (snap) => {
+            setAiUpgrades(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+          },
+          (err) => console.error("AI Upgrades sync failed:", err.message)
+        )
+      );
+    } else {
+      setAiUpgrades([]);
+    }
+
+    const allowSettings = isPrimaryCipher || canAct('csettings') || canAct('cwithdrawals') || canAct('cdeposits') || canAct('caimarketplace');
+    if (allowSettings) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'settings', 'system'),
+          (docSnap) => {
+            if (docSnap.exists()) {
+              const data = docSnap.data();
+              setExchangeRate(data.usd_to_ngn_rate || 1400);
+              setWithdrawExchangeRate(data.usd_to_ngn_withdrawal_rate || data.usd_to_ngn_rate || 1400);
+              setMaintenanceMode(!!data.maintenance_mode);
+              setMaintenanceTitle(data.maintenance_title || "System Upgrading");
+              setMaintenanceMessage(data.maintenance_message || "We are updating our nodes. Normal services will resume shortly.");
+              setMaintenanceEta(data.maintenance_eta || "");
+              setWithdrawalSystemBusy(!!data.withdrawal_system_busy);
+              setEnableWalletUpgradePayment(data.enable_wallet_upgrade_payment !== undefined ? !!data.enable_wallet_upgrade_payment : true);
+            }
+          },
+          (err) => console.error("System settings sync failed:", err.message)
+        )
+      );
+    }
+
+    if (canViewAnyUsersDirectory) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'users'),
+          (snap) => {
+            const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            setUsers(list);
+            setUsersSyncError(null);
+          },
+          async (err) => {
+            console.error("Users list sync failed:", err.message);
+            setUsersSyncError(`Live user stream interrupted (${err.message}). Using REST sync fallback.`);
+            const token = await user?.getIdToken().catch(() => undefined);
+            const restList = await fetchAllUsersRest(token, 8000).catch(() => null);
+            if (restList) setUsers(restList);
+          }
+        )
+      );
+
+      // Parallel REST reconciliation on mount so freshly registered global users always appear immediately
+      void (async () => {
+        try {
+          const token = await user?.getIdToken().catch(() => undefined);
+          const restList = await fetchAllUsersRest(token, 8000);
+          if (restList && restList.length > 0) {
+            setUsers((prev) => mergeUserCollections(prev, restList));
+          }
+        } catch {}
+      })();
+    } else {
+      setUsers([]);
+    }
+
+    if (isPrimaryCipher || canAct('cdeposits') || canAct('canalytics') || canAct('cuser')) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'deposits'), orderBy('created_at', 'desc')),
+          (snap) => {
+            setDeposits(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+          },
+          (err) => console.error("Deposits sync failed:", err.message)
+        )
+      );
+    } else {
+      setDeposits([]);
+    }
+
+    if (isPrimaryCipher || canAct('cmining') || canAct('canalytics') || canAct('cuser')) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'mining_upgrades'), orderBy('created_at', 'desc')),
+          (snap) => {
+            setMiningUpgrades(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+          },
+          (err) => console.error("Mining upgrades sync failed:", err.message)
+        )
+      );
+    } else {
+      setMiningUpgrades([]);
+    }
+
+    if (isPrimaryCipher || canAct('cwithdrawals') || canAct('canalytics') || canAct('cuser')) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'withdrawals'), orderBy('created_at', 'desc')),
+          (snap) => {
+            setWithdrawals(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+          },
+          (err) => console.error("Withdrawals sync failed:", err.message)
+        )
+      );
+    } else {
+      setWithdrawals([]);
+    }
+
+    if (isPrimaryCipher || canAct('cinvestments') || canAct('canalytics') || canAct('cuser') || canAct('cinactiveusers') || canAct('cnotifications')) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'investments'), orderBy('created_at', 'desc')),
+          (snap) => {
+            setInvestments(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+          },
+          (err) => console.error("Investments sync failed:", err.message)
+        )
+      );
+    } else {
+      setInvestments([]);
+    }
+
+    const canViewSupport = isPrimaryCipher || canAct('csupport_tickets', 'view');
+    const supportHasAll =
+      isPrimaryCipher ||
+      delegatedAdmin?.fullAccess === true ||
+      delegatedAdmin?.supportScope === 'all';
+
+    if (canViewSupport && supportHasAll) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'support_tickets'), orderBy('created_at', 'desc')),
+          (snap) => {
+            setSupportTickets(snap.docs.map(doc => ({ id: doc.id, ...doc.data() }) as any));
+          },
+          (err) => console.error("Support tickets sync failed:", err.message)
+        )
+      );
+    } else if (
+      canViewSupport &&
+      delegatedAdmin?.supportScope === 'selected' &&
+      Array.isArray(delegatedAdmin.allowedSupportTicketIds) &&
+      delegatedAdmin.allowedSupportTicketIds.length > 0
+    ) {
+      const selectedIds: string[] = Array.from(
+        new Set(
+          delegatedAdmin.allowedSupportTicketIds.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0
+          )
+        )
+      );
+      const ticketMap = new Map<string, any>();
+      for (const tid of selectedIds) {
+        unsubs.push(
+          onSnapshot(
+            doc(db, 'support_tickets', tid),
+            (snap) => {
+              if (snap.exists()) {
+                ticketMap.set(snap.id, { id: snap.id, ...snap.data() });
+              } else {
+                ticketMap.delete(tid);
+              }
+              const merged = Array.from(ticketMap.values()).sort((a, b) => {
+                const ta = new Date(a.created_at || 0).getTime();
+                const tb = new Date(b.created_at || 0).getTime();
+                return tb - ta;
+              });
+              setSupportTickets(merged);
+            },
+            (err) => console.warn(`Support ticket (${tid}) sync notice:`, err.message)
+          )
+        );
+      }
+    } else {
+      setSupportTickets([]);
+    }
+
+    if (isPrimaryCipher || canAct('csecurity') || canAct('canalytics')) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'), limit(50)),
+          (snap) => {
+            setSecurityLogs(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+          },
+          (err) => console.error("Audit logs sync failed:", err.message)
+        )
+      );
+    } else {
+      setSecurityLogs([]);
+    }
+
+    if (isPrimaryCipher || canAct('cui_editor')) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'settings', 'ui_config'),
+          (snap) => {
+            if (snap.exists()) setUiConfig(snap.data());
+          },
+          (err) => console.error("UI Config sync failed:", err.message)
+        ),
+        onSnapshot(
+          query(collection(db, 'ui_versions'), orderBy('timestamp', 'desc'), limit(50)),
+          (snap) => {
+            setUiVersions(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+          },
+          (err) => console.error("UI Versions sync failed:", err.message)
+        )
+      );
+    }
+
+    if (isPrimaryCipher || canAct('cuser') || canAct('cplans')) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'settings', 'roi_config'),
+          (snap) => {
+            if (snap.exists()) setRoiConfig(snap.data());
+          },
+          (err) => console.error("ROI Config sync failed:", err.message)
+        )
+      );
+    }
+
+    if (isPrimaryCipher || canAct('cadverts')) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'settings', 'adverts'),
+          (snap) => {
+            setIsAdvertsLoading(false);
+            if (snap.exists()) {
+              const data = snap.data();
+              setAdverts(data.adverts || []);
+            } else {
+              setAdverts([]);
+            }
+          },
+          (err) => {
+            setIsAdvertsLoading(false);
+            console.error("Adverts sync failed:", err.message);
+          }
+        )
+      );
+    } else {
+      setIsAdvertsLoading(false);
+      setAdverts([]);
+    }
+
+    if (isPrimaryCipher || canAct('cnewsletter') || canAct('canalytics')) {
+      try {
+        unsubs.push(
+          onSnapshot(
+            collection(db, 'newsletter_subscribers'),
+            (snap) => {
+              const list = snap.docs.map(doc => {
+                const data = doc.data();
+                let created_at: any = null;
+                if (data.created_at) {
+                  if (typeof data.created_at.toDate === 'function') {
+                    created_at = data.created_at.toDate().toISOString();
+                  } else if (data.created_at.seconds) {
+                    created_at = new Date(data.created_at.seconds * 1000).toISOString();
+                  } else {
+                    created_at = data.created_at;
+                  }
+                }
+                return {
+                  id: doc.id,
+                  email: data.email,
+                  created_at
+                };
+              });
+              list.sort((a, b) => {
+                const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
+                const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
+                return timeB - timeA;
+              });
+              setSubscribers(list);
+            },
+            (err) => console.warn("Newsletter subscribers sync notice:", err.message)
+          )
         );
       } catch (e) {
         console.warn("Failed to setup real-time newsletter snapshot:", e);
       }
+    } else {
+      setSubscribers([]);
     }
 
     return () => {
-      unsubscribeSettings();
-      unsubscribeUsers();
-      unsubscribeDeposits();
-      unsubscribeMining();
-      unsubscribeWithdrawals();
-      unsubscribeInvestments();
-      unsubscribeSupportTickets();
-      unsubscribeAudit();
-      unsubscribeUI();
-      unsubscribeRoiConfig();
-      unsubscribeUIVersions();
-      unsubscribeAdverts();
-      unsubscribeTransactions();
-      unsubscribeAiUpgrades();
-      if (unsubscribeNewsletterSubscribers) unsubscribeNewsletterSubscribers();
+      for (const unsub of unsubs) {
+        try {
+          unsub();
+        } catch {}
+      }
     };
-  }, [user, profile, authIsCipher]);
+  }, [
+    user,
+    profile,
+    authIsCipher,
+    isPrimaryCipher,
+    hasDelegatedAdminAccess,
+    delegatedAdmin?.fullAccess,
+    delegatedAdmin?.supportScope,
+    JSON.stringify(delegatedAdmin?.allowedSupportTicketIds || []),
+    JSON.stringify(delegatedAdmin?.permissions || {}),
+  ]);
 
   const fetchDevices = async (userId: string) => {
     try {
@@ -1627,6 +1942,10 @@ export default function CipherAdmin() {
   };
 
   const sendNotifications = async () => {
+    if (!canAct('cnotifications', 'create')) {
+      toast.error("Permission denied for sending notifications.");
+      return;
+    }
     if (!notifTitle.trim()) {
       toast.error("Please enter a message title");
       return;
@@ -1714,6 +2033,10 @@ export default function CipherAdmin() {
   };
 
   const approveTwnTransaction = async (tx: any) => {
+    if (!canAct('ctwn_token', 'approve')) {
+      toast.error("Permission denied for approving TWN transactions.");
+      return;
+    }
     try {
       await runTransaction(db, async (transaction) => {
         const txRef = doc(db, 'transactions', tx.id);
@@ -1780,6 +2103,10 @@ export default function CipherAdmin() {
   };
 
   const declineTwnTransaction = async (tx: any) => {
+    if (!canAct('ctwn_token', 'reject')) {
+      toast.error("Permission denied for declining TWN transactions.");
+      return;
+    }
     try {
       await runTransaction(db, async (transaction) => {
         const txRef = doc(db, 'transactions', tx.id);
@@ -1838,6 +2165,10 @@ export default function CipherAdmin() {
   };
 
   const approveDeposit = async (deposit: any) => {
+    if (!canAct('cdeposits', 'approve')) {
+      toast.error("Permission denied for approving deposits.");
+      return;
+    }
     try {
       await runTransaction(db, async (transaction) => {
         const depositRef = doc(db, 'deposits', deposit.id);
@@ -1912,6 +2243,10 @@ export default function CipherAdmin() {
   };
 
   const declineDeposit = async (id: string) => {
+    if (!canAct('cdeposits', 'reject')) {
+      toast.error("Permission denied for declining deposits.");
+      return;
+    }
     try {
       await updateDoc(doc(db, 'deposits', id), { status: 'declined', updated_at: new Date().toISOString() });
       toast.success("Deposit Declined");
@@ -1921,6 +2256,10 @@ export default function CipherAdmin() {
   };
 
   const approveAiUpgrade = async (tx: any) => {
+    if (!canAct('caimarketplace', 'approve')) {
+      toast.error("Permission denied for approving AI upgrades.");
+      return;
+    }
     try {
       await runTransaction(db, async (transaction) => {
         const txRef = doc(db, 'transactions', tx.id);
@@ -1968,6 +2307,10 @@ export default function CipherAdmin() {
   };
 
   const rejectAiUpgrade = async (txId: string) => {
+    if (!canAct('caimarketplace', 'reject')) {
+      toast.error("Permission denied for rejecting AI upgrades.");
+      return;
+    }
     try {
       await runTransaction(db, async (transaction) => {
         const txRef = doc(db, 'transactions', txId);
@@ -1991,6 +2334,10 @@ export default function CipherAdmin() {
   };
 
   const approveMiningUpgrade = async (upgrade: any) => {
+    if (!canAct('cmining', 'approve')) {
+      toast.error("Permission denied for approving mining upgrades.");
+      return;
+    }
     try {
       // Find matching pending transactions in transactions collection
       let matchingTxId: string | null = null;
@@ -2072,6 +2419,10 @@ export default function CipherAdmin() {
   };
 
   const declineMiningUpgrade = async (id: string, userId: string, machineName: string) => {
+    if (!canAct('cmining', 'reject')) {
+      toast.error("Permission denied for declining mining upgrades.");
+      return;
+    }
     try {
       // Find matching pending upgrade to retrieve machine_id
       let matchingTxId: string | null = null;
@@ -2128,6 +2479,10 @@ export default function CipherAdmin() {
   };
 
   const approveWithdrawal = async (withdrawal: any) => {
+    if (!canAct('cwithdrawals', 'approve')) {
+      toast.error("Permission denied for approving withdrawals.");
+      return;
+    }
     try {
       await updateDoc(doc(db, 'withdrawals', withdrawal.id), { 
         status: 'approved', 
@@ -2141,6 +2496,10 @@ export default function CipherAdmin() {
   };
 
   const declineWithdrawal = async (withdrawal: any) => {
+    if (!canAct('cwithdrawals', 'reject')) {
+      toast.error("Permission denied for declining withdrawals.");
+      return;
+    }
     try {
       await runTransaction(db, async (transaction) => {
         const withdrawalRef = doc(db, 'withdrawals', withdrawal.id);
@@ -2179,6 +2538,10 @@ export default function CipherAdmin() {
   };
 
   const approveInvestment = async (investment: any) => {
+    if (!canAct('cinvestments', 'approve')) {
+      toast.error("Permission denied for approving investments.");
+      return;
+    }
     try {
       const userRef = doc(db, 'users', investment.user_id);
       const userSnap = await getDoc(userRef);
@@ -2210,6 +2573,10 @@ export default function CipherAdmin() {
   };
 
   const rejectInvestment = async (id: string) => {
+    if (!canAct('cinvestments', 'reject')) {
+      toast.error("Permission denied for rejecting investments.");
+      return;
+    }
     try {
       await updateDoc(doc(db, 'investments', id), { 
         status: 'rejected', 
@@ -2222,6 +2589,10 @@ export default function CipherAdmin() {
   };
 
   const stopInvestment = async (investment: any) => {
+    if (!canAct('cinvestments', 'manage')) {
+      toast.error("Permission denied for stopping investments.");
+      return;
+    }
     try {
       await updateDoc(doc(db, 'investments', investment.id), { status: 'completed', updated_at: new Date().toISOString() });
       toast.success("Investment Stopped");
@@ -2231,6 +2602,10 @@ export default function CipherAdmin() {
   };
 
   const handleSaveGlobalRoi = async (botKey: string, percentage: number) => {
+    if (!canAct('cuser', 'edit') && !canAct('cuser', 'manage')) {
+      toast.error("Permission denied for updating ROI settings.");
+      return;
+    }
     const decimalValue = percentage / 100;
     try {
       const docRef = doc(db, 'settings', 'roi_config');
@@ -2250,6 +2625,10 @@ export default function CipherAdmin() {
   };
 
   const handleSaveUserOverride = async (userId: string, enabled: boolean, percentage: number) => {
+    if (!canAct('cuser', 'edit') && !canAct('cuser', 'manage')) {
+      toast.error("Permission denied for updating user ROI override.");
+      return;
+    }
     const decimalValue = percentage / 100;
     try {
       const userRef = doc(db, 'users', userId);
@@ -2279,6 +2658,10 @@ export default function CipherAdmin() {
   };
 
   const updateUserBalance = async (userId: string, field: string, amount: number, action: 'add' | 'subtract' | 'set') => {
+    if (!canAct('cuser', 'edit') && !canAct('cuser', 'manage') && !canAct('cinactiveusers', 'edit')) {
+      toast.error("Permission denied for modifying user balances.");
+      return;
+    }
     try {
       const userRef = doc(db, 'users', userId);
       if (action === 'add') {
@@ -2297,6 +2680,10 @@ export default function CipherAdmin() {
   };
 
   const toggleUserStatus = async (userId: string, field: string, value: any) => {
+    if (!canAct('cuser', 'edit') && !canAct('cuser', 'manage') && !canAct('cinactiveusers', 'edit')) {
+      toast.error("Permission denied for modifying user status.");
+      return;
+    }
     try {
       await updateDoc(doc(db, 'users', userId), { [field]: value });
       toast.success("Account status updated");
@@ -2306,6 +2693,10 @@ export default function CipherAdmin() {
   };
 
   const updateExchangeRate = async (newRate: number) => {
+    if (!canAct('csettings', 'edit') && !canAct('csettings', 'manage')) {
+      toast.error("Permission denied for updating system settings.");
+      return;
+    }
     try {
       await setDoc(doc(db, 'settings', 'system'), { 
         usd_to_ngn_rate: newRate,
@@ -2319,6 +2710,10 @@ export default function CipherAdmin() {
   };
 
   const updateWithdrawExchangeRate = async (newRate: number) => {
+    if (!canAct('csettings', 'edit') && !canAct('csettings', 'manage')) {
+      toast.error("Permission denied for updating withdrawal rate.");
+      return;
+    }
     try {
       await setDoc(doc(db, 'settings', 'system'), { 
         usd_to_ngn_withdrawal_rate: newRate,
@@ -2332,6 +2727,10 @@ export default function CipherAdmin() {
   };
 
   const updateMaintenanceSettings = async (mode: boolean, title: string, msg: string, eta: string) => {
+    if (!canAct('csettings', 'edit') && !canAct('csettings', 'manage')) {
+      toast.error("Permission denied for updating maintenance settings.");
+      return;
+    }
     try {
       await setDoc(doc(db, 'settings', 'system'), { 
         maintenance_mode: mode,
@@ -2348,6 +2747,10 @@ export default function CipherAdmin() {
   };
 
   const updateWithdrawalSystemBusy = async (busy: boolean) => {
+    if (!canAct('csettings', 'edit') && !canAct('csettings', 'manage')) {
+      toast.error("Permission denied for updating withdrawal system status.");
+      return;
+    }
     try {
       await setDoc(doc(db, 'settings', 'system'), { 
         withdrawal_system_busy: busy,
@@ -2361,6 +2764,10 @@ export default function CipherAdmin() {
   };
 
   const updateEnableWalletUpgradePayment = async (enabled: boolean) => {
+    if (!canAct('caimarketplace', 'edit')) {
+      toast.error("Permission denied for updating AI Marketplace settings.");
+      return;
+    }
     try {
       await setDoc(doc(db, 'settings', 'system'), { 
         enable_wallet_upgrade_payment: enabled,
@@ -2375,6 +2782,10 @@ export default function CipherAdmin() {
 
   // --- ADVERTS OPERATIONS ---
   const handleSaveAdvert = async () => {
+    if (editingAdvertId ? !canAct('cadverts', 'edit') : !canAct('cadverts', 'create')) {
+      toast.error("Permission denied for saving adverts.");
+      return;
+    }
     if (!advTitle.trim() || !advMessage.trim()) {
       toast.error("Title and Message are required");
       return;
@@ -2449,6 +2860,10 @@ export default function CipherAdmin() {
   };
 
   const handleDeleteAdvert = async (id: string) => {
+    if (!canAct('cadverts', 'delete')) {
+      toast.error("Permission denied for deleting adverts.");
+      return;
+    }
     if (!window.confirm("Are you sure you want to delete this advertisement?")) return;
 
     try {
@@ -2464,6 +2879,10 @@ export default function CipherAdmin() {
   };
 
   const handleToggleAdvertStatus = async (id: string, currentStatus: boolean) => {
+    if (!canAct('cadverts', 'manage') && !canAct('cadverts', 'edit')) {
+      toast.error("Permission denied for toggling advert status.");
+      return;
+    }
     try {
       const updatedAdvertsList = adverts.map(a => a.id === id ? { ...a, active: !currentStatus } : a);
       const docRef = doc(db, 'settings', 'adverts');
@@ -2522,7 +2941,11 @@ export default function CipherAdmin() {
     };
   }, [openNavDropdown]);
 
-  const handleTabChange = (tab: any, nextSupportSubTab?: SupportDeskTab) => {
+  const handleTabChange = (tab: AdminModuleKey, nextSupportSubTab?: SupportDeskTab) => {
+    if (!canAct(tab, 'view')) {
+      toast.error('Access restricted for your admin role.');
+      return;
+    }
     setActiveTab(tab);
     if (nextSupportSubTab) {
       setSupportSubTab(nextSupportSubTab);
@@ -2579,6 +3002,7 @@ export default function CipherAdmin() {
               </p>
               
               <div className="space-y-1">
+                {canAct('canalytics', 'view') && (
                 <button
                   onClick={() => { handleTabChange('canalytics'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2593,7 +3017,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Analytics</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cdeposits', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cdeposits'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2613,7 +3039,9 @@ export default function CipherAdmin() {
                     </span>
                   )}
                 </button>
+                )}
 
+                {canAct('cwithdrawals', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cwithdrawals'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2633,7 +3061,9 @@ export default function CipherAdmin() {
                     </span>
                   )}
                 </button>
+                )}
 
+                {canAct('cinvestments', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cinvestments'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2653,7 +3083,9 @@ export default function CipherAdmin() {
                     </span>
                   )}
                 </button>
+                )}
 
+                {canAct('cmining', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cmining'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2673,7 +3105,9 @@ export default function CipherAdmin() {
                     </span>
                   )}
                 </button>
+                )}
 
+                {canAct('caimarketplace', 'view') && (
                 <button
                   onClick={() => { handleTabChange('caimarketplace'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2693,7 +3127,9 @@ export default function CipherAdmin() {
                     </span>
                   )}
                 </button>
+                )}
 
+                {canAct('cuser', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cuser'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2708,7 +3144,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Users Control Panel</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cinactiveusers', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cinactiveusers'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2723,7 +3161,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Inactive</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('ckycs', 'view') && (
                 <button
                   onClick={() => { handleTabChange('ckycs'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2738,7 +3178,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">KYC Control</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('csecurity', 'view') && (
                 <button
                   onClick={() => { handleTabChange('csecurity'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2753,7 +3195,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Security</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cplans', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cplans'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2768,7 +3212,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">ROI Plans</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cretirement', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cretirement'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2783,7 +3229,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">401(k) Details</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cloans', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cloans'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2798,7 +3246,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Loans Management</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('csecurities', 'view') && (
                 <button
                   onClick={() => { handleTabChange('csecurities'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2813,7 +3263,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Securities Reports</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cui_editor', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cui_editor'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2828,7 +3280,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">UI Studio</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cnewsletter', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cnewsletter'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2843,7 +3297,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Newsletter</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('cnotifications', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cnotifications'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2858,7 +3314,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Notifications</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('ctransactions', 'view') && (
                 <button
                   onClick={() => { handleTabChange('ctransactions'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2873,7 +3331,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Transactions</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('ctwn_token', 'view') && (
                 <button
                   onClick={() => { handleTabChange('ctwn_token'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2893,7 +3353,9 @@ export default function CipherAdmin() {
                     </span>
                   )}
                 </button>
+                )}
 
+                {canAct('cadverts', 'view') && (
                 <button
                   onClick={() => { handleTabChange('cadverts'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2908,7 +3370,9 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Adverts</span>
                   </div>
                 </button>
+                )}
 
+                {canAct('csupport_tickets', 'view') && (
                 <button
                   onClick={() => { handleTabChange('csupport_tickets'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2928,7 +3392,9 @@ export default function CipherAdmin() {
                     </span>
                   )}
                 </button>
+                )}
 
+                {canAct('csettings', 'view') && (
                 <button
                   onClick={() => { handleTabChange('csettings'); setIsMobileAdminMenuOpen(false); }}
                   className={cn(
@@ -2943,6 +3409,7 @@ export default function CipherAdmin() {
                     <span className="text-[10px] uppercase tracking-widest">Settings</span>
                   </div>
                 </button>
+                )}
               </div>
 
               <div className={cn('pt-6 border-t', isLight ? 'border-slate-200' : 'border-white/5')}>
@@ -3069,10 +3536,16 @@ export default function CipherAdmin() {
                 { tab: 'csupport_tickets', subTab: 'agents' as SupportDeskTab, label: 'Support Agents', icon: Users, badge: 0 },
               ],
             },
-          ].map((group) => {
+          ].map((group) => ({
+            ...group,
+            items: group.items.filter((item) => canAct(item.tab as AdminModuleKey, 'view')),
+          }))
+            .filter((group) => group.items.length > 0)
+            .map((group) => {
             const GroupIcon = group.icon;
             const isGroupActive = group.items.some((item) => item.tab === activeTab);
             const isDropdownOpen = openNavDropdown === group.key;
+            const groupBadge = group.items.reduce((sum, item) => sum + (item.badge || 0), 0);
             return (
               <div key={group.key} className="relative">
                 <button
@@ -3095,9 +3568,9 @@ export default function CipherAdmin() {
                 >
                   <GroupIcon size={14} className="shrink-0" />
                   <span>{group.label}</span>
-                  {group.badge > 0 && (
+                  {groupBadge > 0 && (
                     <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-mono font-black leading-none">
-                      {group.badge}
+                      {groupBadge}
                     </span>
                   )}
                   <ChevronDown
@@ -3120,18 +3593,19 @@ export default function CipherAdmin() {
                   >
                     {group.items.map((item) => {
                       const ItemIcon = item.icon;
+                      const itemSubTab = (item as { subTab?: SupportDeskTab }).subTab;
                       const isItemActive =
                         activeTab === item.tab &&
-                        (!('subTab' in item) || supportSubTab === item.subTab);
+                        (!itemSubTab || supportSubTab === itemSubTab);
                       return (
                         <button
-                          key={`${item.tab}_${'subTab' in item ? item.subTab : 'main'}`}
+                          key={`${item.tab}_${itemSubTab || 'main'}`}
                           type="button"
                           role="menuitem"
                           onClick={() =>
                             handleTabChange(
-                              item.tab,
-                              'subTab' in item ? item.subTab : undefined
+                              item.tab as AdminModuleKey,
+                              itemSubTab
                             )
                           }
                           className={cn(
@@ -3190,7 +3664,9 @@ export default function CipherAdmin() {
               {activeTab === 'cretirement' ? '401(k) Details' : activeTab === 'cloans' ? 'Loans Management' : activeTab === 'csecurities' ? 'Securities & Markets' : activeTab === 'cadverts' ? 'Global Advertising' : activeTab === 'csupport_tickets' ? 'Customer Support' : (activeTab === 'cuser' || activeTab === 'cinactiveusers') ? 'Users Control Panel' : activeTab.substring(1)}
             </h1>
             <p className={cn('text-[10px] font-bold uppercase tracking-[0.3em]', isLight ? 'text-slate-500' : 'text-aura-muted')}>
-              System Level Access: root_alpha
+              {isPrimaryCipher
+                ? 'System Level Access: root_alpha'
+                : `Delegated Access • ${delegatedAdmin?.fullAccess ? 'Full Admin' : 'Scoped'} • ${formatRemainingTime(delegatedAdmin?.expiresAtMs ?? null, Boolean(delegatedAdmin?.isUnlimited))}`}
             </p>
           </div>
           <div className="flex items-center gap-4">
@@ -3207,6 +3683,16 @@ export default function CipherAdmin() {
              </button>
           </div>
         </header>
+
+        {(!isPrimaryCipher && (!delegatedAdminLoaded || !hasDelegatedAdminAccess || !canAct(activeTab, 'view'))) ? (
+          <div className={cn('p-10 rounded-3xl border text-center space-y-3', isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-white/5 border-white/10 text-white')}>
+            <ShieldCheck size={28} className="mx-auto text-aura-lime" />
+            <p className="text-xs font-black uppercase tracking-widest">
+              {delegatedAdminLoaded ? 'Access Restricted' : 'Verifying Administrative Permissions...'}
+            </p>
+          </div>
+        ) : (
+        <>
 
         {activeTab === 'canalytics' && (
           <div className="space-y-12">
@@ -3453,10 +3939,18 @@ export default function CipherAdmin() {
                           <td className="px-6 py-4 text-xs uppercase font-black tracking-wider text-aura-muted">{dep.method || 'Standard'}</td>
                           <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                             {dep.status === 'pending' ? (
-                              <div className="flex gap-2 justify-end">
-                                <button onClick={() => declineDeposit(dep.id)} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-400 hover:text-white rounded-lg transition-all" title="Decline"><XCircle size={16} /></button>
-                                <button onClick={() => approveDeposit(dep)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-aura-lime hover:text-aura-black rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
-                              </div>
+                              (canAct('cdeposits', 'reject') || canAct('cdeposits', 'approve')) ? (
+                                <div className="flex gap-2 justify-end">
+                                  {canAct('cdeposits', 'reject') && (
+                                    <button onClick={() => declineDeposit(dep.id)} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-400 hover:text-white rounded-lg transition-all" title="Decline"><XCircle size={16} /></button>
+                                  )}
+                                  {canAct('cdeposits', 'approve') && (
+                                    <button onClick={() => approveDeposit(dep)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-aura-lime hover:text-aura-black rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[10px] font-bold text-gray-500 uppercase">View Only</span>
+                              )
                             ) : (
                               <span className="text-[10px] font-bold text-gray-500 uppercase">Processed</span>
                             )}
@@ -3541,10 +4035,18 @@ export default function CipherAdmin() {
                           </td>
                           <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                             {dep.status === 'pending' ? (
-                              <div className="flex gap-2 justify-end">
-                                <button onClick={() => declineMiningUpgrade(dep.id, dep.user_id, dep.machine_name || 'ASIC Miner')} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-400 hover:text-white rounded-lg transition-all" title="Decline"><XCircle size={16} /></button>
-                                <button onClick={() => approveMiningUpgrade(dep)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-aura-lime hover:text-aura-black rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
-                              </div>
+                              (canAct('cmining', 'reject') || canAct('cmining', 'approve')) ? (
+                                <div className="flex gap-2 justify-end">
+                                  {canAct('cmining', 'reject') && (
+                                    <button onClick={() => declineMiningUpgrade(dep.id, dep.user_id, dep.machine_name || 'ASIC Miner')} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-400 hover:text-white rounded-lg transition-all" title="Decline"><XCircle size={16} /></button>
+                                  )}
+                                  {canAct('cmining', 'approve') && (
+                                    <button onClick={() => approveMiningUpgrade(dep)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-aura-lime hover:text-aura-black rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[10px] font-bold text-gray-500 uppercase">View Only</span>
+                              )
                             ) : (
                               <span className="text-[10px] font-bold text-gray-500 uppercase">Processed</span>
                             )}
@@ -3579,13 +4081,15 @@ export default function CipherAdmin() {
                 </div>
                 <button
                   type="button"
+                  disabled={!canAct('caimarketplace', 'edit')}
                   onClick={async () => {
+                    if (!canAct('caimarketplace', 'edit')) return;
                     const nextVal = !enableWalletUpgradePayment;
                     setEnableWalletUpgradePayment(nextVal);
                     await updateEnableWalletUpgradePayment(nextVal);
                   }}
                   className={cn(
-                    "px-6 py-2.5 rounded-xl text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer select-none",
+                    "px-6 py-2.5 rounded-xl text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed",
                     enableWalletUpgradePayment 
                       ? "bg-aura-lime text-aura-black shadow-[0_4px_12px_rgba(163,230,53,0.3)] hover:bg-lime-400" 
                       : "bg-white/5 text-aura-muted border border-white/10 hover:bg-white/10"
@@ -3685,10 +4189,18 @@ export default function CipherAdmin() {
                           </td>
                           <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                             {isPending ? (
-                              <div className="flex gap-2 justify-end">
-                                <button onClick={() => rejectAiUpgrade(tx.id)} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all" title="Reject"><X size={16} /></button>
-                                <button onClick={() => approveAiUpgrade(tx)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-emerald-500/20 rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
-                              </div>
+                              (canAct('caimarketplace', 'reject') || canAct('caimarketplace', 'approve')) ? (
+                                <div className="flex gap-2 justify-end">
+                                  {canAct('caimarketplace', 'reject') && (
+                                    <button onClick={() => rejectAiUpgrade(tx.id)} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all" title="Reject"><X size={16} /></button>
+                                  )}
+                                  {canAct('caimarketplace', 'approve') && (
+                                    <button onClick={() => approveAiUpgrade(tx)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-emerald-500/20 rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[10px] font-bold text-gray-500 uppercase">View Only</span>
+                              )
                             ) : (
                               <span className="text-[10px] font-bold text-gray-500 uppercase text-aura-muted">Processed</span>
                             )}
@@ -3813,10 +4325,18 @@ export default function CipherAdmin() {
                           </td>
                           <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                             {wit.status === 'pending' ? (
-                              <div className="flex gap-2 justify-end">
-                                <button onClick={() => declineWithdrawal(wit)} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-400 hover:text-white rounded-lg transition-all" title="Decline"><XCircle size={16} /></button>
-                                <button onClick={() => approveWithdrawal(wit)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-aura-lime hover:text-aura-black rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
-                              </div>
+                              (canAct('cwithdrawals', 'reject') || canAct('cwithdrawals', 'approve')) ? (
+                                <div className="flex gap-2 justify-end">
+                                  {canAct('cwithdrawals', 'reject') && (
+                                    <button onClick={() => declineWithdrawal(wit)} className="p-2 bg-red-400/10 text-red-400 hover:bg-red-400 hover:text-white rounded-lg transition-all" title="Decline"><XCircle size={16} /></button>
+                                  )}
+                                  {canAct('cwithdrawals', 'approve') && (
+                                    <button onClick={() => approveWithdrawal(wit)} className="p-2 bg-aura-lime/10 text-aura-lime hover:bg-aura-lime hover:text-aura-black rounded-lg transition-all" title="Approve"><CheckCircle size={16} /></button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[10px] font-bold text-gray-500 uppercase">View Only</span>
+                              )
                             ) : (
                               <span className="text-[10px] font-bold text-gray-500 uppercase">Processed</span>
                             )}
@@ -3904,14 +4424,21 @@ export default function CipherAdmin() {
                           </td>
                           <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                             <div className="flex gap-4 justify-end">
-                              {inv.status === 'pending' && (
-                                <>
-                                  <button onClick={() => rejectInvestment(inv.id)} className="text-[10px] font-black uppercase tracking-widest text-red-400 hover:underline">Reject</button>
-                                  <button onClick={() => approveInvestment(inv)} className="text-[10px] font-black uppercase tracking-widest text-aura-lime hover:underline">Approve</button>
-                                </>
+                              {inv.status === 'pending' && canAct('cinvestments', 'reject') && (
+                                <button onClick={() => rejectInvestment(inv.id)} className="text-[10px] font-black uppercase tracking-widest text-red-400 hover:underline">Reject</button>
+                              )}
+                              {inv.status === 'pending' && canAct('cinvestments', 'approve') && (
+                                <button onClick={() => approveInvestment(inv)} className="text-[10px] font-black uppercase tracking-widest text-aura-lime hover:underline">Approve</button>
+                              )}
+                              {inv.status === 'pending' && !canAct('cinvestments', 'reject') && !canAct('cinvestments', 'approve') && (
+                                <span className="text-[10px] text-gray-500 uppercase font-black">View Only</span>
                               )}
                               {(inv.status === 'active' || inv.status === 'inactive') && (
-                                 <button onClick={() => stopInvestment(inv)} className="text-[10px] font-black uppercase tracking-widest text-red-400 hover:underline">Stop</button>
+                                canAct('cinvestments', 'manage') ? (
+                                  <button onClick={() => stopInvestment(inv)} className="text-[10px] font-black uppercase tracking-widest text-red-400 hover:underline">Stop</button>
+                                ) : (
+                                  <span className="text-[10px] text-gray-500 uppercase font-black">View Only</span>
+                                )
                               )}
                               {inv.status === 'completed' && (
                                 <span className="text-[10px] text-gray-500 uppercase font-black">Completed</span>
@@ -4654,9 +5181,9 @@ export default function CipherAdmin() {
                       <span className="text-[9px] font-black uppercase text-aura-muted tracking-widest bg-white/5 px-2.5 py-1 rounded">Accumulator Matrix</span>
                     </div>
 
-                    <GlobalRoiControls roiConfig={roiConfig} onSave={handleSaveGlobalRoi} />
+                    <GlobalRoiControls roiConfig={roiConfig} onSave={handleSaveGlobalRoi} canEdit={canAct('cuser', 'edit') || canAct('cuser', 'manage')} />
 
-                    <MarketHolidayPanel />
+                    <MarketHolidayPanel canEdit={canAct('cuser', 'edit') || canAct('cuser', 'manage')} />
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       {users.filter(u => investments.some(inv => inv.user_id === u.id && inv.status === 'active')).length === 0 ? (
@@ -4676,6 +5203,7 @@ export default function CipherAdmin() {
                                 plans={plans}
                                 onSaveOverride={handleSaveUserOverride}
                                 globalRoiConfig={roiConfig}
+                                canEdit={canAct('cuser', 'edit') || canAct('cuser', 'manage')}
                               />
                             );
                           })
@@ -4715,6 +5243,8 @@ export default function CipherAdmin() {
                              <p className="text-[8px] text-aura-lime font-black uppercase tracking-widest mt-2">ID: {selectedUser.id}</p>
                           </div>
 
+                          {(canAct(activeTab === 'cinactiveusers' ? 'cinactiveusers' : 'cuser', 'edit') || canAct('cuser', 'manage')) && (
+                          <>
                           <div className="pt-6 border-t border-white/5 grid grid-cols-2 gap-2">
                              <button 
                                onClick={() => toggleUserStatus(selectedUser.id, 'suspended', !selectedUser.suspended)}
@@ -4768,13 +5298,19 @@ export default function CipherAdmin() {
                                 </button>
                              </div>
                           </div>
+                          </>
+                          )}
                        </div>
 
                        <div className="p-6 bg-white/5 border border-white/5 rounded-3xl space-y-4">
                           <h4 className="text-[10px] font-black uppercase tracking-widest text-aura-muted flex items-center gap-2"><MapPin size={12} /> Geographic Metadata</h4>
                         </div>
 
-                        <IndividualRoiOverride userValue={liveUser} onSaveOverride={handleSaveUserOverride} />
+                        <IndividualRoiOverride
+                          userValue={liveUser}
+                          onSaveOverride={handleSaveUserOverride}
+                          canEdit={canAct(activeTab === 'cinactiveusers' ? 'cinactiveusers' : 'cuser', 'edit') || canAct('cuser', 'manage')}
+                        />
 
                         <div className="p-6 bg-white/5 border border-white/5 rounded-3xl space-y-4">
                           <div className="space-y-3">
@@ -4814,6 +5350,7 @@ export default function CipherAdmin() {
                              <div key={item.field} className="p-6 bg-white/5 border border-white/5 rounded-3xl group">
                                 <div className="flex justify-between items-start mb-4">
                                    <item.icon size={18} className={item.color} />
+                                   {(canAct(activeTab === 'cinactiveusers' ? 'cinactiveusers' : 'cuser', 'edit') || canAct('cuser', 'manage')) && (
                                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                       <button 
                                         onClick={() => {
@@ -4834,6 +5371,7 @@ export default function CipherAdmin() {
                                         className="p-1 hover:bg-white/10 rounded text-[9px] font-black text-red-400"
                                       >RESET</button>
                                    </div>
+                                   )}
                                 </div>
                                 <p className="text-3xl font-black font-serif italic mb-1">{formatCurrency(item.value)}</p>
                                 <p className="text-[10px] font-bold text-aura-muted uppercase tracking-widest">{item.label}</p>
@@ -5035,20 +5573,28 @@ export default function CipherAdmin() {
                                   <td className="px-8 py-6">
                                      <div className="flex items-center justify-center gap-2">
                                         {tx.status === 'pending' ? (
-                                          <>
-                                            <button 
-                                              onClick={() => approveTwnTransaction(tx)}
-                                              className="px-3 py-1.5 bg-[#009e42] hover:bg-[#02d147] active:bg-[#008236] active:scale-95 duration-200 transition-all text-white font-black text-[9px] uppercase tracking-widest rounded-lg cursor-pointer"
-                                            >
-                                              Approve ✅
-                                            </button>
-                                            <button 
-                                              onClick={() => declineTwnTransaction(tx)}
-                                              className="px-3 py-1.5 bg-red-500 hover:bg-red-600 active:scale-95 duration-200 transition-all text-white font-black text-[9px] uppercase tracking-widest rounded-lg cursor-pointer"
-                                            >
-                                              Decline ❌
-                                            </button>
-                                          </>
+                                          (canAct('ctwn_token', 'approve') || canAct('ctwn_token', 'reject')) ? (
+                                            <>
+                                              {canAct('ctwn_token', 'approve') && (
+                                                <button 
+                                                  onClick={() => approveTwnTransaction(tx)}
+                                                  className="px-3 py-1.5 bg-[#009e42] hover:bg-[#02d147] active:bg-[#008236] active:scale-95 duration-200 transition-all text-white font-black text-[9px] uppercase tracking-widest rounded-lg cursor-pointer"
+                                                >
+                                                  Approve ✅
+                                                </button>
+                                              )}
+                                              {canAct('ctwn_token', 'reject') && (
+                                                <button 
+                                                  onClick={() => declineTwnTransaction(tx)}
+                                                  className="px-3 py-1.5 bg-red-500 hover:bg-red-600 active:scale-95 duration-200 transition-all text-white font-black text-[9px] uppercase tracking-widest rounded-lg cursor-pointer"
+                                                >
+                                                  Decline ❌
+                                                </button>
+                                              )}
+                                            </>
+                                          ) : (
+                                            <span className="text-[10px] font-bold text-gray-500 uppercase">View Only</span>
+                                          )
                                         ) : (
                                           <span className={cn(
                                             "text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded leading-none w-fit",
@@ -5071,7 +5617,7 @@ export default function CipherAdmin() {
           </div>
         )}
 
-        {activeTab === 'csupport_tickets' && (
+        {activeTab === 'csupport_tickets' && canAct('csupport_tickets', 'view') && (
           <CipherCustomerSupport
             supportTickets={supportTickets}
             users={users}
@@ -5082,11 +5628,20 @@ export default function CipherAdmin() {
             adminUid={user?.uid}
             initialSubTab={supportSubTab}
             initialSubTabNonce={supportSubTabNonce}
+            canCreate={canAct('csupport_tickets', 'create')}
+            canEdit={canAct('csupport_tickets', 'edit')}
+            canDelete={canAct('csupport_tickets', 'delete')}
+            canManage={canAct('csupport_tickets', 'manage')}
+            canAccessTicket={(ticketId) => canAdminSupportTicket(ticketId, 'view')}
           />
         )}
 
         {activeTab === 'csettings' && (
-          <div className="max-w-4xl space-y-12">
+          <div className="max-w-5xl space-y-12">
+            {isPrimaryCipher && (
+              <AdministrationPortal users={users} supportTickets={supportTickets} />
+            )}
+
             <div>
               <h3 className="text-xs font-black uppercase tracking-widest text-aura-lime mb-6 flex items-center gap-2">
                 <Shield size={16} /> Security Architecture
@@ -5098,14 +5653,24 @@ export default function CipherAdmin() {
                        <div className="p-3 bg-aura-lime/10 rounded-2xl text-aura-lime"><Lock size={24} /></div>
                        <div>
                           <h4 className="text-sm font-black uppercase">Terminus Session</h4>
-                          <p className="text-[10px] text-aura-muted font-bold uppercase tracking-widest">Active root session: {profile?.name || 'Cipher'}</p>
+                          <p className="text-[10px] text-aura-muted font-bold uppercase tracking-widest">
+                            {isPrimaryCipher
+                              ? `Active root session: ${profile?.name || 'Cipher'}`
+                              : `Delegated session: ${profile?.name || delegatedAdmin?.displayName || 'Admin'}`}
+                          </p>
                        </div>
                     </div>
                     
                     <div className="space-y-3 pt-4 border-t border-white/5">
                        <div className="flex justify-between items-center text-[10px] font-bold uppercase">
                           <span className="text-aura-muted">Auth Level</span>
-                          <span className="text-white">Admin Alpha</span>
+                          <span className="text-white">
+                            {isPrimaryCipher
+                              ? 'Admin Alpha'
+                              : delegatedAdmin?.fullAccess
+                              ? 'Delegated Full Access'
+                              : 'Delegated Scoped Access'}
+                          </span>
                        </div>
                        <div className="flex justify-between items-center text-[10px] font-bold uppercase">
                           <span className="text-aura-muted">Encryption</span>
@@ -5121,7 +5686,7 @@ export default function CipherAdmin() {
                       onClick={async () => { await logout(); navigate('/welcome'); }}
                       className="w-full py-4 bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white transition-all rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] flex items-center justify-center gap-2"
                     >
-                       <LogOut size={16} /> Terminate All Sessions
+                       <LogOut size={16} /> {isPrimaryCipher ? 'Terminate All Sessions' : 'End My Session'}
                     </button>
                  </div>
 
@@ -5160,15 +5725,17 @@ export default function CipherAdmin() {
                            <div className="absolute inset-y-0 left-6 flex items-center text-red-400 font-bold">₦</div>
                            <input 
                               type="number" 
+                              disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                               value={withdrawExchangeRate}
                               onChange={(e) => setWithdrawExchangeRate(parseFloat(e.target.value) || 0)}
                               placeholder="1400"
-                              className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 pl-12 pr-6 text-base font-bold outline-none focus:border-red-500/50 transition-all text-white"
+                              className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 pl-12 pr-6 text-base font-bold outline-none focus:border-red-500/50 transition-all text-white disabled:opacity-50"
                            />
                         </div>
                         <button 
+                           disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                            onClick={() => updateWithdrawExchangeRate(withdrawExchangeRate)}
-                           className="px-8 py-4 bg-red-400 text-white font-black uppercase tracking-widest text-[10px] rounded-2xl shadow-xl hover:scale-[1.02] transition-all"
+                           className="px-8 py-4 bg-red-400 text-white font-black uppercase tracking-widest text-[10px] rounded-2xl shadow-xl hover:scale-[1.02] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                            Update Rate
                         </button>
@@ -5192,13 +5759,15 @@ export default function CipherAdmin() {
                       </div>
                       <button
                          type="button"
+                         disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                          onClick={async () => {
+                            if (!canAct('csettings', 'edit') && !canAct('csettings', 'manage')) return;
                             const nextVal = !withdrawalSystemBusy;
                             setWithdrawalSystemBusy(nextVal);
                             await updateWithdrawalSystemBusy(nextVal);
                          }}
                          className={cn(
-                            "px-6 py-2.5 rounded-xl text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer select-none",
+                            "px-6 py-2.5 rounded-xl text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed",
                             withdrawalSystemBusy 
                                ? "bg-red-500 text-white shadow-[0_4px_12px_rgba(239,68,68,0.3)] hover:bg-red-600" 
                                : "bg-white/5 text-red-500 border border-red-500/20 hover:bg-red-500/10"
@@ -5224,13 +5793,15 @@ export default function CipherAdmin() {
                       </div>
                       <button
                          type="button"
+                         disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                          onClick={() => {
+                            if (!canAct('csettings', 'edit') && !canAct('csettings', 'manage')) return;
                             const nextMode = !maintenanceMode;
                             setMaintenanceMode(nextMode);
                             updateMaintenanceSettings(nextMode, maintenanceTitle, maintenanceMessage, maintenanceEta);
                          }}
                          className={cn(
-                            "px-6 py-2.5 rounded-xl text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer select-none",
+                            "px-6 py-2.5 rounded-xl text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed",
                             maintenanceMode 
                                ? "bg-purple-500 text-white shadow-[0_4px_12px_rgba(168,85,247,0.3)] hover:bg-purple-600" 
                                : "bg-white/5 text-purple-400 border border-purple-500/20 hover:bg-purple-500/10"
@@ -5245,9 +5816,10 @@ export default function CipherAdmin() {
                          <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Maintenance Title</label>
                          <input 
                             type="text" 
+                            disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                             value={maintenanceTitle}
                             onChange={(e) => setMaintenanceTitle(e.target.value)}
-                            className="w-full bg-aura-black border border-white/10 rounded-2xl py-3 px-4 text-xs font-bold outline-none focus:border-purple-500/50 transition-all text-white"
+                            className="w-full bg-aura-black border border-white/10 rounded-2xl py-3 px-4 text-xs font-bold outline-none focus:border-purple-500/50 transition-all text-white disabled:opacity-50"
                             placeholder="System Upgrading"
                          />
                       </div>
@@ -5256,9 +5828,10 @@ export default function CipherAdmin() {
                          <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Estimated Return Time (optional)</label>
                          <input 
                             type="text" 
+                            disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                             value={maintenanceEta}
                             onChange={(e) => setMaintenanceEta(e.target.value)}
-                            className="w-full bg-aura-black border border-white/10 rounded-2xl py-3 px-4 text-xs font-bold font-mono outline-none focus:border-purple-500/50 transition-all text-white"
+                            className="w-full bg-aura-black border border-white/10 rounded-2xl py-3 px-4 text-xs font-bold font-mono outline-none focus:border-purple-500/50 transition-all text-white disabled:opacity-50"
                             placeholder="e.g. 2 Hours, May 27th, 14:00 UTC"
                          />
                       </div>
@@ -5266,10 +5839,11 @@ export default function CipherAdmin() {
                       <div className="space-y-2 md:col-span-2">
                          <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Maintenance Message / Body</label>
                          <textarea 
+                            disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                             value={maintenanceMessage}
                             onChange={(e) => setMaintenanceMessage(e.target.value)}
                             rows={3}
-                            className="w-full bg-aura-black border border-white/10 rounded-2xl py-3 px-4 text-xs font-medium outline-none focus:border-purple-500/50 transition-all text-white leading-relaxed resize-none"
+                            className="w-full bg-aura-black border border-white/10 rounded-2xl py-3 px-4 text-xs font-medium outline-none focus:border-purple-500/50 transition-all text-white leading-relaxed resize-none disabled:opacity-50"
                             placeholder="Provide details about the maintenance operation..."
                          />
                       </div>
@@ -5278,8 +5852,9 @@ export default function CipherAdmin() {
                    <div className="flex justify-end pt-2 border-t border-white/5">
                       <button 
                          type="button"
+                         disabled={!canAct('csettings', 'edit') && !canAct('csettings', 'manage')}
                          onClick={() => updateMaintenanceSettings(maintenanceMode, maintenanceTitle, maintenanceMessage, maintenanceEta)}
-                         className="px-8 py-3.5 bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-600 hover:to-indigo-600 text-white font-black uppercase tracking-widest text-[10px] rounded-2xl shadow-xl hover:scale-[1.01] transition-all cursor-pointer"
+                         className="px-8 py-3.5 bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-600 hover:to-indigo-600 text-white font-black uppercase tracking-widest text-[10px] rounded-2xl shadow-xl hover:scale-[1.01] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                          Save Maintenance Parameters
                       </button>
@@ -5319,6 +5894,7 @@ export default function CipherAdmin() {
                 <h2 className="text-3xl font-black font-serif italic mt-2">Marketing & Bulletin Dispatcher</h2>
                 <p className="text-xs text-aura-muted font-bold uppercase tracking-wider mt-1">Configure and target high-yield premium pop-ups throughout user feeds globally</p>
               </div>
+              {canAct('cadverts', 'create') && (
               <button
                 onClick={handleResetAdvertForm}
                 className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl text-xs uppercase font-black tracking-widest border border-white/5 transition-all inline-flex items-center gap-2 active:scale-95"
@@ -5326,6 +5902,7 @@ export default function CipherAdmin() {
                 <Plus size={14} />
                 Create New Advert
               </button>
+              )}
             </div>
 
             {/* Core Section: Split Form + Live Preview */}
@@ -5588,9 +6165,10 @@ export default function CipherAdmin() {
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
+                        disabled={editingAdvertId ? !canAct('cadverts', 'edit') : !canAct('cadverts', 'create')}
                         onClick={() => setAdvIsActive(!advIsActive)}
                         className={cn(
-                          "w-12 h-6 rounded-full p-1 transition-colors duration-300 focus:outline-none",
+                          "w-12 h-6 rounded-full p-1 transition-colors duration-300 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed",
                           advIsActive ? "bg-aura-lime" : "bg-white/10"
                         )}
                       >
@@ -5615,12 +6193,14 @@ export default function CipherAdmin() {
                           Cancel
                         </button>
                       )}
+                      {(editingAdvertId ? canAct('cadverts', 'edit') : canAct('cadverts', 'create')) && (
                       <button
                         onClick={handleSaveAdvert}
                         className="px-8 py-4 bg-aura-lime text-aura-black font-black uppercase tracking-widest text-[9px] rounded-2xl hover:scale-[1.02] shadow-lg active:scale-95 transition-all cursor-pointer"
                       >
                         {editingAdvertId ? "Update Campaign" : "Publish Campaign"}
                       </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -5814,9 +6394,10 @@ export default function CipherAdmin() {
                           </td>
                           <td className="py-4 text-center">
                             <button
+                              disabled={!canAct('cadverts', 'manage') && !canAct('cadverts', 'edit')}
                               onClick={() => handleToggleAdvertStatus(v.id, v.active !== false)}
                               className={cn(
-                                "text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md transition-all border",
+                                "text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md transition-all border disabled:opacity-60 disabled:cursor-not-allowed",
                                 v.active !== false 
                                   ? "bg-aura-lime/10 text-aura-lime border-aura-lime/20" 
                                   : "bg-white/5 text-neutral-400 border-white/10"
@@ -5826,18 +6407,22 @@ export default function CipherAdmin() {
                             </button>
                           </td>
                           <td className="py-4 text-right space-x-2">
+                            {canAct('cadverts', 'edit') && (
                             <button
                               onClick={() => handleEditAdvert(v)}
                               className="p-1 px-2.5 bg-white/5 border border-white/10 rounded-md text-[9px] font-black uppercase tracking-widest text-neutral-300 hover:text-white hover:bg-white/10 transition-all inline-flex items-center gap-1 active:scale-95"
                             >
                               Edit
                             </button>
+                            )}
+                            {canAct('cadverts', 'delete') && (
                             <button
                               onClick={() => handleDeleteAdvert(v.id)}
                               className="p-1.5 bg-red-400/10 border border-red-500/10 rounded md text-red-400 hover:bg-red-400/20 transition-all inline-flex items-center active:scale-95"
                             >
                               <Trash2 size={12} />
                             </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -5857,8 +6442,10 @@ export default function CipherAdmin() {
                   <div className="flex items-center justify-between">
                      <h3 className="text-xl font-bold uppercase tracking-tight italic font-serif">Deployment Studio</h3>
                      <div className="flex gap-4">
+                        {canAct('cui_editor', 'create') && (
                         <button 
                           onClick={async () => {
+                            if (!canAct('cui_editor', 'create')) return;
                             await addDoc(collection(db, 'ui_versions'), {
                               config: uiConfig,
                               timestamp: new Date(),
@@ -5871,8 +6458,11 @@ export default function CipherAdmin() {
                         >
                           Snapshot
                         </button>
+                        )}
+                        {(canAct('cui_editor', 'edit') || canAct('cui_editor', 'manage')) && (
                         <button 
                           onClick={async () => {
+                            if (!canAct('cui_editor', 'edit') && !canAct('cui_editor', 'manage')) return;
                             try {
                               await setDoc(doc(db, 'settings', 'ui_config'), uiConfig);
                               toast.success("UI Pipeline Re-synchronized. Changes Live.");
@@ -5884,6 +6474,7 @@ export default function CipherAdmin() {
                         >
                           Deploy Live
                         </button>
+                        )}
                      </div>
                   </div>
 
@@ -5894,6 +6485,7 @@ export default function CipherAdmin() {
                            <label className="text-[9px] font-bold uppercase text-white/40">Primary Color (Hex)</label>
                            <input 
                              type="text" 
+                             readOnly={!canAct('cui_editor', 'edit') && !canAct('cui_editor', 'manage')}
                              value={uiConfig.primaryColor || '#a3e635'} 
                              onChange={(e) => setUiConfig({...uiConfig, primaryColor: e.target.value})}
                              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm font-mono"
@@ -5903,6 +6495,7 @@ export default function CipherAdmin() {
                            <label className="text-[9px] font-bold uppercase text-white/40">Platform Title</label>
                            <input 
                              type="text" 
+                             readOnly={!canAct('cui_editor', 'edit') && !canAct('cui_editor', 'manage')}
                              value={uiConfig.platformTitle || 'Capital Growth Alliance'} 
                              onChange={(e) => setUiConfig({...uiConfig, platformTitle: e.target.value})}
                              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm"
@@ -5912,6 +6505,7 @@ export default function CipherAdmin() {
                      <div className="space-y-2">
                         <label className="text-[9px] font-bold uppercase text-white/40">Annoucement Banner</label>
                         <textarea 
+                          readOnly={!canAct('cui_editor', 'edit') && !canAct('cui_editor', 'manage')}
                           value={uiConfig.announcement || ''} 
                           onChange={(e) => setUiConfig({...uiConfig, announcement: e.target.value})}
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm h-32"
@@ -5936,8 +6530,10 @@ export default function CipherAdmin() {
                                 <span className="text-[8px] font-mono text-white/40">{new Date(v.timestamp.seconds * 1000).toLocaleString()}</span>
                              </div>
                              <p className="text-[10px] text-white font-bold uppercase tracking-tight line-clamp-1">{v.description || 'System Update'}</p>
+                             {canAct('cui_editor', 'manage') && (
                              <button 
                                onClick={async () => {
+                                 if (!canAct('cui_editor', 'manage')) return;
                                  if (confirm("Restore this UI configuration state? Current state will be backed up.")) {
                                     await addDoc(collection(db, 'ui_versions'), {
                                       config: uiConfig,
@@ -5952,6 +6548,7 @@ export default function CipherAdmin() {
                              >
                                Rollback to this state
                              </button>
+                             )}
                           </div>
                         ))
                       )}
@@ -5963,7 +6560,7 @@ export default function CipherAdmin() {
         )}
 
         {activeTab === 'cplans' && (
-           <CipherPlansEditor plans={plans} />
+           <CipherPlansEditor plans={plans} canEdit={canAct('cplans', 'edit')} canManage={canAct('cplans', 'manage')} />
         )}
 
         {activeTab === 'cnotifications' && (
@@ -6058,8 +6655,8 @@ export default function CipherAdmin() {
                 <div className="pt-4 border-t border-white/5">
                   <button
                     onClick={sendNotifications}
-                    disabled={isSendingNotif}
-                    className="w-full py-4 bg-aura-lime hover:bg-aura-lime/90 disabled:bg-white/5 text-black disabled:text-aura-muted font-black text-xs uppercase tracking-widest transition-all rounded-xl shadow-lg flex items-center justify-center gap-2"
+                    disabled={isSendingNotif || !canAct('cnotifications', 'create')}
+                    className="w-full py-4 bg-aura-lime hover:bg-aura-lime/90 disabled:bg-white/5 text-black disabled:text-aura-muted font-black text-xs uppercase tracking-widest transition-all rounded-xl shadow-lg flex items-center justify-center gap-2 disabled:cursor-not-allowed"
                   >
                     {isSendingNotif ? (
                       <>
@@ -6443,15 +7040,32 @@ export default function CipherAdmin() {
         )}
 
         {activeTab === 'cretirement' && (
-          <CipherRetirementAdmin currentUserEmail={user?.email || 'cipher_root'} />
+          <CipherRetirementAdmin
+            currentUserEmail={user?.email || 'cipher_root'}
+            canEdit={canAct('cretirement', 'edit')}
+            canManage={canAct('cretirement', 'manage')}
+          />
         )}
 
         {activeTab === 'cloans' && (
-          <CipherLoansAdmin currentUserEmail={user?.email || 'cipher_root'} />
+          <CipherLoansAdmin
+            currentUserEmail={user?.email || 'cipher_root'}
+            canApprove={canAct('cloans', 'approve')}
+            canReject={canAct('cloans', 'reject')}
+            canEdit={canAct('cloans', 'edit')}
+            canManage={canAct('cloans', 'manage')}
+          />
         )}
 
         {activeTab === 'csecurities' && (
-          <CipherSecuritiesReports currentUserEmail={user?.email || 'cipher_root'} />
+          <CipherSecuritiesReports
+            currentUserEmail={user?.email || 'cipher_root'}
+            canApprove={canAct('csecurities', 'approve')}
+            canReject={canAct('csecurities', 'reject')}
+            canEdit={canAct('csecurities', 'edit')}
+          />
+        )}
+        </>
         )}
       </main>
 
@@ -6663,6 +7277,10 @@ export default function CipherAdmin() {
                 
                 {selectedTicket.status === 'pending' && (
                   <div className="flex gap-3">
+                    {((ticketType === 'deposit' && canAct('cdeposits', 'reject')) ||
+                      (ticketType === 'withdrawal' && canAct('cwithdrawals', 'reject')) ||
+                      (ticketType === 'investment' && canAct('cinvestments', 'reject')) ||
+                      (ticketType === 'mining_upgrade' && canAct('cmining', 'reject'))) && (
                     <button 
                       onClick={() => {
                         if (ticketType === 'deposit') declineDeposit(selectedTicket.id);
@@ -6675,6 +7293,11 @@ export default function CipherAdmin() {
                     >
                       Decline/Reject
                     </button>
+                    )}
+                    {((ticketType === 'deposit' && canAct('cdeposits', 'approve')) ||
+                      (ticketType === 'withdrawal' && canAct('cwithdrawals', 'approve')) ||
+                      (ticketType === 'investment' && canAct('cinvestments', 'approve')) ||
+                      (ticketType === 'mining_upgrade' && canAct('cmining', 'approve'))) && (
                     <button 
                       onClick={() => {
                         if (ticketType === 'deposit') approveDeposit(selectedTicket);
@@ -6687,10 +7310,11 @@ export default function CipherAdmin() {
                     >
                       Authorize & Approve
                     </button>
+                    )}
                   </div>
                 )}
 
-                {ticketType === 'investment' && (selectedTicket.status === 'active' || selectedTicket.status === 'inactive') ? (
+                {ticketType === 'investment' && (selectedTicket.status === 'active' || selectedTicket.status === 'inactive') && canAct('cinvestments', 'manage') ? (
                   <button 
                     onClick={() => {
                       stopInvestment(selectedTicket);
@@ -6826,12 +7450,15 @@ export default function CipherAdmin() {
 
 interface CipherPlansEditorProps {
   plans: any[];
+  canEdit?: boolean;
+  canManage?: boolean;
 }
 
-export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
+export function CipherPlansEditor({ plans, canEdit = true, canManage = true }: CipherPlansEditorProps) {
   const [localPlans, setLocalPlans] = useState<any[]>([]);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
+  const canModifyPlans = canEdit || canManage;
 
   useEffect(() => {
     if (plans && plans.length > 0) {
@@ -6850,6 +7477,7 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
   }, [plans]);
 
   const handleChangeField = (id: string, field: string, value: any) => {
+    if (!canModifyPlans) return;
     setLocalPlans(prev => prev.map(p => {
       if (p.id === id) {
         return { ...p, [field]: value };
@@ -6859,6 +7487,10 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
   };
 
   const handleSavePlan = async (id: string) => {
+    if (!canModifyPlans) {
+      toast.error("Permission denied.");
+      return;
+    }
     const plan = localPlans.find(p => p.id === id);
     if (!plan) return;
 
@@ -6910,6 +7542,10 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
   };
 
   const handleInitializeDefaults = async () => {
+    if (!canManage) {
+      toast.error("Permission denied.");
+      return;
+    }
     if (!window.confirm("Initialize or recover factory fallback investment plans? This resets all changes.")) return;
     setResetting(true);
     try {
@@ -7001,6 +7637,7 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
           <h2 className="text-3xl font-black font-serif italic mt-2">Yield Engine Controllers</h2>
         </div>
         <div>
+          {canManage && (
           <button 
             disabled={resetting}
             onClick={handleInitializeDefaults}
@@ -7009,6 +7646,7 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
             <RefreshCw size={14} className={cn(resetting && "animate-spin")} />
             Reset Factory Defaults
           </button>
+          )}
         </div>
       </div>
 
@@ -7041,9 +7679,10 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
                   <div className="flex items-center gap-2">
                     <label className="text-[9px] font-black uppercase tracking-widest text-aura-muted font-bold">Active Status</label>
                     <button 
+                      disabled={!canModifyPlans}
                       onClick={() => handleChangeField(plan.id, 'active_status', plan.active_status === false ? true : false)}
                       className={cn(
-                        "px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all select-none border",
+                        "px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all select-none border disabled:opacity-50 disabled:cursor-not-allowed",
                         plan.active_status !== false 
                           ? "bg-aura-lime/10 border-aura-lime/30 text-aura-lime" 
                           : "bg-white/5 border-white/10 text-aura-muted"
@@ -7273,6 +7912,7 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
                       </div>
                     </div>
 
+                    {canModifyPlans && (
                     <div className="mt-6">
                       <button 
                         disabled={loadingId !== null}
@@ -7287,6 +7927,7 @@ export function CipherPlansEditor({ plans }: CipherPlansEditorProps) {
                         Save {plan.name || 'Tier'} Configurations
                       </button>
                     </div>
+                    )}
                   </div>
                 </div>
               </div>

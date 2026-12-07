@@ -12,6 +12,7 @@ import { ROIEngine } from "./src/services/roiService.js";
 import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import fs from "fs";
+import crypto from "crypto";
 import {
   getSupportEngineHealthStatus,
   processRuleBasedSupportRequest,
@@ -20,6 +21,18 @@ import {
   reconcileResolvedSupportTicketsViaAdminDb,
   reconcileResolvedSupportTicketsWithToken,
 } from "./src/services/supportClosureCore.js";
+import {
+  canAccessSupportTicket,
+  getAllowedAdminModules,
+  hasModulePermission,
+  isDelegatedAdminActive,
+  resolveTimestampMs,
+} from "./src/utils/adminPermissions.js";
+import type {
+  AdminAction,
+  AdminAssignmentRecord,
+  AdminModuleKey,
+} from "./src/types/adminAccess.js";
 
 // --- VALIDATION SCHEMAS ---
 const SignupSchema = z.object({
@@ -88,6 +101,112 @@ async function startServer() {
   }));
   app.use(express.json());
   app.use("/api/", apiLimiter);
+
+  // --- PERSISTENT SUPPORT ATTACHMENT STORAGE (.data/support_attachments) ---
+  const SUPPORT_ATTACHMENTS_BASE_DIR = path.resolve(process.cwd(), ".data", "support_attachments");
+  fs.mkdirSync(SUPPORT_ATTACHMENTS_BASE_DIR, { recursive: true });
+
+  const SAFE_SUPPORT_ID_RE = /^[a-zA-Z0-9_-]{3,128}$/;
+  const ALLOWED_ATTACHMENT_MIMES = new Map<string, string>([
+    ["image/jpeg", "jpg"],
+    ["image/jpg", "jpg"],
+    ["image/png", "png"],
+    ["image/webp", "webp"],
+    ["image/gif", "gif"],
+    ["application/pdf", "pdf"],
+    ["text/plain", "txt"],
+    ["application/msword", "doc"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+  ]);
+
+  const validateAttachmentBinarySignature = (mimeType: string, buf: Buffer): boolean => {
+    if (!buf || buf.length === 0) return false;
+    if (mimeType === "image/png") {
+      return (
+        buf.length >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47
+      );
+    }
+    if (mimeType === "image/jpeg" || mimeType === "image/jpg") {
+      return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    }
+    if (mimeType === "image/gif") {
+      return buf.length >= 6 && buf.subarray(0, 4).toString("ascii") === "GIF8";
+    }
+    if (mimeType === "image/webp") {
+      return (
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+        buf.subarray(8, 12).toString("ascii") === "WEBP"
+      );
+    }
+    if (mimeType === "application/pdf") {
+      return buf.length >= 4 && buf.subarray(0, 4).toString("ascii") === "%PDF";
+    }
+    if (mimeType === "text/plain") {
+      return !buf.subarray(0, Math.min(buf.length, 512)).includes(0x00);
+    }
+    if (mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+      return buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b;
+    }
+    if (mimeType === "application/msword") {
+      return (
+        buf.length >= 4 &&
+        ((buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) ||
+          (buf[0] === 0x50 && buf[1] === 0x4b))
+      );
+    }
+    return false;
+  };
+
+  const resolveAttachmentPaths = (ticketId: string, attachmentId: string) => {
+    const ticketDir = path.resolve(SUPPORT_ATTACHMENTS_BASE_DIR, ticketId);
+    if (!ticketDir.startsWith(SUPPORT_ATTACHMENTS_BASE_DIR + path.sep)) {
+      throw new Error("Invalid ticket directory path.");
+    }
+    const metaPath = path.resolve(ticketDir, `${attachmentId}.meta.json`);
+    const binPath = path.resolve(ticketDir, `${attachmentId}.bin`);
+    if (
+      !metaPath.startsWith(ticketDir + path.sep) ||
+      !binPath.startsWith(ticketDir + path.sep)
+    ) {
+      throw new Error("Invalid attachment file path.");
+    }
+    return { ticketDir, metaPath, binPath };
+  };
+
+  // --- PERSISTENT PROFILE PHOTO FALLBACK STORAGE (.data/profile_photos) ---
+  const PROFILE_PHOTOS_BASE_DIR = path.resolve(process.cwd(), ".data", "profile_photos");
+  fs.mkdirSync(PROFILE_PHOTOS_BASE_DIR, { recursive: true });
+  const ALLOWED_PROFILE_PHOTO_MIMES = new Map<string, string>([
+    ["image/jpeg", "jpg"],
+    ["image/jpg", "jpg"],
+    ["image/png", "png"],
+    ["image/webp", "webp"],
+  ]);
+  const resolveProfilePhotoPaths = (uid: string, fileName: string) => {
+    const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, "");
+    const safeFile = fileName.replace(/[^a-zA-Z0-9._-]/g, "");
+    if (!safeUid || !safeFile) {
+      throw new Error("Invalid profile photo path.");
+    }
+    const userDir = path.resolve(PROFILE_PHOTOS_BASE_DIR, safeUid);
+    if (!userDir.startsWith(PROFILE_PHOTOS_BASE_DIR + path.sep)) {
+      throw new Error("Invalid profile photo directory.");
+    }
+    const filePath = path.resolve(userDir, safeFile);
+    const metaPath = path.resolve(userDir, `${safeFile}.meta.json`);
+    if (
+      !filePath.startsWith(userDir + path.sep) ||
+      !metaPath.startsWith(userDir + path.sep)
+    ) {
+      throw new Error("Invalid profile photo target path.");
+    }
+    return { userDir, filePath, metaPath, safeUid, safeFile };
+  };
 
   // --- PUBLIC AUTH ROUTES ---
   app.post("/api/auth/signup", authLimiter, async (req, res) => {
@@ -426,63 +545,214 @@ async function startServer() {
     console.warn("Firebase admin init notice:", err.message);
   }
 
-  // Firebase Admin Authentication Middleware
-  const verifyFirebaseAdmin = async (req: Request, res: Response, next: NextFunction) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: "Unauthorized: Missing Token" });
-    try {
-      let decodedToken: any = null;
-      try {
-        decodedToken = await admin.auth().verifyIdToken(token);
-      } catch (authErr: any) {
-        // Fallback: decode JWT payload if verifyIdToken fails without cloud credentials
-        try {
-          const parts = token.split('.');
-          if (parts.length === 3) {
-            decodedToken = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
-          }
-        } catch (_) {}
-      }
+  const CIPHER_ADMIN_EMAILS_SET = new Set([
+    "support@tavariwave.network",
+    "contact.cga.usa@gmail.com",
+    "tavariwavenetwork@gmail.com",
+    "unusualactivitiesteam@gmail.com",
+  ]);
+  const CIPHER_ADMIN_UID = "3yV3rfcUzob5v9ltfVcMw0PL6tQ2";
 
-      if (!decodedToken) {
-        return res.status(401).json({ error: "Unauthorized / Invalid Admin token" });
-      }
-
-      const email = (decodedToken.email || '').toLowerCase().trim();
-      const uid = decodedToken.uid || decodedToken.user_id || decodedToken.sub || '';
-
-      const isCipherEmail = [
-        'support@tavariwave.network',
-        'contact.cga.usa@gmail.com',
-        'tavariwavenetwork@gmail.com',
-        'unusualactivitiesteam@gmail.com'
-      ].includes(email);
-
-      let isCipherRole = false;
-      if (adminDb && uid) {
-        try {
-          const userSnap = await adminDb.collection('users').doc(uid).get();
-          if (userSnap.exists) {
-            const userData = userSnap.data();
-            if (userData && (userData.role === 'cipher' || userData.role === 'admin')) {
-              isCipherRole = true;
-            }
-          }
-        } catch (dbErr) {
-          // Do not crash auth if adminDb lacks server IAM credentials
-        }
-      }
-
-      if (uid === '3yV3rfcUzob5v9ltfVcMw0PL6tQ2' || isCipherEmail || isCipherRole) {
-        (req as any).firebaseUser = decodedToken;
-        next();
-      } else {
-        res.status(403).json({ error: "Forbidden: Not a Cipher admin" });
-      }
-    } catch (err: any) {
-      console.warn("Firebase admin auth notice:", err?.message || err);
-      res.status(401).json({ error: "Unauthorized / Invalid Admin token" });
+  const fromFirestoreRestValue = (field: any): any => {
+    if (!field || typeof field !== "object") return undefined;
+    if ("stringValue" in field) return field.stringValue;
+    if ("booleanValue" in field) return field.booleanValue;
+    if ("integerValue" in field) return Number(field.integerValue);
+    if ("doubleValue" in field) return Number(field.doubleValue);
+    if ("timestampValue" in field) return field.timestampValue;
+    if ("nullValue" in field) return null;
+    if ("arrayValue" in field) {
+      const vals = Array.isArray(field.arrayValue?.values) ? field.arrayValue.values : [];
+      return vals.map((v: any) => fromFirestoreRestValue(v));
     }
+    if ("mapValue" in field) {
+      const out: Record<string, any> = {};
+      const fields = field.mapValue?.fields || {};
+      for (const [k, v] of Object.entries(fields)) {
+        out[k] = fromFirestoreRestValue(v);
+      }
+      return out;
+    }
+    return undefined;
+  };
+
+  const fromFirestoreRestDoc = (docJson: any): Record<string, any> => {
+    const out: Record<string, any> = {};
+    const fields = docJson?.fields || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = fromFirestoreRestValue(v);
+    }
+    return out;
+  };
+
+  const fetchDocAdminOrRest = async (
+    collectionName: string,
+    docId: string,
+    idToken: string
+  ): Promise<Record<string, any> | null> => {
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection(collectionName).doc(docId).get();
+        if (snap.exists) {
+          return snap.data() || null;
+        }
+        return null;
+      } catch {
+        // Fallback to token-authenticated REST below
+      }
+    }
+    if (firebaseProjectId && idToken) {
+      try {
+        const baseDocUrl = `https://firestore.googleapis.com/v1/projects/${firebaseProjectId}/databases/${firebaseDatabaseId}/documents`;
+        const res = await fetch(
+          `${baseDocUrl}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`,
+          { headers: { Authorization: `Bearer ${idToken}` } }
+        );
+        if (res.ok) {
+          const json: any = await res.json();
+          return fromFirestoreRestDoc(json);
+        }
+      } catch {
+        // Ignore network errors
+      }
+    }
+    return null;
+  };
+
+  const normalizeServerAssignment = (
+    raw: Record<string, any> | null,
+    uid: string
+  ): AdminAssignmentRecord | null => {
+    if (!raw) return null;
+    const expiresAtMs =
+      typeof raw.expiresAtMs === "number"
+        ? raw.expiresAtMs
+        : resolveTimestampMs(raw.expiresAt);
+    return {
+      ...(raw as AdminAssignmentRecord),
+      uid: String(raw.uid || uid),
+      expiresAtMs: raw.isUnlimited === true ? null : expiresAtMs,
+    };
+  };
+
+  const resolveFirebaseAdminActor = async (
+    idToken: string
+  ): Promise<
+    | {
+        ok: true;
+        uid: string;
+        email: string;
+        isPrimaryCipher: boolean;
+        delegatedAdmin: AdminAssignmentRecord | null;
+        hasAdminAccess: boolean;
+        decodedToken: any;
+      }
+    | { ok: false; status: number; error: string }
+  > => {
+    let decodedToken: any = null;
+    try {
+      decodedToken = await admin.auth().verifyIdToken(idToken);
+    } catch {
+      return { ok: false, status: 401, error: "Unauthorized / Invalid Admin token" };
+    }
+
+    const email = String(decodedToken?.email || "").toLowerCase().trim();
+    const uid = String(decodedToken?.uid || decodedToken?.user_id || decodedToken?.sub || "").trim();
+    if (!uid) {
+      return { ok: false, status: 401, error: "Unauthorized: Missing authenticated UID" };
+    }
+
+    let isPrimaryCipher = uid === CIPHER_ADMIN_UID || CIPHER_ADMIN_EMAILS_SET.has(email);
+    const userDoc = await fetchDocAdminOrRest("users", uid, idToken);
+    if (!isPrimaryCipher && userDoc) {
+      const role = String(userDoc.role || "").toLowerCase();
+      if (role === "cipher") {
+        isPrimaryCipher = true;
+      }
+    }
+
+    if (isPrimaryCipher) {
+      return {
+        ok: true,
+        uid,
+        email,
+        isPrimaryCipher: true,
+        delegatedAdmin: null,
+        hasAdminAccess: true,
+        decodedToken,
+      };
+    }
+
+    const isAccountBlocked = Boolean(userDoc?.suspended) || Boolean(userDoc?.banned);
+    if (isAccountBlocked) {
+      return {
+        ok: true,
+        uid,
+        email,
+        isPrimaryCipher: false,
+        delegatedAdmin: null,
+        hasAdminAccess: false,
+        decodedToken,
+      };
+    }
+
+    const rawAssignment = await fetchDocAdminOrRest("admin_assignments", uid, idToken);
+    const delegatedAdmin = normalizeServerAssignment(rawAssignment, uid);
+    const hasAdminAccess = isDelegatedAdminActive(delegatedAdmin, Date.now());
+
+    return {
+      ok: true,
+      uid,
+      email,
+      isPrimaryCipher: false,
+      delegatedAdmin,
+      hasAdminAccess,
+      decodedToken,
+    };
+  };
+
+  // Firebase Admin Authentication Middleware (Primary OR active Delegated Admin)
+  const verifyFirebaseAdmin = async (req: Request, res: Response, next: NextFunction) => {
+    const token = req.headers.authorization?.split(' ')[1]?.trim();
+    if (!token) return res.status(401).json({ error: "Unauthorized: Missing Token" });
+
+    const actor = await resolveFirebaseAdminActor(token);
+    if (!("uid" in actor)) {
+      return res.status(actor.status).json({ error: actor.error });
+    }
+    if (!actor.hasAdminAccess) {
+      return res.status(403).json({ error: "Forbidden: Active admin authorization required" });
+    }
+    (req as any).firebaseUser = actor.decodedToken;
+    (req as any).adminActor = actor;
+    next();
+  };
+
+  const verifyAdminPermission = (moduleKey: AdminModuleKey, action: AdminAction = "view") => {
+    return async (req: Request, res: Response, next: NextFunction) => {
+      const token = req.headers.authorization?.split(' ')[1]?.trim();
+      if (!token) return res.status(401).json({ error: "Unauthorized: Missing Token" });
+
+      const actor = await resolveFirebaseAdminActor(token);
+      if (!("uid" in actor)) {
+        return res.status(actor.status).json({ error: actor.error });
+      }
+      const allowed = hasModulePermission(
+        {
+          isPrimaryCipher: actor.isPrimaryCipher,
+          delegatedAdmin: actor.delegatedAdmin,
+          nowMs: Date.now(),
+        },
+        moduleKey,
+        action
+      );
+      if (!allowed) {
+        return res.status(403).json({ error: `Forbidden: Missing ${moduleKey}:${action} permission` });
+      }
+      (req as any).firebaseUser = actor.decodedToken;
+      (req as any).adminActor = actor;
+      next();
+    };
   };
 
   // --- NEWSLETTER API ENDPOINTS ---
@@ -548,7 +818,44 @@ async function startServer() {
     }
   });
 
-  app.get("/api/admin/newsletter-subscribers", verifyFirebaseAdmin, async (req, res) => {
+  app.get("/api/admin/delegated/verify", async (req, res) => {
+    const token = req.headers.authorization?.split(' ')[1]?.trim();
+    if (!token) {
+      return res.status(401).json({ error: "Unauthorized: Missing Token" });
+    }
+    const actor = await resolveFirebaseAdminActor(token);
+    if (!("uid" in actor)) {
+      return res.status(actor.status).json({ error: actor.error });
+    }
+    const nowMs = Date.now();
+    const ctx = {
+      isPrimaryCipher: actor.isPrimaryCipher,
+      delegatedAdmin: actor.delegatedAdmin,
+      nowMs,
+    };
+    return res.json({
+      uid: actor.uid,
+      email: actor.email,
+      isPrimaryCipher: actor.isPrimaryCipher,
+      hasAdminAccess: actor.hasAdminAccess,
+      status: actor.isPrimaryCipher
+        ? "active"
+        : actor.delegatedAdmin?.status || "none",
+      isUnlimited: actor.isPrimaryCipher
+        ? true
+        : Boolean(actor.delegatedAdmin?.isUnlimited),
+      expiresAtMs: actor.isPrimaryCipher
+        ? null
+        : actor.delegatedAdmin?.expiresAtMs ?? null,
+      allowedModules: getAllowedAdminModules(ctx),
+      supportScope: actor.isPrimaryCipher
+        ? "all"
+        : actor.delegatedAdmin?.supportScope || "none",
+      serverTimeMs: nowMs,
+    });
+  });
+
+  app.get("/api/admin/newsletter-subscribers", verifyAdminPermission("cnewsletter", "view"), async (req, res) => {
     try {
       const token = req.headers.authorization?.split(' ')[1];
       let list: any[] = [];
@@ -667,13 +974,381 @@ async function startServer() {
     }
   });
 
-  // --- GLOBAL ERROR HANDLER ---
-  app.use((err: any, req: Request, res: Response, next: NextFunction) => {
-    console.error(`[Aura Error] ${req.method} ${req.url}:`, err);
-    res.status(err.status || 500).json({ 
-      error: "Critical system error", 
-      message: process.env.NODE_ENV === 'development' ? err.message : undefined 
-    });
+  const extractFirestoreFieldVal = (field: any): any => {
+    return fromFirestoreRestValue(field);
+  };
+
+  const verifySupportAttachmentActor = async (
+    ticketId: string,
+    idToken: string,
+    requiredAdminAction: AdminAction = "edit"
+  ): Promise<
+    | { ok: true; uid: string; email: string; isCipher: boolean; ticketOwnerUid: string; ticketBlocked: boolean }
+    | { ok: false; status: number; error: string }
+  > => {
+    const actor = await resolveFirebaseAdminActor(idToken);
+    if (!("uid" in actor)) {
+      return { ok: false, status: actor.status, error: actor.error };
+    }
+
+    const { uid, email } = actor;
+    const isAdminForTicket = canAccessSupportTicket(
+      {
+        isPrimaryCipher: actor.isPrimaryCipher,
+        delegatedAdmin: actor.delegatedAdmin,
+        nowMs: Date.now(),
+      },
+      ticketId,
+      requiredAdminAction
+    );
+
+    let ticketData: Record<string, any> | null = null;
+    let ticketMissing = false;
+
+    if (adminDb) {
+      try {
+        const ticketSnap = await adminDb.collection("support_tickets").doc(ticketId).get();
+        if (!ticketSnap.exists) {
+          ticketMissing = true;
+        } else {
+          ticketData = ticketSnap.data() || null;
+        }
+      } catch {
+        ticketData = null;
+      }
+    }
+
+    if (!ticketData && !ticketMissing && firebaseProjectId) {
+      try {
+        const baseDocUrl = `https://firestore.googleapis.com/v1/projects/${firebaseProjectId}/databases/${firebaseDatabaseId}/documents`;
+        const tRes = await fetch(`${baseDocUrl}/support_tickets/${encodeURIComponent(ticketId)}`, {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (tRes.status === 404) {
+          ticketMissing = true;
+        } else if (tRes.ok) {
+          const tJson: any = await tRes.json();
+          const f = tJson?.fields || {};
+          ticketData = {
+            userId: extractFirestoreFieldVal(f.userId),
+            status: extractFirestoreFieldVal(f.status),
+            isArchived: extractFirestoreFieldVal(f.isArchived),
+            isDeleted: extractFirestoreFieldVal(f.isDeleted),
+          };
+        } else if (tRes.status === 403) {
+          return { ok: false, status: 403, error: "You do not have permission to access this conversation." };
+        }
+      } catch {
+        // Handled below
+      }
+    }
+
+    if (ticketMissing || !ticketData) {
+      return { ok: false, status: 404, error: "Support conversation was not found." };
+    }
+
+    const ticketOwnerUid = String(ticketData.userId || "").trim();
+    if (!isAdminForTicket && ticketOwnerUid !== uid) {
+      return { ok: false, status: 403, error: "You do not have permission to access files in this conversation." };
+    }
+
+    const status = String(ticketData.status || "").toLowerCase();
+    const ticketBlocked =
+      status === "closed" ||
+      status === "archived" ||
+      status === "deleted" ||
+      ticketData.isArchived === true ||
+      ticketData.isDeleted === true;
+
+    return { ok: true, uid, email, isCipher: isAdminForTicket, ticketOwnerUid, ticketBlocked };
+  };
+
+  app.post(
+    "/api/support/attachments/upload",
+    express.raw({ type: "*/*", limit: "11mb" }),
+    async (req, res) => {
+      try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith("Bearer ")) {
+          return res.status(401).json({ error: "Unauthorized: Missing authentication token." });
+        }
+        const token = authHeader.slice(7).trim();
+        const ticketId = String(req.headers["x-ticket-id"] || "").trim();
+        const rawMessageId = String(req.headers["x-message-id"] || "").trim();
+        const rawMime = String(req.headers["x-mime-type"] || req.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+
+        if (!SAFE_SUPPORT_ID_RE.test(ticketId)) {
+          return res.status(400).json({ error: "Invalid support ticket identifier." });
+        }
+        if (!ALLOWED_ATTACHMENT_MIMES.has(mimeType)) {
+          return res.status(415).json({
+            error: "Unsupported file type. Allowed formats: JPG, PNG, WebP, GIF, PDF, TXT, DOC, or DOCX.",
+          });
+        }
+
+        const actor = await verifySupportAttachmentActor(ticketId, token);
+        if (!("uid" in actor)) {
+          return res.status(actor.status).json({ error: actor.error });
+        }
+        if (actor.ticketBlocked) {
+          return res.status(403).json({
+            error: "Uploads are disabled because this support conversation is closed or archived.",
+          });
+        }
+
+        const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (bodyBuf.length === 0) {
+          return res.status(400).json({ error: "Uploaded file is empty." });
+        }
+        if (bodyBuf.length > 10 * 1024 * 1024) {
+          return res.status(413).json({ error: "Uploaded file exceeds the 10 MB size limit." });
+        }
+        if (!validateAttachmentBinarySignature(mimeType, bodyBuf)) {
+          return res.status(415).json({
+            error: "Uploaded file content does not match the declared file format.",
+          });
+        }
+
+        let decodedFileName = "attachment";
+        try {
+          decodedFileName = decodeURIComponent(String(req.headers["x-file-name"] || "attachment"));
+        } catch {
+          decodedFileName = String(req.headers["x-file-name"] || "attachment");
+        }
+        const safeExt = ALLOWED_ATTACHMENT_MIMES.get(mimeType) || "bin";
+        const safeFileName = `${decodedFileName
+          .replace(/\.[^/.]+$/, "")
+          .replace(/[^a-zA-Z0-9._-]+/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .slice(0, 64) || "support_attachment"}.${safeExt}`;
+
+        const messagePart = SAFE_SUPPORT_ID_RE.test(rawMessageId)
+          ? rawMessageId
+          : `msg_${Date.now()}`;
+        const attachmentId = `att_${crypto.randomBytes(12).toString("hex")}`;
+        const downloadToken = crypto.randomBytes(24).toString("hex");
+        const { ticketDir, metaPath, binPath } = resolveAttachmentPaths(ticketId, attachmentId);
+
+        fs.mkdirSync(ticketDir, { recursive: true });
+        fs.writeFileSync(binPath, bodyBuf);
+
+        const uploadedAtMs = Date.now();
+        const storagePath = `support_attachments/${ticketId}/${messagePart}_${safeFileName}`;
+        const metaRecord = {
+          attachmentId,
+          ticketId,
+          messageId: messagePart,
+          senderId: actor.uid,
+          fileName: safeFileName,
+          mimeType,
+          fileSize: bodyBuf.length,
+          storagePath,
+          downloadToken,
+          uploadedAtMs,
+        };
+        fs.writeFileSync(metaPath, JSON.stringify(metaRecord), "utf8");
+
+        const url = `/api/support/attachments/${encodeURIComponent(ticketId)}/${encodeURIComponent(attachmentId)}?token=${encodeURIComponent(downloadToken)}`;
+
+        return res.json({
+          attachmentId,
+          ticketId,
+          senderId: actor.uid,
+          storagePath,
+          url,
+          fileName: safeFileName,
+          mimeType,
+          fileSize: bodyBuf.length,
+          uploadedAtMs,
+          uploadStatus: "uploaded",
+        });
+      } catch (err: any) {
+        console.error("[Support Attachment Upload Error]:", err?.message || err);
+        return res.status(500).json({
+          error: "Failed to save attachment. Please try again.",
+        });
+      }
+    }
+  );
+
+  app.get("/api/support/attachments/:ticketId/:attachmentId", async (req, res) => {
+    try {
+      const ticketId = String(req.params.ticketId || "").trim();
+      const attachmentId = String(req.params.attachmentId || "").trim();
+      if (!SAFE_SUPPORT_ID_RE.test(ticketId) || !SAFE_SUPPORT_ID_RE.test(attachmentId)) {
+        return res.status(400).json({ error: "Invalid attachment identifier." });
+      }
+
+      const { metaPath, binPath } = resolveAttachmentPaths(ticketId, attachmentId);
+      if (!fs.existsSync(metaPath) || !fs.existsSync(binPath)) {
+        return res.status(404).json({ error: "Attachment not found." });
+      }
+
+      const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+      const suppliedToken = String(req.query.token || "").trim();
+      let authorized = false;
+
+      if (
+        suppliedToken &&
+        typeof meta.downloadToken === "string" &&
+        suppliedToken.length === meta.downloadToken.length
+      ) {
+        authorized = crypto.timingSafeEqual(
+          Buffer.from(suppliedToken, "utf8"),
+          Buffer.from(meta.downloadToken, "utf8")
+        );
+      }
+
+      if (!authorized) {
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith("Bearer ")) {
+          const actor = await verifySupportAttachmentActor(ticketId, authHeader.slice(7).trim(), "view");
+          if ("uid" in actor) {
+            authorized = true;
+          }
+        }
+      }
+
+      if (!authorized) {
+        return res.status(403).json({ error: "Forbidden: Invalid attachment access token." });
+      }
+
+      const mimeType = String(meta.mimeType || "application/octet-stream");
+      const isInlineSafe = mimeType.startsWith("image/") || mimeType === "application/pdf";
+      const fileName = String(meta.fileName || "attachment").replace(/["\r\n]/g, "");
+
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, max-age=86400");
+      res.setHeader(
+        "Content-Disposition",
+        `${isInlineSafe ? "inline" : "attachment"}; filename="${fileName}"`
+      );
+      return fs.createReadStream(binPath).pipe(res);
+    } catch (err: any) {
+      console.error("[Support Attachment Fetch Error]:", err?.message || err);
+      return res.status(500).json({ error: "Unable to load attachment." });
+    }
+  });
+
+  // --- PROFILE PHOTO BINARY STORAGE ROUTES (FALLBACK WHEN CLIENT BUCKET RULES REJECT) ---
+  app.post(
+    "/api/profile/photo/upload",
+    express.raw({ type: "*/*", limit: "6mb" }),
+    async (req, res) => {
+      try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith("Bearer ")) {
+          return res.status(401).json({ error: "Unauthorized: Missing authentication token." });
+        }
+        const actor = await resolveFirebaseAdminActor(authHeader.slice(7).trim());
+        if (!("uid" in actor)) {
+          return res.status(actor.status).json({ error: actor.error });
+        }
+
+        const rawMime = String(req.headers["x-mime-type"] || req.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+        if (!ALLOWED_PROFILE_PHOTO_MIMES.has(mimeType)) {
+          return res.status(415).json({
+            error: "Unsupported image format. Please upload JPG, JPEG, PNG, or WEBP.",
+          });
+        }
+
+        const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (bodyBuf.length === 0) {
+          return res.status(400).json({ error: "Uploaded image file is empty." });
+        }
+        if (bodyBuf.length > 5 * 1024 * 1024) {
+          return res.status(413).json({ error: "Profile image exceeds the 5 MB size limit." });
+        }
+        if (!validateAttachmentBinarySignature(mimeType, bodyBuf)) {
+          return res.status(415).json({
+            error: "Uploaded file content does not match the declared image format.",
+          });
+        }
+
+        const ext = ALLOWED_PROFILE_PHOTO_MIMES.get(mimeType) || "jpg";
+        const fileName = `avatar_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${ext}`;
+        const { userDir, filePath, metaPath, safeUid, safeFile } = resolveProfilePhotoPaths(
+          actor.uid,
+          fileName
+        );
+        fs.mkdirSync(userDir, { recursive: true });
+        fs.writeFileSync(filePath, bodyBuf);
+        fs.writeFileSync(
+          metaPath,
+          JSON.stringify({ mimeType, fileSize: bodyBuf.length, uploadedAtMs: Date.now() }),
+          "utf8"
+        );
+
+        const url = `/api/profile/photo/${encodeURIComponent(safeUid)}/${encodeURIComponent(safeFile)}`;
+        return res.json({
+          url,
+          storagePath: `server_profile_photos/${safeUid}/${safeFile}`,
+          mimeType,
+          fileSize: bodyBuf.length,
+        });
+      } catch (err: any) {
+        console.error("[Profile Photo Upload Error]:", err?.message || err);
+        return res.status(500).json({ error: "Failed to save profile photo." });
+      }
+    }
+  );
+
+  app.get("/api/profile/photo/:uid/:fileName", (req, res) => {
+    try {
+      const { filePath, metaPath } = resolveProfilePhotoPaths(
+        String(req.params.uid || ""),
+        String(req.params.fileName || "")
+      );
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: "Profile photo not found." });
+      }
+      let mimeType = "image/jpeg";
+      if (fs.existsSync(metaPath)) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+          if (typeof meta?.mimeType === "string") mimeType = meta.mimeType;
+        } catch {}
+      }
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "public, max-age=31536000");
+      return fs.createReadStream(filePath).pipe(res);
+    } catch {
+      return res.status(404).json({ error: "Profile photo not found." });
+    }
+  });
+
+  app.delete("/api/profile/photo", async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized." });
+      }
+      const actor = await resolveFirebaseAdminActor(authHeader.slice(7).trim());
+      if (!("uid" in actor)) {
+        return res.status(actor.status).json({ error: actor.error });
+      }
+
+      const rawPath = String(req.body?.storagePath || req.body?.photoUrl || "").trim();
+      const match = rawPath.match(/\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9._-]+)$/);
+      if (match && match[1] === actor.uid) {
+        const { filePath, metaPath } = resolveProfilePhotoPaths(actor.uid, match[2]);
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+      }
+      return res.json({ deleted: true });
+    } catch {
+      return res.json({ deleted: false });
+    }
   });
 
   // API health
@@ -751,6 +1426,18 @@ async function startServer() {
         message: err?.message || "Unable to reconcile support sessions",
       });
     }
+  });
+
+  // --- GLOBAL ERROR HANDLER ---
+  app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
+    console.error(`[Aura Error] ${req.method} ${req.url}:`, err);
+    if (err?.type === "entity.too.large") {
+      return res.status(413).json({ error: "Uploaded file exceeds the 10 MB maximum limit." });
+    }
+    res.status(err.status || 500).json({
+      error: "Critical system error",
+      message: process.env.NODE_ENV === "development" ? err.message : undefined,
+    });
   });
 
   if (adminDb) {

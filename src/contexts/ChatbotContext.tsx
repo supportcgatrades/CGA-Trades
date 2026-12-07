@@ -52,11 +52,15 @@ import {
   SupportMessageType,
   validateSupportMessageText,
 } from '../utils/firestoreSupportUtils';
-import { buildBankTransferRequestMessage } from '../services/paymentRouting';
 import {
-  prepareReadableSupportImage,
+  buildBankTransferRequestMessage,
+  resolveInvestmentPlanByAmount,
+} from '../services/paymentRouting';
+import {
+  prepareSupportAttachmentFile,
   uploadSupportAttachmentToStorage,
 } from '../services/supportImageService';
+import { generateSupportChatId } from '../utils/supportChatId';
 
 export type SupportSenderType = 'user' | 'ai' | 'admin' | 'system';
 export type SupportHandlingMode = 'ai' | 'queued' | 'human';
@@ -176,6 +180,7 @@ export interface SupportConversationTicket {
   deletedAtMs?: number;
   deletedBy?: string;
   hasAttachments?: boolean;
+  chatId?: string;
   created_at?: any;
   updated_at?: any;
 }
@@ -299,6 +304,10 @@ function getSessionHandledKey(uid: string): string {
 
 function getSessionDelayKey(uid: string): string {
   return `cga_cb_session_delay_${uid}`;
+}
+
+function getLastClosedAtKey(uidOrGuest: string): string {
+  return `cga_chatbot_last_closed_at_${uidOrGuest}`;
 }
 
 export function buildCombinedQueueNotificationText(position: number | null): string {
@@ -538,6 +547,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const lastAuthUidRef = useRef<string | null>(null);
   const sessionHandledUidsRef = useRef<Set<string>>(new Set());
   const sessionDelayByUidRef = useRef<Map<string, number>>(new Map());
+  const prevIsOpenRef = useRef<boolean>(isOpen);
 
   useEffect(() => {
     if (location.pathname !== '/support-chat') {
@@ -630,9 +640,111 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const lastMatchedContextRef = useRef<Record<string, ConversationContextState>>({});
   const isAuthenticatedUser = Boolean(user?.uid);
 
+  const recordChatbotLeaveTimestamp = useCallback(
+    (forceOverwrite: boolean = true) => {
+      const key = getLastClosedAtKey(user?.uid || 'guest');
+      try {
+        if (!forceOverwrite && localStorage.getItem(key)) {
+          return;
+        }
+        localStorage.setItem(key, String(Date.now()));
+      } catch {}
+    },
+    [user?.uid]
+  );
+
+  const checkAndApplyHourExpiryOnReturn = useCallback(
+    (uid?: string | null, clearActiveTimerIfShortWindow: boolean = false): boolean => {
+      const key = getLastClosedAtKey(uid || 'guest');
+      try {
+        const rawClosed = localStorage.getItem(key);
+        const closedAt = rawClosed ? Number(rawClosed) : 0;
+        if (!Number.isFinite(closedAt) || closedAt <= 0) {
+          return false;
+        }
+        const elapsed = Date.now() - closedAt;
+        if (elapsed >= ONE_HOUR_MS) {
+          localStorage.removeItem(key);
+          if (uid) {
+            isDraftNewChatRef.current = true;
+            manualHistorySelectionRef.current = null;
+            localStorage.removeItem(`cga_active_chat_ticket_${uid}`);
+            setActiveTicketId(null);
+            setAuthMessages([]);
+          } else {
+            const wasQueued = sessionStorage.getItem(GUEST_QUEUED_KEY) === 'true';
+            if (!wasQueued) {
+              setGuestMessages([]);
+              sessionStorage.removeItem(GUEST_MESSAGES_KEY);
+            }
+          }
+          setArchivedClosureView(null);
+          setWelcomeSessionNonce((n) => n + 1);
+          return true;
+        }
+        if (clearActiveTimerIfShortWindow) {
+          localStorage.removeItem(key);
+        }
+      } catch {}
+      return false;
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (prevIsOpenRef.current && !isOpen) {
+      recordChatbotLeaveTimestamp(true);
+    } else if (!prevIsOpenRef.current && isOpen) {
+      checkAndApplyHourExpiryOnReturn(user?.uid, true);
+    }
+    prevIsOpenRef.current = isOpen;
+  }, [isOpen, user?.uid, recordChatbotLeaveTimestamp, checkAndApplyHourExpiryOnReturn]);
+
+  useEffect(() => {
+    checkAndApplyHourExpiryOnReturn(user?.uid, isOpen);
+  }, [user?.uid, isOpen, checkAndApplyHourExpiryOnReturn]);
+
+  useEffect(() => {
+    const handleLeaveOrHide = () => {
+      recordChatbotLeaveTimestamp(isOpen);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        recordChatbotLeaveTimestamp(isOpen);
+      } else if (document.visibilityState === 'visible' && isOpen) {
+        checkAndApplyHourExpiryOnReturn(user?.uid, true);
+      }
+    };
+
+    window.addEventListener('pagehide', handleLeaveOrHide);
+    window.addEventListener('beforeunload', handleLeaveOrHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', handleLeaveOrHide);
+      window.removeEventListener('beforeunload', handleLeaveOrHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isOpen, user?.uid, recordChatbotLeaveTimestamp, checkAndApplyHourExpiryOnReturn]);
+
   const activeTicket = useMemo(
     () => ticketHistory.find((t) => t.id === activeTicketId) || null,
     [ticketHistory, activeTicketId]
+  );
+
+  const findExistingLiveSupportTicket = useCallback(
+    (excludeTicketId?: string | null): SupportConversationTicket | undefined =>
+      ticketHistory.find(
+        (t) =>
+          (!excludeTicketId || t.id !== excludeTicketId) &&
+          !isTicketDeleted(t) &&
+          !isTicketClosedOrExpired(t) &&
+          t.isArchived !== true &&
+          (t.status === 'queued' ||
+            t.status === 'assigned' ||
+            t.handlingMode === 'queued' ||
+            t.handlingMode === 'human')
+      ),
+    [ticketHistory]
   );
 
   useEffect(() => {
@@ -915,7 +1027,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     };
 
     reconcileSessions();
-    const timer = setInterval(reconcileSessions, 60 * 1000);
+    const timer = setInterval(reconcileSessions, 20 * 1000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -1331,16 +1443,18 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         fullName.toLowerCase().replace(/[^a-z0-9]+/g, '') ||
         'cga_user';
       const country =
-        profile?.country || profile?.countryName || profile?.countryCode || 'Global';
+        profile?.country || profile?.countryName || profile?.countryCode || '';
+      const chatId = generateSupportChatId();
 
       const ticketDoc = sanitizeFirestoreData<Record<string, any>>({
+        chatId,
         userId: user.uid,
         publicId: profile?.public_id || profile?.publicId || '',
         name: fullName,
         username,
         email: profile?.email || user.email || '',
         phone: profile?.phone || '',
-        country,
+        country: country || 'Not Specified',
         subject: params.subject,
         message: validateSupportMessageText(params.initialMessage, 4000),
         category: params.category || 'general',
@@ -1503,6 +1617,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         updated_at: serverTimestamp(),
         hasAttachments: msg.attachment ? true : undefined,
         lastCustomerActivityAtMs: msg.senderType === 'user' ? nowMs : undefined,
+        inactivityWarningSent: msg.senderType === 'user' ? false : undefined,
         inactivityWarningSentAtMs: msg.senderType === 'user' ? null : undefined,
         inactivityWarningSentForActivityMs: msg.senderType === 'user' ? null : undefined,
         unreadForAdmin:
@@ -1626,6 +1741,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         await setDoc(
           doc(db, 'support_tickets', ticketId),
           sanitizeFirestoreData({
+            chatId: generateSupportChatId(),
             userId: guestUid,
             publicId: guestUid,
             name: cleanName,
@@ -1882,6 +1998,13 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       );
 
       if (!isAlreadyAssigned && detectHumanAgentIntent(customerText)) {
+        const existingOtherLive = findExistingLiveSupportTicket(ticketId);
+        if (existingOtherLive) {
+          isDraftNewChatRef.current = false;
+          manualHistorySelectionRef.current = existingOtherLive.id;
+          setActiveTicketId(existingOtherLive.id);
+          return;
+        }
         await performAuthenticatedHandover(ticketId, 'live_support');
         return;
       }
@@ -1902,6 +2025,13 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!isAlreadyAssigned && match.requestHumanAgent) {
+        const existingOtherLive = findExistingLiveSupportTicket(ticketId);
+        if (existingOtherLive) {
+          isDraftNewChatRef.current = false;
+          manualHistorySelectionRef.current = existingOtherLive.id;
+          setActiveTicketId(existingOtherLive.id);
+          return;
+        }
         await performAuthenticatedHandover(ticketId, match.topicCategory || 'live_support');
         return;
       }
@@ -1979,6 +2109,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       fetchFreshTicketControl,
       cancelPendingVirtualAssistant,
       performAuthenticatedHandover,
+      findExistingLiveSupportTicket,
       resolveAutomatedSupportReply,
       appendAuthenticatedMessage,
       recordUnansweredQuestion,
@@ -2160,6 +2291,32 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           : activeTicket;
 
         if (!targetTicket && !resolvedTicketId) {
+          if (detectHumanAgentIntent(text)) {
+            const existingLiveTicket = findExistingLiveSupportTicket();
+            if (existingLiveTicket) {
+              isDraftNewChatRef.current = false;
+              manualHistorySelectionRef.current = existingLiveTicket.id;
+              setActiveTicketId(existingLiveTicket.id);
+              if (
+                existingLiveTicket.status === 'assigned' &&
+                existingLiveTicket.handlingMode === 'human' &&
+                existingLiveTicket.assignedAgentUid
+              ) {
+                const senderName =
+                  profile?.name || user.displayName || profile?.username || 'Customer';
+                await appendAuthenticatedMessage(existingLiveTicket.id, {
+                  senderType: 'user',
+                  senderName,
+                  text,
+                  markUnreadForAdmin: true,
+                  clearCustomerTyping: true,
+                });
+              }
+              setIsSending(false);
+              return;
+            }
+          }
+
           isDraftNewChatRef.current = false;
           const newId = await createAuthenticatedTicket({
             subject: text.length > 60 ? `${text.slice(0, 57)}...` : text,
@@ -2271,6 +2428,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       recordUnansweredQuestion,
       createAuthenticatedTicket,
       appendAuthenticatedMessage,
+      findExistingLiveSupportTicket,
       queueGuestTicketInChat,
       scheduleAuthenticatedVirtualAssistantReply,
     ]
@@ -2312,6 +2470,26 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             clientTimestamp: Date.now(),
           },
         ]);
+        return;
+      }
+
+      const existingLiveTicket = findExistingLiveSupportTicket();
+      if (existingLiveTicket) {
+        isDraftNewChatRef.current = false;
+        manualHistorySelectionRef.current = existingLiveTicket.id;
+        setActiveTicketId(existingLiveTicket.id);
+        if (
+          existingLiveTicket.status === 'assigned' &&
+          existingLiveTicket.handlingMode === 'human' &&
+          reasonNote?.trim()
+        ) {
+          await appendAuthenticatedMessage(existingLiveTicket.id, {
+            senderType: 'user',
+            senderName: profile?.name || user.displayName || 'Customer',
+            text: reasonNote.trim(),
+            markUnreadForAdmin: true,
+          }).catch(() => {});
+        }
         return;
       }
 
@@ -2367,6 +2545,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       profile,
       activeTicket,
       queueStatus,
+      findExistingLiveSupportTicket,
       createAuthenticatedTicket,
       appendAuthenticatedMessage,
       performAuthenticatedHandover,
@@ -2378,12 +2557,12 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       if (isUploadingImage || isSending || isWaitingForAgent) return false;
       if (!user?.uid) {
         setChatError(
-          'Please sign in to your CGA account to upload payment receipts or image attachments.'
+          'Please sign in to your CGA account to upload payment receipts or file attachments.'
         );
         return false;
       }
       if (activeTicket && isTicketClosedOrExpired(activeTicket)) {
-        setChatError('This support conversation is closed. Start a new conversation to upload images.');
+        setChatError('This support conversation is closed. Start a new conversation to upload attachments.');
         return false;
       }
 
@@ -2393,7 +2572,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
       let preparedPreviewUrl: string | null = null;
       try {
-        const prepared = await prepareReadableSupportImage(file);
+        const prepared = await prepareSupportAttachmentFile(file);
         preparedPreviewUrl = prepared.previewUrl;
         setUploadProgress(15);
 
@@ -2401,9 +2580,15 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         if (!targetTicketId) {
           isDraftNewChatRef.current = false;
           targetTicketId = await createAuthenticatedTicket({
-            subject: 'Customer Support Image Attachment',
+            subject:
+              prepared.messageType === 'image'
+                ? 'Customer Support Image Attachment'
+                : 'Customer Support Document Attachment',
             initialMessage:
-              caption?.trim() || `Shared image attachment: ${prepared.fileName}`,
+              caption?.trim() ||
+              (prepared.messageType === 'image'
+                ? `Shared image attachment: ${prepared.fileName}`
+                : `Shared document attachment: ${prepared.fileName}`),
             category: 'general',
             source: 'chatbot',
             handlingMode: 'ai',
@@ -2411,7 +2596,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           });
         }
 
-        const msgId = makeClientId('img');
+        const msgId = makeClientId(prepared.messageType === 'image' ? 'img' : 'doc');
         const attachment = await uploadSupportAttachmentToStorage({
           ticketId: targetTicketId,
           messageId: msgId,
@@ -2424,14 +2609,17 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         const senderName =
           profile?.name || user.displayName || profile?.username || 'Customer';
         const cleanCaption =
-          caption?.trim() || `Sent image attachment: ${attachment.fileName}`;
+          caption?.trim() ||
+          (prepared.messageType === 'image'
+            ? `Sent image attachment: ${attachment.fileName}`
+            : `Sent document attachment: ${attachment.fileName}`);
 
         await appendAuthenticatedMessage(targetTicketId, {
           idOverride: msgId,
           senderType: 'user',
           senderName,
           text: cleanCaption,
-          messageType: 'image',
+          messageType: prepared.messageType,
           attachment,
           metadata: {
             hasAttachment: true,
@@ -2446,7 +2634,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         return true;
       } catch (err: any) {
         setChatError(
-          err?.message || 'Failed to upload your image attachment. Please try again.'
+          err?.message || 'Failed to upload your attachment. Please try again.'
         );
         return false;
       } finally {
@@ -2634,13 +2822,18 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       const country =
         profile?.country || profile?.countryName || profile?.countryCode || '';
 
+      const resolvedPlanName =
+        input.flowType === 'invest'
+          ? resolveInvestmentPlanByAmount(input.amountUsd, input.planName)
+          : input.planName || 'Account Funding';
+
       const paymentContext: BankTransferPaymentContext = {
         fullName,
         username: username || 'Not Assigned',
         email,
         phone,
         country: country || 'Not Specified',
-        planName: input.planName || (input.flowType === 'fund' ? 'Account Funding' : 'Investment Plan'),
+        planName: resolvedPlanName,
         amountUsd: Number(input.amountUsd) || 0,
         currency: input.currency || 'USD',
         transactionReference: input.transactionReference || '',
@@ -2651,6 +2844,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         profile,
         user,
         planName: paymentContext.planName,
+        flowType: input.flowType,
         fullName,
         username,
         publicUserId: profile?.public_id || profile?.publicId || '',
@@ -2699,10 +2893,13 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       setIsSending(true);
       setIsHandoverConnecting(true);
       try {
-        const confirmationText = `INVESTMENT ACCOUNT REQUEST received for $${paymentContext.amountUsd.toLocaleString()} (${paymentContext.planName}). Your request has been placed directly in the live CGA Support queue. A support agent will reply shortly with official bank transfer details. Submitting this request or uploading a payment receipt does not automatically activate an investment — once payment is completed, upload your receipt here or submit your Transaction ID for verification.`;
+        const confirmationText =
+          input.flowType === 'invest'
+            ? `INVESTMENT ACCOUNT REQUEST received for $${paymentContext.amountUsd.toLocaleString()} (${paymentContext.planName} Plan). Your request has been placed directly in the live CGA Support queue. A support agent will reply shortly with official bank transfer details. Submitting this request or uploading a payment receipt does not automatically activate an investment — once payment is completed, upload your receipt here or submit your Transaction ID for verification.`
+            : `ACCOUNT FUNDING REQUEST received for $${paymentContext.amountUsd.toLocaleString()} (${paymentContext.planName}). Your request has been placed directly in the live CGA Support queue. A support agent will reply shortly with official bank transfer details. Once payment is completed, upload your receipt here or submit your Transaction ID for verification.`;
 
         await createAuthenticatedTicket({
-          subject: 'INVESTMENT ACCOUNT REQUEST',
+          subject: input.flowType === 'invest' ? 'INVESTMENT ACCOUNT REQUEST' : 'ACCOUNT FUNDING REQUEST',
           initialMessage,
           category: 'bank_transfer_request',
           source: 'bank_transfer_chatbot',
@@ -3064,6 +3261,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    checkAndApplyHourExpiryOnReturn(user?.uid, true);
     setShowHomeIntroPopup(false);
     markSessionHandled(popupSessionKey);
     if (user?.uid) {
@@ -3073,10 +3271,18 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     if (location.pathname !== '/support-chat') {
       navigate('/support-chat');
     }
-  }, [location.pathname, navigate, user?.uid, popupSessionKey, markSessionHandled]);
+  }, [
+    location.pathname,
+    navigate,
+    user?.uid,
+    popupSessionKey,
+    markSessionHandled,
+    checkAndApplyHourExpiryOnReturn,
+  ]);
 
   const closeChat = useCallback(() => {
     if (location.pathname !== '/support-chat' || isClosing) return;
+    recordChatbotLeaveTimestamp(true);
     if (autoOpenTimerRef.current) {
       clearTimeout(autoOpenTimerRef.current);
       autoOpenTimerRef.current = null;
@@ -3116,7 +3322,15 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       setIsClosing(false);
       navigate(target);
     }, 290);
-  }, [location.pathname, isClosing, navigate, user?.uid, popupSessionKey, markSessionHandled]);
+  }, [
+    location.pathname,
+    isClosing,
+    navigate,
+    user?.uid,
+    popupSessionKey,
+    markSessionHandled,
+    recordChatbotLeaveTimestamp,
+  ]);
 
   const toggleChat = useCallback(() => {
     if (location.pathname === '/support-chat') {

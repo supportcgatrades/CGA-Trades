@@ -26,7 +26,8 @@ import {
   LayoutDashboard,
   ArrowRightLeft,
   Sparkles,
-  Globe
+  Globe,
+  Trash2
 } from 'lucide-react';
 import { useAuth, handleFirestoreError, OperationType } from '../contexts/AuthContext';
 import { useMode } from '../contexts/ModeContext';
@@ -34,49 +35,21 @@ import { cn } from '../lib/utils';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 import { useUI } from '../contexts/UIContext';
-import { db, storage } from '../lib/firebase';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { db } from '../lib/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 import { AnimatePresence } from 'motion/react';
 import { normalizePhoneNumber } from '../utils/phone';
 import { getAccountCountryName } from '../services/paymentRouting';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
+import {
+  uploadProfilePhoto,
+  deleteStoredProfilePhoto,
+  dataUrlToProfilePhotoFile,
+  validateProfilePhotoFile,
+} from '../services/profilePhotoUploadService';
 import GoogleProfileCompletion from './GoogleProfileCompletion';
 import PremiumLoader from './PremiumLoader';
-
-const compressImage = (dataUrl: string, maxWidth = 400, maxHeight = 400): Promise<string> => {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.src = dataUrl;
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      let width = img.width;
-      let height = img.height;
-
-      if (width > height) {
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        }
-      } else {
-        if (height > maxHeight) {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
-      }
-
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx?.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/jpeg', 0.7));
-    };
-    img.onerror = () => {
-      resolve(dataUrl);
-    };
-  });
-};
 
 export default function Profile() {
   const { user, profile, loading, logout } = useAuth();
@@ -97,6 +70,8 @@ export default function Profile() {
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editPhotoURL, setEditPhotoURL] = useState('');
+  const [editPhotoStoragePath, setEditPhotoStoragePath] = useState('');
+  const [editPhotoRemoved, setEditPhotoRemoved] = useState(false);
   const [showWarningModal, setShowWarningModal] = useState(false);
 
   // Single authoritative completion mode flag initialized once profile is verified/loaded.
@@ -119,6 +94,8 @@ export default function Profile() {
       setEditName(profile.name || '');
       setEditPhone(profile.phone || '');
       setEditPhotoURL(resolvedProfilePhoto || '');
+      setEditPhotoStoragePath(profile.photoStoragePath || '');
+      setEditPhotoRemoved(profile.photo_removed === true);
     }
   }, [profile, resolvedProfilePhoto]);
 
@@ -163,7 +140,10 @@ export default function Profile() {
         name: editName,
         phone: normalizedPhone,
         photoURL: editPhotoURL,
-        profile_edited: true
+        photoStoragePath: editPhotoStoragePath,
+        photo_removed: editPhotoRemoved,
+        profile_edited: true,
+        updated_at: new Date().toISOString(),
       });
       setIsEditing(false);
       toast.success("Profile updated successfully and locked permanently.");
@@ -206,12 +186,21 @@ export default function Profile() {
     { id: 'f10', url: 'https://api.dicebear.com/7.x/notionists/svg?seed=Maya' },
   ];
 
-  const updatePhotoURL = async (url: string) => {
+  const persistProfilePhotoUpdate = async (
+    url: string,
+    storagePath: string = '',
+    photoRemoved: boolean = false,
+    successMessage: string = 'Profile photo updated successfully!'
+  ) => {
     if (!profile?.uid) return;
-    
+    const previousStoragePath = profile?.photoStoragePath || editPhotoStoragePath || '';
+    const previousPhotoUrl = resolvedProfilePhoto || '';
+
     if (isEditing) {
       setEditPhotoURL(url);
-      toast.success("Profile photo preview updated!");
+      setEditPhotoStoragePath(storagePath);
+      setEditPhotoRemoved(photoRemoved);
+      toast.success(successMessage);
       setShowPhotoModal(false);
       return;
     }
@@ -219,12 +208,28 @@ export default function Profile() {
     setIsUploading(true);
     try {
       const userRef = doc(db, 'users', profile.uid);
-      await updateDoc(userRef, { photoURL: url });
-      toast.success("Profile photo updated successfully!");
+      await updateDoc(userRef, {
+        photoURL: url,
+        photoStoragePath: storagePath,
+        photo_removed: photoRemoved,
+        updated_at: new Date().toISOString(),
+      });
+
+      if (previousStoragePath && previousStoragePath !== storagePath) {
+        void deleteStoredProfilePhoto(profile.uid, previousStoragePath, previousPhotoUrl);
+      } else if (photoRemoved && previousPhotoUrl) {
+        void deleteStoredProfilePhoto(profile.uid, previousStoragePath, previousPhotoUrl);
+      }
+
+      setAvatarLoadError(false);
+      setEditPhotoURL(url);
+      setEditPhotoStoragePath(storagePath);
+      setEditPhotoRemoved(photoRemoved);
+      toast.success(successMessage);
       setShowPhotoModal(false);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error updating photo:", error);
-      toast.error("Failed to update profile photo.");
+      toast.error(error?.message || "Failed to update profile photo.");
       try {
         handleFirestoreError(error, OperationType.UPDATE, `users/${profile.uid}`);
       } catch (err) {
@@ -235,34 +240,75 @@ export default function Profile() {
     }
   };
 
+  const updatePhotoURL = async (url: string) => {
+    await persistProfilePhotoUpdate(url, '', false, 'Profile photo updated successfully!');
+  };
+
+  const handleDeleteProfilePhoto = async () => {
+    if (!profile?.uid || isUploading) return;
+    const previousStoragePath = isEditing
+      ? editPhotoStoragePath || profile?.photoStoragePath || ''
+      : profile?.photoStoragePath || '';
+    const previousPhotoUrl = isEditing
+      ? editPhotoURL || resolvedProfilePhoto || ''
+      : resolvedProfilePhoto || '';
+
+    setIsUploading(true);
+    try {
+      await deleteStoredProfilePhoto(profile.uid, previousStoragePath, previousPhotoUrl);
+      if (isEditing) {
+        setEditPhotoURL('');
+        setEditPhotoStoragePath('');
+        setEditPhotoRemoved(true);
+        toast.success('Profile photo removed. Save changes to finalize.');
+        setShowPhotoModal(false);
+      } else {
+        const userRef = doc(db, 'users', profile.uid);
+        await updateDoc(userRef, {
+          photoURL: '',
+          photoStoragePath: '',
+          photo_removed: true,
+          updated_at: new Date().toISOString(),
+        });
+        setEditPhotoURL('');
+        setEditPhotoStoragePath('');
+        setEditPhotoRemoved(true);
+        setAvatarLoadError(false);
+        toast.success('Profile photo deleted.');
+        setShowPhotoModal(false);
+      }
+    } catch (error: any) {
+      console.error('Error deleting profile photo:', error);
+      toast.error(error?.message || 'Failed to delete profile photo.');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !profile?.uid) return;
 
-    if (!file.type.startsWith('image/')) {
-      toast.error("Please select an image file.");
+    const validation = validateProfilePhotoFile(file);
+    if (!validation.valid) {
+      toast.error(validation.error || 'Please choose a JPG, JPEG, PNG, or WEBP image.');
       return;
     }
 
     setIsUploading(true);
     try {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        try {
-          const rawDataUrl = reader.result as string;
-          const compressedDataUrl = await compressImage(rawDataUrl);
-          await updatePhotoURL(compressedDataUrl);
-        } catch (err) {
-          console.error("Error processing file:", err);
-          toast.error("Failed to process image.");
-        } finally {
-          setIsUploading(false);
-        }
-      };
-      reader.readAsDataURL(file);
-    } catch (error) {
-      console.error("Error uploading file:", error);
-      toast.error("Failed to upload image.");
+      const uploaded = await uploadProfilePhoto(profile.uid, file);
+      await persistProfilePhotoUpdate(
+        uploaded.downloadURL,
+        uploaded.storagePath,
+        false,
+        'Profile photo uploaded and saved!'
+      );
+    } catch (error: any) {
+      console.error("Error uploading profile image:", error);
+      toast.error(error?.message || "Failed to upload profile photo.");
+    } finally {
       setIsUploading(false);
     }
   };
@@ -298,7 +344,7 @@ export default function Profile() {
     const ctx = canvas.getContext('2d');
     ctx?.drawImage(video, 0, 0);
     
-    const dataUrl = canvas.toDataURL('image/jpeg');
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
     setCapturedImage(dataUrl);
     stopCamera();
   };
@@ -308,12 +354,18 @@ export default function Profile() {
     
     setIsUploading(true);
     try {
-      const compressedDataUrl = await compressImage(capturedImage);
-      await updatePhotoURL(compressedDataUrl);
+      const photoFile = await dataUrlToProfilePhotoFile(capturedImage);
+      const uploaded = await uploadProfilePhoto(profile.uid, photoFile);
+      await persistProfilePhotoUpdate(
+        uploaded.downloadURL,
+        uploaded.storagePath,
+        false,
+        'Camera photo uploaded and saved!'
+      );
       setCapturedImage(null);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error saving captured photo:", error);
-      toast.error("Failed to save photo.");
+      toast.error(error?.message || "Failed to save captured photo.");
     } finally {
       setIsUploading(false);
     }
@@ -793,7 +845,7 @@ export default function Profile() {
                 {isUploading ? (
                   <div className="flex flex-col items-center justify-center py-12 space-y-4">
                     <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-                    <p className="text-xs font-black text-slate-500 dark:text-aura-muted uppercase tracking-widest">Processing Node...</p>
+                    <p className="text-xs font-black text-slate-500 dark:text-aura-muted uppercase tracking-widest">Uploading Profile Photo...</p>
                   </div>
                 ) : photoMode === 'options' ? (
                   <div className="grid grid-cols-1 gap-4">
@@ -832,14 +884,32 @@ export default function Profile() {
                       </div>
                       <div>
                         <h4 className="text-sm font-bold text-slate-900 dark:text-white">Upload Photo</h4>
-                        <p className="text-[10px] text-slate-500 dark:text-aura-muted uppercase tracking-widest mt-1">Choose from your files</p>
+                        <p className="text-[10px] text-slate-500 dark:text-aura-muted uppercase tracking-widest mt-1">JPG, JPEG, PNG, or WEBP (Max 10 MB)</p>
                       </div>
                     </button>
+
+                    {Boolean(isEditing ? editPhotoURL : resolvedProfilePhoto) && (
+                      <button
+                        type="button"
+                        onClick={handleDeleteProfilePhoto}
+                        data-testid="delete-profile-photo-btn"
+                        className="flex items-center gap-4 p-5 bg-red-500/5 hover:bg-red-500/10 border border-red-500/20 rounded-2xl transition-all text-left cursor-pointer"
+                      >
+                        <div className="w-12 h-12 bg-red-500/10 rounded-xl flex items-center justify-center text-red-500">
+                          <Trash2 size={22} />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-red-600 dark:text-red-400">Remove Photo</h4>
+                          <p className="text-[10px] text-slate-500 dark:text-aura-muted uppercase tracking-widest mt-1">Delete current photo and restore default avatar</p>
+                        </div>
+                      </button>
+                    )}
+
                     <input 
                       type="file" 
                       ref={fileInputRef} 
                       className="hidden" 
-                      accept="image/*"
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                       onChange={handleFileUpload}
                     />
                   </div>

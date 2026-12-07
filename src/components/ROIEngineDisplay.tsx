@@ -503,25 +503,9 @@ export const ROIEngineStats = React.memo(
     );
 
     const renderProgressTrack = (compact = false) => (
-      <div className={cn('relative z-10 w-full pt-4', compact ? 'mt-0.5' : '-mt-0.5')}>
-        <div
-          className="absolute top-0 z-20 pointer-events-none select-none transition-all duration-500 ease-out"
-          style={{
-            left: `${clampedProgress}%`,
-            transform: `translateX(-${clampedProgress}%)`,
-          }}
-        >
-          <span
-            data-testid="roi-progress-tip-label"
-            className={cn(
-              'text-[10.5px] font-mono font-black tabular-nums leading-none whitespace-nowrap',
-              isLight ? 'text-[#008a39]' : 'text-emerald-300'
-            )}
-          >
-            {clampedProgress.toFixed(1)}%
-          </span>
-        </div>
-
+      <div
+        className={cn('relative z-10 w-full', compact ? 'mt-1 pb-0.5' : 'mt-0.5 pb-0.5')}
+      >
         <div
           className={cn(
             'h-1.5 rounded-full w-full overflow-visible relative',
@@ -541,6 +525,38 @@ export const ROIEngineStats = React.memo(
                 )}
               />
             )}
+          </div>
+        </div>
+
+        {/* Tip-aligned arrow + percentage indicator directly below the progress bar */}
+        <div className="relative w-full h-5 mt-1 pointer-events-none select-none">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'absolute top-0 w-0 h-0 border-l-[4px] border-r-[4px] border-b-[5px] border-l-transparent border-r-transparent transition-all duration-500 ease-out',
+              isLight ? 'border-b-[#009e42]' : 'border-b-emerald-400'
+            )}
+            style={{
+              left: `clamp(4px, ${clampedProgress}%, calc(100% - 4px))`,
+              transform: 'translateX(-50%)',
+            }}
+          />
+          <div
+            className="absolute top-[6px] transition-all duration-500 ease-out"
+            style={{
+              left: `${clampedProgress}%`,
+              transform: `translateX(-${clampedProgress}%)`,
+            }}
+          >
+            <span
+              data-testid="roi-progress-tip-label"
+              className={cn(
+                'block text-[10.5px] font-mono font-black tabular-nums leading-none whitespace-nowrap',
+                isLight ? 'text-[#008a39]' : 'text-emerald-300'
+              )}
+            >
+              {clampedProgress.toFixed(1)}%
+            </span>
           </div>
         </div>
       </div>
@@ -769,22 +785,6 @@ export const ROIEngineStats = React.memo(
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {activeStatusBadge}
-              <button
-                type="button"
-                aria-expanded={!isCollapsed}
-                aria-label={isCollapsed ? 'Expand Live Trading card' : 'Collapse Live Trading card'}
-                data-testid="trading-card-collapse-toggle"
-                onClick={handleToggleCollapse}
-                className={cn(
-                  'w-7 h-7 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0',
-                  isLight
-                    ? 'bg-slate-100/90 hover:bg-slate-200/90 border-slate-200 text-slate-600'
-                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
-                )}
-                title={isCollapsed ? 'Expand card' : 'Collapse card'}
-              >
-                {isCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-              </button>
             </div>
           </div>
 
@@ -1049,6 +1049,54 @@ export const ROIEngineStats = React.memo(
               </div>
             </div>
           )}
+
+          {/* Bottom-Center Horizontal Dash Expand/Collapse Control */}
+          <div className="flex justify-center pt-0.5 -mb-1 relative z-10">
+            <button
+              type="button"
+              aria-expanded={!isCollapsed}
+              aria-label={isCollapsed ? 'Expand Live Trading card' : 'Collapse Live Trading card'}
+              data-testid="trading-card-collapse-toggle"
+              onClick={handleToggleCollapse}
+              title={isCollapsed ? 'Expand card' : 'Collapse card'}
+              className={cn(
+                'group/handle inline-flex flex-col items-center justify-center gap-0.5 px-8 py-1.5 min-h-[26px] rounded-full cursor-pointer transition-colors focus:outline-none touch-manipulation',
+                isLight ? 'hover:bg-slate-100/80 active:bg-slate-200/70' : 'hover:bg-white/[0.04] active:bg-white/[0.08]'
+              )}
+            >
+              <span
+                className={cn(
+                  'w-9 h-[3.5px] rounded-full transition-all duration-200',
+                  isLight
+                    ? 'bg-slate-300 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
+                    : 'bg-white/25 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
+                )}
+              />
+              {isCollapsed ? (
+                <ChevronDown
+                  size={10}
+                  strokeWidth={2.5}
+                  className={cn(
+                    'transition-colors -mt-0.5',
+                    isLight
+                      ? 'text-slate-400 group-hover/handle:text-[#009e42]'
+                      : 'text-zinc-500 group-hover/handle:text-emerald-400'
+                  )}
+                />
+              ) : (
+                <ChevronUp
+                  size={10}
+                  strokeWidth={2.5}
+                  className={cn(
+                    'transition-colors -mt-0.5',
+                    isLight
+                      ? 'text-slate-400 group-hover/handle:text-[#009e42]'
+                      : 'text-zinc-500 group-hover/handle:text-emerald-400'
+                  )}
+                />
+              )}
+            </button>
+          </div>
         </div>
       </div>
     );

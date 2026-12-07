@@ -10,6 +10,9 @@
         "username": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "photoStoragePath": { "type": "string" },
+        "photo_removed": { "type": "boolean" },
         "country": { "type": "string" },
         "countryName": { "type": "string" },
         "country_code": { "type": "string" },
@@ -129,6 +132,7 @@
         "username": { "type": "string" },
         "name": { "type": "string" },
         "userId": { "type": "string" },
+        "chatId": { "type": "string" },
         "publicId": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
@@ -204,7 +208,7 @@
         "senderType": { "type": "string", "enum": ["user", "ai", "admin", "system"] },
         "senderName": { "type": "string" },
         "senderUid": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["text", "image"] },
+        "messageType": { "type": "string", "enum": ["text", "image", "file"] },
         "attachment": { "type": "object" },
         "text": { "type": "string" },
         "topicCategory": { "type": "string" },
@@ -740,6 +744,74 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["enabled", "inactivityTimeoutMinutes", "warningLeadMinutes"]
+    },
+    "AdminAssignment": {
+      "title": "Delegated Admin Assignment",
+      "description": "Primary-admin-controlled delegated administrative assignment, scoped permissions, support scope, and expiration rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "username": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "expired", "deactivated", "terminated"] },
+        "fullAccess": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "supportScope": { "type": "string", "enum": ["none", "all", "selected"] },
+        "allowedSupportTicketIds": { "type": "array", "items": { "type": "string" } },
+        "durationPreset": { "type": "string", "enum": ["3h", "24h", "48h", "1w", "1m", "custom", "unlimited"] },
+        "durationLabel": { "type": "string" },
+        "isUnlimited": { "type": "boolean" },
+        "assignedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "sessionVersion": { "type": "number" },
+        "assignedByUid": { "type": "string" },
+        "assignedByEmail": { "type": "string" }
+      },
+      "required": ["uid", "userEmail", "userName", "status", "fullAccess", "supportScope", "durationPreset", "isUnlimited", "sessionVersion"]
+    },
+    "AdminSession": {
+      "title": "Delegated Admin Session",
+      "description": "Live session state for delegated admin users entering the /cipher Admin Control Panel.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "sessionVersion": { "type": "number" },
+        "state": { "type": "string", "enum": ["active", "ended", "terminated"] },
+        "startedAtMs": { "type": "number" },
+        "lastSeenAtMs": { "type": "number" }
+      },
+      "required": ["uid", "sessionId", "sessionVersion", "state"]
+    },
+    "AdminAccessAuditLog": {
+      "title": "Admin Access Audit Log",
+      "description": "Immutable audit log for delegated admin assignment, permission changes, extensions, and session termination.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["id", "targetUid", "actorUid", "actorEmail", "action", "createdAtMs"]
+    },
+    "DailyCheckIn": {
+      "title": "Daily Check-In Claim",
+      "description": "Idempotent per-day check-in ledger record keyed by {uid}_{YYYY-MM-DD}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "pointsAwarded": { "type": "number" },
+        "streakAfterClaim": { "type": "number" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dateKey", "pointsAwarded", "claimedAt"]
     }
   },
   "firestore": {
@@ -870,6 +942,22 @@
     "/securities_audit_logs/{id}": {
       "schema": "SecuritiesAuditLog",
       "description": "Securities audit trail and status change events."
+    },
+    "/admin_assignments/{uid}": {
+      "schema": "AdminAssignment",
+      "description": "Delegated administrative assignments and granular permissions keyed by user UID."
+    },
+    "/admin_sessions/{uid}": {
+      "schema": "AdminSession",
+      "description": "Live session heartbeats and termination tracking for delegated admins."
+    },
+    "/admin_access_logs/{id}": {
+      "schema": "AdminAccessAuditLog",
+      "description": "Immutable audit trail for Administration Portal actions."
+    },
+    "/daily_check_ins/{claimId}": {
+      "schema": "DailyCheckIn",
+      "description": "Unique daily attendance claims keyed by {uid}_{YYYY-MM-DD}."
     }
   }
 }

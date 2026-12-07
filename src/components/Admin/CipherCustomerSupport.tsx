@@ -9,10 +9,13 @@ import {
   Bot,
   Building2,
   Camera,
+  Check,
   CheckCircle,
   ChevronDown,
   Clock,
+  Copy,
   Database,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -63,17 +66,24 @@ import { toast } from 'sonner';
 import { auth, db, storage } from '../../lib/firebase';
 import { useTheme } from '../../contexts/ThemeContext';
 import { isConversationAiEnabled } from '../../contexts/ChatbotContext';
+import { resolveInvestmentPlanByAmount } from '../../services/paymentRouting';
 import { cn } from '../../lib/utils';
 import {
   buildSupportMessageDoc,
   sanitizeFirestoreData,
 } from '../../utils/firestoreSupportUtils';
 import {
+  doesTicketMatchSearchQuery,
+  formatSupportChatId,
+} from '../../utils/supportChatId';
+import {
+  formatAttachmentByteSize,
+  isImageMimeType,
   prepareAgentProfileDataUrl,
   PreparedAgentAvatarData,
-  prepareReadableSupportImage,
+  prepareSupportAttachmentFile,
   uploadSupportAttachmentToStorage,
-  validateSupportImageFile,
+  validateSupportAttachmentFile,
 } from '../../services/supportImageService';
 import {
   DEFAULT_SUPPORT_AGENT_PROFILES,
@@ -180,6 +190,11 @@ interface CipherCustomerSupportProps {
   adminUid?: string;
   initialSubTab?: SupportDeskTab;
   initialSubTabNonce?: number;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  canManage?: boolean;
+  canAccessTicket?: (ticketId: string) => boolean;
 }
 
 function toMs(val: any): number {
@@ -601,9 +616,22 @@ export default function CipherCustomerSupport({
   adminUid,
   initialSubTab,
   initialSubTabNonce,
+  canCreate = true,
+  canEdit = true,
+  canDelete = true,
+  canManage = true,
+  canAccessTicket,
 }: CipherCustomerSupportProps) {
   const { effectiveTheme } = useTheme();
   const isLight = effectiveTheme === 'light';
+  const canCreateSupport = canCreate || canManage;
+  const canEditSupport = canEdit || canManage;
+  const canDeleteSupport = canDelete || canManage;
+  const canModifySupport = canCreateSupport || canEditSupport || canManage;
+  const checkTicketAllowed = useMemo(
+    () => canAccessTicket || (() => true),
+    [canAccessTicket]
+  );
   const [activeTab, setActiveTab] = useState<SupportDeskTab>(initialSubTab || 'live_support');
   const [pendingDeleteTicket, setPendingDeleteTicket] = useState<any | null>(null);
   const [isDeletingTicket, setIsDeletingTicket] = useState(false);
@@ -637,6 +665,7 @@ export default function CipherCustomerSupport({
   } | null>(null);
 
   // --- ARCHIVE FILTER & INACTIVITY CONFIG STATES ---
+  const [copiedChatId, setCopiedChatId] = useState<string | null>(null);
   const [archiveSearch, setArchiveSearch] = useState('');
   const [archiveDateFilter, setArchiveDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
   const [archiveAgentFilter, setArchiveAgentFilter] = useState<string>('all');
@@ -646,7 +675,7 @@ export default function CipherCustomerSupport({
   const [archiveHasImagesOnly, setArchiveHasImagesOnly] = useState(false);
   const [archiveReasonFilter, setArchiveReasonFilter] = useState<string>('all');
   const [inactivityTimeoutMinutes, setInactivityTimeoutMinutes] = useState<number>(5);
-  const [inactivityWarningLeadMinutes, setInactivityWarningLeadMinutes] = useState<number>(10);
+  const [inactivityWarningLeadMinutes, setInactivityWarningLeadMinutes] = useState<number>(5);
   const [inactivityAutoEnabled, setInactivityAutoEnabled] = useState<boolean>(true);
   const [isSavingInactivityConfig, setIsSavingInactivityConfig] = useState<boolean>(false);
 
@@ -746,8 +775,15 @@ export default function CipherCustomerSupport({
 
   const liveTicket = useMemo(() => {
     if (!selectedSupportTicket) return null;
+    if (!checkTicketAllowed(selectedSupportTicket.id)) return null;
     return supportTickets.find((t) => t.id === selectedSupportTicket.id) || selectedSupportTicket;
-  }, [supportTickets, selectedSupportTicket]);
+  }, [supportTickets, selectedSupportTicket, checkTicketAllowed]);
+
+  useEffect(() => {
+    if (selectedSupportTicket?.id && !checkTicketAllowed(selectedSupportTicket.id)) {
+      setSelectedSupportTicket(null);
+    }
+  }, [selectedSupportTicket?.id, checkTicketAllowed, setSelectedSupportTicket]);
 
   const managedAgentsList = useMemo<SupportAgentProfile[]>(() => {
     if (supportAgents.length > 0) return supportAgents;
@@ -825,9 +861,11 @@ export default function CipherCustomerSupport({
 
   // Recover any assigned human ticket whose approval greeting hasn't finished yet
   useEffect(() => {
+    if (!canEditSupport) return;
     for (const ticket of supportTickets) {
       if (
         ticket?.id &&
+        checkTicketAllowed(ticket.id) &&
         ticket.status === 'assigned' &&
         ticket.handlingMode === 'human' &&
         Number(ticket.assignmentApprovalSeq || 0) > Number(ticket.greetingSentForSeq || 0)
@@ -848,7 +886,7 @@ export default function CipherCustomerSupport({
         });
       }
     }
-  }, [supportTickets, adminUid]);
+  }, [supportTickets, adminUid, canEditSupport, checkTicketAllowed]);
 
   // Subscribe to Knowledge Base, Unanswered Questions, and Welcome Questions
   useEffect(() => {
@@ -984,19 +1022,19 @@ export default function CipherCustomerSupport({
       (snap) => {
         if (!snap.exists()) return;
         const d = snap.data() as any;
-        const isV2 = Number(d.sequenceVersion || 0) >= 2;
-        if (isV2) {
+        const isV3 = Number(d.sequenceVersion || 0) >= 3;
+        if (isV3) {
           const rawReminder = d.inactivityTimeoutMinutes ?? d.reminderDelayMinutes ?? 5;
           if (typeof rawReminder === 'number' && Number.isFinite(rawReminder)) {
             setInactivityTimeoutMinutes(Math.max(1, Math.min(60, Math.round(rawReminder))));
           }
-          const rawCloseAfter = d.closeAfterReminderMinutes ?? d.warningLeadMinutes ?? 10;
+          const rawCloseAfter = d.closeAfterReminderMinutes ?? d.warningLeadMinutes ?? 5;
           if (typeof rawCloseAfter === 'number' && Number.isFinite(rawCloseAfter)) {
             setInactivityWarningLeadMinutes(Math.max(1, Math.min(120, Math.round(rawCloseAfter))));
           }
         } else {
           setInactivityTimeoutMinutes(5);
-          setInactivityWarningLeadMinutes(10);
+          setInactivityWarningLeadMinutes(5);
         }
         const rawEnabled = d.enabled ?? d.autoArchiveEnabled;
         if (typeof rawEnabled === 'boolean') {
@@ -1048,6 +1086,7 @@ export default function CipherCustomerSupport({
 
   // Automatically initialize Firestore KB with migrated CGA knowledge once if unseeded
   useEffect(() => {
+    if (!canModifySupport) return;
     if (!kbLoaded || kbMetaSeeded === null || autoSeedTriggeredRef.current) return;
     if (kbMetaSeeded === true || kbEntries.length > 0) {
       if (kbEntries.length > 0 && kbMetaSeeded === false) {
@@ -1108,6 +1147,7 @@ export default function CipherCustomerSupport({
 
   // Automatically initialize Firestore KB Categories once if unseeded
   useEffect(() => {
+    if (!canModifySupport) return;
     if (!categoriesLoaded || categoriesMetaSeeded === null || autoSeedCategoriesTriggeredRef.current) return;
     if (categoriesMetaSeeded === true || kbCategoryDocs.length > 0) {
       if (kbCategoryDocs.length > 0 && categoriesMetaSeeded === false) {
@@ -1164,6 +1204,7 @@ export default function CipherCustomerSupport({
 
   // Automatically initialize Firestore Support Agent profiles once if unseeded
   useEffect(() => {
+    if (!canModifySupport) return;
     if (!agentsLoaded || agentsMetaSeeded === null || autoSeedAgentsTriggeredRef.current) return;
     if (agentsMetaSeeded === true || supportAgents.length > 0) {
       if (supportAgents.length > 0 && agentsMetaSeeded === false) {
@@ -1215,6 +1256,7 @@ export default function CipherCustomerSupport({
 
   // Automatically initialize Firestore Welcome Questions once if unseeded
   useEffect(() => {
+    if (!canModifySupport) return;
     if (!welcomeLoaded || welcomeMetaSeeded === null || autoSeedWelcomeTriggeredRef.current) return;
     if (welcomeMetaSeeded === true || welcomeDocs.length > 0) {
       if (welcomeDocs.length > 0 && welcomeMetaSeeded === false) {
@@ -1271,6 +1313,7 @@ export default function CipherCustomerSupport({
 
   // Automatically consolidate equivalent open Unanswered Questions in Firestore
   useEffect(() => {
+    if (!canModifySupport) return;
     if (consolidateUqInFlightRef.current || unansweredList.length < 2) return;
 
     const openItems = unansweredList.filter((item) => {
@@ -1382,7 +1425,7 @@ export default function CipherCustomerSupport({
     };
 
     triggerReconcile();
-    const timer = setInterval(triggerReconcile, 60 * 1000);
+    const timer = setInterval(triggerReconcile, 20 * 1000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -1582,41 +1625,46 @@ export default function CipherCustomerSupport({
   ]);
 
   const sortedTickets = useMemo(() => {
-    return [...supportTickets].sort((a, b) => {
-      const aTime = Math.max(toMs(a.updated_at), toMs(a.created_at));
-      const bTime = Math.max(toMs(b.updated_at), toMs(b.created_at));
-      return bTime - aTime;
-    });
-  }, [supportTickets]);
+    return supportTickets
+      .filter((t) => checkTicketAllowed(t.id))
+      .sort((a, b) => {
+        const aTime = Math.max(toMs(a.updated_at), toMs(a.created_at));
+        const bTime = Math.max(toMs(b.updated_at), toMs(b.created_at));
+        return bTime - aTime;
+      });
+  }, [supportTickets, checkTicketAllowed]);
 
-  const activeTickets = useMemo(() => {
+  const nonDeletedTickets = useMemo(() => {
     return sortedTickets.filter(
-      (t) =>
-        t.status !== 'archived' &&
-        t.isArchived !== true &&
-        t.status !== 'deleted' &&
-        t.isDeleted !== true
+      (t) => t.status !== 'deleted' && t.isDeleted !== true
     );
   }, [sortedTickets]);
 
+  const activeTickets = useMemo(() => {
+    return nonDeletedTickets.filter(
+      (t) =>
+        t.status !== 'archived' &&
+        t.isArchived !== true
+    );
+  }, [nonDeletedTickets]);
+
   const archivedTickets = useMemo(() => {
-    return sortedTickets
+    return nonDeletedTickets
       .filter(
         (t) =>
-          (t.status === 'archived' || t.isArchived === true) &&
-          t.status !== 'deleted' &&
-          t.isDeleted !== true
+          t.status === 'archived' || t.isArchived === true
       )
       .sort((a, b) => {
         const aTime = Math.max(toMs(a.archivedAt), Number(a.archivedAtMs || 0), toMs(a.updated_at), toMs(a.created_at));
         const bTime = Math.max(toMs(b.archivedAt), Number(b.archivedAtMs || 0), toMs(b.updated_at), toMs(b.created_at));
         return bTime - aTime;
       });
-  }, [sortedTickets]);
+  }, [nonDeletedTickets]);
 
   const filteredTickets = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return activeTickets.filter((t) => {
+    const trimmedSearch = searchQuery.trim();
+    const sourceList = trimmedSearch ? nonDeletedTickets : activeTickets;
+    return sourceList.filter((t) => {
       const isBank = Boolean(t.bankTransferRequest || t.category === 'bank_transfer_request');
       const awaitingAdmin =
         t.lastSenderType === 'user' || t.awaitingPaymentVerification === true;
@@ -1644,29 +1692,10 @@ export default function CipherCustomerSupport({
       if (filter === 'pending' && t.status !== 'pending') return false;
       if (filter === 'resolved' && t.status !== 'resolved' && t.status !== 'closed') return false;
 
-      if (!q) return true;
-      const hay = [
-        t.id,
-        t.publicId,
-        t.name,
-        t.guestName,
-        t.username,
-        t.email,
-        t.guestEmail,
-        t.country,
-        t.subject,
-        t.message,
-        t.lastMessage,
-        t.assignedAgentName,
-        t.paymentContext?.planName,
-        t.paymentContext?.transactionReference,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+      if (!trimmedSearch) return true;
+      return doesTicketMatchSearchQuery(t, trimmedSearch);
     });
-  }, [activeTickets, filter, searchQuery]);
+  }, [activeTickets, nonDeletedTickets, filter, searchQuery]);
 
   const archiveAgentOptions = useMemo(() => {
     const names = new Set<string>();
@@ -1678,7 +1707,7 @@ export default function CipherCustomerSupport({
   }, [archivedTickets]);
 
   const filteredArchivedTickets = useMemo(() => {
-    const q = archiveSearch.trim().toLowerCase();
+    const trimmedArchiveSearch = archiveSearch.trim();
     const nowMs = Date.now();
     return archivedTickets.filter((t) => {
       const isBank = Boolean(t.bankTransferRequest || t.category === 'bank_transfer_request');
@@ -1714,27 +1743,8 @@ export default function CipherCustomerSupport({
         if (archivedAtMs < cutoffMs) return false;
       }
 
-      if (!q) return true;
-      const hay = [
-        t.id,
-        t.publicId,
-        t.name,
-        t.guestName,
-        t.username,
-        t.email,
-        t.guestEmail,
-        t.country,
-        t.subject,
-        t.message,
-        t.lastMessage,
-        t.assignedAgentName,
-        t.archivedByName,
-        t.resolutionReason,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+      if (!trimmedArchiveSearch) return true;
+      return doesTicketMatchSearchQuery(t, trimmedArchiveSearch);
     });
   }, [
     archivedTickets,
@@ -1822,6 +1832,9 @@ export default function CipherCustomerSupport({
   ]);
 
   const displayedTickets = useMemo(() => {
+    if (searchQuery.trim().length > 0) {
+      return filteredTickets;
+    }
     if (activeTab === 'live_support') {
       return filteredTickets.filter(
         (t) =>
@@ -1834,7 +1847,7 @@ export default function CipherCustomerSupport({
       );
     }
     return filteredTickets;
-  }, [filteredTickets, activeTab]);
+  }, [filteredTickets, activeTab, searchQuery]);
 
   const filteredKbEntries = useMemo(() => {
     const q = kbSearch.trim().toLowerCase();
@@ -1993,7 +2006,7 @@ export default function CipherCustomerSupport({
         localStorage.setItem('seen_support_ticket_ids', JSON.stringify(updated));
       } catch {}
     }
-    if (ticket.unreadForAdmin) {
+    if (ticket.unreadForAdmin && canEditSupport) {
       updateDoc(doc(db, 'support_tickets', ticket.id), { unreadForAdmin: false }).catch(() => {});
     }
   };
@@ -2006,6 +2019,10 @@ export default function CipherCustomerSupport({
 
   const handleToggleAiAssistant = async (ticket: any) => {
     if (!ticket?.id || isTogglingVa) return;
+    if (!canEditSupport) {
+      toast.error('You do not have permission to modify support conversations.');
+      return;
+    }
     const currentlyEnabled = isConversationAiEnabled(ticket);
     const nextEnabled = !currentlyEnabled;
     setIsTogglingVa(true);
@@ -2049,6 +2066,10 @@ export default function CipherCustomerSupport({
 
   const handleApproveAndAssign = async (ticket: any) => {
     if (!ticket?.id || isAssigningAgent) return;
+    if (!canEditSupport) {
+      toast.error('You do not have permission to assign support agents.');
+      return;
+    }
 
     const chosenAgent = resolvedSelectedAgentName;
     if (!isValidSupportAgentName(chosenAgent)) {
@@ -2143,6 +2164,10 @@ export default function CipherCustomerSupport({
     nextHandlingMode?: 'ai' | 'human',
     systemNote?: string
   ) => {
+    if (!canEditSupport) {
+      toast.error('You do not have permission to update ticket status.');
+      return;
+    }
     try {
       const nowMs = Date.now();
       const payload: Record<string, any> = {
@@ -2202,6 +2227,10 @@ export default function CipherCustomerSupport({
 
   const handleInitiateResolution = async (ticket: any) => {
     if (!ticket?.id || ticket.status === 'archived' || ticket.isArchived === true) return;
+    if (!canEditSupport) {
+      toast.error('You do not have permission to resolve tickets.');
+      return;
+    }
     const activeAgentName = resolveActiveAdminAgentIdentity(ticket);
     const nowMs = Date.now();
     try {
@@ -2262,6 +2291,10 @@ export default function CipherCustomerSupport({
 
   const handleManualArchiveTicket = async (ticket: any) => {
     if (!ticket?.id) return;
+    if (!canEditSupport) {
+      toast.error('You do not have permission to archive tickets.');
+      return;
+    }
     const activeAgentName = resolveActiveAdminAgentIdentity(ticket);
     const nowMs = Date.now();
     try {
@@ -2310,6 +2343,10 @@ export default function CipherCustomerSupport({
 
   const handleReopenArchivedConversation = async (ticket: any) => {
     if (!ticket?.id) return;
+    if (!canEditSupport) {
+      toast.error('You do not have permission to reopen tickets.');
+      return;
+    }
     const activeAgentName = resolveActiveAdminAgentIdentity(ticket);
     const hasAgent = isValidSupportAgentName(ticket.assignedAgentName);
     try {
@@ -2349,6 +2386,10 @@ export default function CipherCustomerSupport({
 
   const handleTogglePaymentVerification = async (ticket: any) => {
     if (!ticket?.id) return;
+    if (!canEditSupport) {
+      toast.error('You do not have permission to update payment checks.');
+      return;
+    }
     const nextVal = !Boolean(ticket.awaitingPaymentVerification);
     try {
       await updateDoc(doc(db, 'support_tickets', ticket.id), {
@@ -2368,6 +2409,11 @@ export default function CipherCustomerSupport({
   const handleConfirmDeleteTicket = async () => {
     const target = pendingDeleteTicket;
     if (!target?.id || isDeletingTicket) return;
+    if (!canDeleteSupport) {
+      toast.error('You do not have permission to delete conversations.');
+      setPendingDeleteTicket(null);
+      return;
+    }
     setIsDeletingTicket(true);
     const nowMs = Date.now();
     try {
@@ -2416,6 +2462,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleSendHoldingReply = async (ticket: any) => {
+    if (!canEditSupport) {
+      toast.error('You do not have permission to reply to support conversations.');
+      return;
+    }
     if (
       !ticket?.id ||
       ticket.status === 'archived' ||
@@ -2503,20 +2553,40 @@ export default function CipherCustomerSupport({
     }
   };
 
+  const handleCopyChatId = async (chatId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const clean = String(chatId || '').trim();
+    if (!clean) return;
+    try {
+      await navigator.clipboard.writeText(clean);
+      setCopiedChatId(clean);
+      toast.success(`Copied Chat ID ${clean}`);
+      setTimeout(() => {
+        setCopiedChatId((curr) => (curr === clean ? null : curr));
+      }, 2000);
+    } catch {
+      toast.error('Unable to copy Chat ID.');
+    }
+  };
+
   const handleSaveInactivityConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditSupport) {
+      toast.error('You do not have permission to update inactivity settings.');
+      return;
+    }
     if (isSavingInactivityConfig) return;
     const safeReminder = Math.max(1, Math.min(60, Math.round(inactivityTimeoutMinutes || 5)));
     const safeCloseAfter = Math.max(
       1,
-      Math.min(120, Math.round(inactivityWarningLeadMinutes || 10))
+      Math.min(120, Math.round(inactivityWarningLeadMinutes || 5))
     );
     setIsSavingInactivityConfig(true);
     try {
       await setDoc(
         doc(db, 'settings', 'support_inactivity_config'),
         {
-          sequenceVersion: 2,
+          sequenceVersion: 3,
           enabled: inactivityAutoEnabled,
           inactivityTimeoutMinutes: safeReminder,
           reminderDelayMinutes: safeReminder,
@@ -2544,12 +2614,12 @@ export default function CipherCustomerSupport({
     e.target.value = '';
     if (!file) return;
     setAdminImageError(null);
-    const validation = validateSupportImageFile(file);
+    const validation = validateSupportAttachmentFile(file);
     if (!validation.valid) {
-      setAdminImageError(validation.error || 'Unsupported or invalid image file.');
+      setAdminImageError(validation.error || 'Unsupported or invalid attachment file.');
       return;
     }
-    const previewUrl = URL.createObjectURL(file);
+    const previewUrl = validation.kind === 'image' ? URL.createObjectURL(file) : '';
     setAdminPendingImage((prev) => {
       if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
       return { file, previewUrl };
@@ -2566,6 +2636,10 @@ export default function CipherCustomerSupport({
 
   const handleSendAdminReply = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditSupport) {
+      toast.error('View-only access: you do not have permission to send replies.');
+      return;
+    }
     const hasImage = Boolean(adminPendingImage);
     const cleanReply = replyText.trim();
     if (!liveTicket?.id || (!cleanReply && !hasImage) || isSendingReply) return;
@@ -2612,10 +2686,12 @@ export default function CipherCustomerSupport({
     try {
       const msgId = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       let uploadedAttachment: any = undefined;
+      let attachmentMessageType: 'image' | 'file' = 'image';
 
       if (adminPendingImage) {
         setAdminImageProgress(5);
-        const prepared = await prepareReadableSupportImage(adminPendingImage.file);
+        const prepared = await prepareSupportAttachmentFile(adminPendingImage.file);
+        attachmentMessageType = prepared.messageType;
         try {
           uploadedAttachment = await uploadSupportAttachmentToStorage({
             ticketId: liveTicket.id,
@@ -2640,7 +2716,12 @@ export default function CipherCustomerSupport({
       }
 
       const displayText =
-        cleanReply || (uploadedAttachment ? `[Image Attachment: ${uploadedAttachment.fileName}]` : '');
+        cleanReply ||
+        (uploadedAttachment
+          ? attachmentMessageType === 'image'
+            ? `[Image Attachment: ${uploadedAttachment.fileName}]`
+            : `[File Attachment: ${uploadedAttachment.fileName}]`
+          : '');
 
       const msgPayload = buildSupportMessageDoc({
         ticketId: liveTicket.id,
@@ -2648,7 +2729,7 @@ export default function CipherCustomerSupport({
         senderName: activeAgentName,
         senderUid: adminUid || 'support_desk',
         text: displayText,
-        messageType: uploadedAttachment ? 'image' : 'text',
+        messageType: uploadedAttachment ? attachmentMessageType : 'text',
         attachment: uploadedAttachment,
         createdAtSentinel: serverTimestamp(),
       });
@@ -2732,6 +2813,10 @@ export default function CipherCustomerSupport({
   // --- DYNAMIC KNOWLEDGE CATEGORIES HANDLERS ---
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!(canCreateSupport || canEditSupport)) {
+      toast.error('You do not have permission to create categories.');
+      return;
+    }
     const cleanName = newCategoryName.trim().slice(0, 120);
     if (!cleanName || isSavingCategory) return;
 
@@ -2776,6 +2861,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleSaveCategoryEdit = async (cat: SupportKbCategoryItem) => {
+    if (!canEditSupport) {
+      toast.error('You do not have permission to edit categories.');
+      return;
+    }
     const cleanName = editCategoryName.trim().slice(0, 120);
     if (!cleanName || isSavingCategory) return;
 
@@ -2820,6 +2909,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleToggleCategoryActive = async (cat: SupportKbCategoryItem) => {
+    if (!canEditSupport) {
+      toast.error('You do not have permission to edit categories.');
+      return;
+    }
     try {
       await updateDoc(doc(db, 'support_kb_categories', cat.id), {
         isActive: !cat.isActive,
@@ -2837,6 +2930,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleDeleteCategory = async (catId: string) => {
+    if (!canDeleteSupport) {
+      toast.error('You do not have permission to delete categories.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'support_kb_categories', catId));
       setPendingDeleteCatId(null);
@@ -2900,6 +2997,10 @@ export default function CipherCustomerSupport({
   const handleSaveAgentProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSavingAgent || isProcessingAgentPhoto) return;
+    if ((agentForm.id ? !canEditSupport : !canCreateSupport) && !canEditSupport) {
+      toast.error('You do not have permission to save agent profiles.');
+      return;
+    }
 
     const cleanName = agentForm.displayName.trim().slice(0, 80);
     if (!isValidSupportAgentName(cleanName)) {
@@ -3058,6 +3159,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleToggleAgentActive = async (agent: SupportAgentProfile) => {
+    if (!canEditSupport) {
+      toast.error('You do not have permission to modify agent profiles.');
+      return;
+    }
     const existsInFirestore = supportAgents.some((a) => a.id === agent.id);
     try {
       if (existsInFirestore) {
@@ -3092,6 +3197,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleDeleteAgentProfile = async (agent: SupportAgentProfile) => {
+    if (!canDeleteSupport) {
+      toast.error('You do not have permission to delete agent profiles.');
+      return;
+    }
     try {
       if (agent.storagePath) {
         deleteObject(storageRef(storage, agent.storagePath)).catch(() => {});
@@ -3105,6 +3214,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleSyncDefaultAgents = async () => {
+    if (!canCreateSupport && !canEditSupport) {
+      toast.error('You do not have permission to sync default agents.');
+      return;
+    }
     if (isSyncingAgents) return;
     setIsSyncingAgents(true);
     try {
@@ -3250,6 +3363,10 @@ export default function CipherCustomerSupport({
 
   const persistKbForm = async (overrideStatus?: SupportKnowledgePublicationStatus) => {
     if (isSavingKb) return;
+    if (kbForm.id ? !canEditSupport : !canCreateSupport) {
+      toast.error('You do not have permission to save knowledge base entries.');
+      return;
+    }
 
     const cleanTitle = kbForm.title.trim();
     const cleanAnswer = kbForm.answer.trim();
@@ -3380,6 +3497,10 @@ export default function CipherCustomerSupport({
     entry: SupportKnowledgeEntry,
     nextStatus: SupportKnowledgePublicationStatus
   ) => {
+    if (!canEditSupport) {
+      toast.error('You do not have permission to update knowledge base status.');
+      return;
+    }
     try {
       await updateDoc(
         doc(db, 'support_knowledge_base', entry.id),
@@ -3408,6 +3529,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleDeleteKbEntry = async (entryId: string) => {
+    if (!canDeleteSupport) {
+      toast.error('You do not have permission to delete knowledge base entries.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'support_knowledge_base', entryId));
       setPendingDeleteKbId(null);
@@ -3418,6 +3543,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleSyncMissingDefaults = async () => {
+    if (!canCreateSupport && !canEditSupport) {
+      toast.error('You do not have permission to sync default KB entries.');
+      return;
+    }
     if (isSyncingDefaults) return;
     setIsSyncingDefaults(true);
     try {
@@ -3618,6 +3747,10 @@ export default function CipherCustomerSupport({
     nextStatus: 'under_review' | 'answer_drafted' | 'archived'
   ) => {
     if (!uqReview || isSavingUqReview) return;
+    if (!canEditSupport) {
+      toast.error('You do not have permission to update unanswered questions.');
+      return;
+    }
     setIsSavingUqReview(true);
     try {
       const pendingAlt = uqReview.altInput.trim();
@@ -3668,6 +3801,10 @@ export default function CipherCustomerSupport({
 
   const handlePublishUqAnswer = async () => {
     if (!uqReview || isSavingUqReview) return;
+    if (!canEditSupport && !canCreateSupport) {
+      toast.error('You do not have permission to publish answers to the Knowledge Base.');
+      return;
+    }
     const cleanTitle = uqReview.title.trim();
     const cleanAnswer = uqReview.answer.trim();
     const cleanCategory = uqReview.category.trim() || 'Frequently asked questions';
@@ -3829,6 +3966,10 @@ export default function CipherCustomerSupport({
     id: string,
     status: 'under_review' | 'archived' | 'new'
   ) => {
+    if (!canEditSupport) {
+      toast.error('You do not have permission to update unanswered questions.');
+      return;
+    }
     try {
       await updateDoc(
         doc(db, 'support_unanswered_questions', id),
@@ -3845,6 +3986,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleDeleteUnanswered = async (id: string) => {
+    if (!canDeleteSupport) {
+      toast.error('You do not have permission to delete unanswered questions.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'support_unanswered_questions', id));
       setPendingDeleteUqId(null);
@@ -3857,6 +4002,10 @@ export default function CipherCustomerSupport({
   // --- WELCOME QUESTIONS MANAGER HANDLERS ---
   const handleAddWelcomeQuestion = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreateSupport && !canEditSupport) {
+      toast.error('You do not have permission to add welcome questions.');
+      return;
+    }
     const clean = newWelcomeText.trim();
     if (!clean) {
       toast.error('Please enter a welcome question prompt.');
@@ -3886,6 +4035,7 @@ export default function CipherCustomerSupport({
     id: string,
     patch: Partial<WelcomeDraftItem>
   ) => {
+    if (!canEditSupport) return;
     setWelcomeDrafts((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
     );
@@ -3893,6 +4043,7 @@ export default function CipherCustomerSupport({
   };
 
   const handleMoveWelcomeItem = (index: number, direction: -1 | 1) => {
+    if (!canEditSupport) return;
     const targetIdx = index + direction;
     if (targetIdx < 0 || targetIdx >= welcomeDrafts.length) return;
     setWelcomeDrafts((prev) => {
@@ -3905,6 +4056,10 @@ export default function CipherCustomerSupport({
   };
 
   const handleDeleteWelcomeDraft = (id: string) => {
+    if (!canDeleteSupport) {
+      toast.error('You do not have permission to delete welcome questions.');
+      return;
+    }
     setWelcomeDrafts((prev) =>
       prev
         .filter((item) => item.id !== id)
@@ -3916,6 +4071,10 @@ export default function CipherCustomerSupport({
 
   const handlePublishWelcomeQuestions = async () => {
     if (isPublishingWelcome) return;
+    if (!canEditSupport && !canCreateSupport) {
+      toast.error('You do not have permission to publish welcome questions.');
+      return;
+    }
     for (const item of welcomeDrafts) {
       if (!item.questionText.trim()) {
         toast.error('All welcome questions must have non-empty text.');
@@ -4400,7 +4559,7 @@ export default function CipherCustomerSupport({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search customer, ID, status..."
+                  placeholder="Search customer, Chat ID (CGA-...), status..."
                   className={cn(
                     'w-full pl-9 pr-4 py-2 rounded-xl border text-xs outline-none focus:border-[#009e42]',
                     isLight
@@ -4422,7 +4581,7 @@ export default function CipherCustomerSupport({
             >
               <MessageSquare className={cn('mx-auto mb-3', isLight ? 'text-slate-300' : 'text-white/15')} size={36} />
               <p className={cn('text-sm font-semibold', isLight ? 'text-slate-500' : 'text-white/50')}>
-                No matching active support conversations
+                {searchQuery.trim() ? 'Conversation not found' : 'No matching active support conversations'}
               </p>
             </div>
           ) : (
@@ -4441,6 +4600,7 @@ export default function CipherCustomerSupport({
                   ticket.guestName ||
                   ticket.username ||
                   'CGA Customer';
+                const rowChatId = formatSupportChatId(ticket);
                 const rowStatus = getTicketRowStatus(ticket, isLight);
                 const isBankReq = Boolean(
                   ticket.bankTransferRequest || ticket.category === 'bank_transfer_request'
@@ -4480,6 +4640,26 @@ export default function CipherCustomerSupport({
                       )}
                       <span className={cn('text-sm font-semibold truncate', isLight ? 'text-slate-900' : 'text-white')}>
                         {displayName}
+                      </span>
+                      <span
+                        data-testid={`conversation-row-chatid-${ticket.id}`}
+                        className={cn(
+                          'inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0',
+                          isLight
+                            ? 'bg-slate-100 text-slate-700 border-slate-200'
+                            : 'bg-white/[0.06] text-emerald-300 border-white/10'
+                        )}
+                      >
+                        {rowChatId}
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopyChatId(rowChatId, e)}
+                          title={`Copy Chat ID ${rowChatId}`}
+                          aria-label={`Copy Chat ID ${rowChatId}`}
+                          className="hover:text-[#009e42] cursor-pointer"
+                        >
+                          {copiedChatId === rowChatId ? <Check size={10} /> : <Copy size={10} />}
+                        </button>
                       </span>
                       <span
                         data-testid={`conversation-row-status-${ticket.id}`}
@@ -4544,24 +4724,26 @@ export default function CipherCustomerSupport({
                       <span className="text-xs font-bold text-[#009e42]">
                         Open
                       </span>
-                      <button
-                        type="button"
-                        data-testid={`admin-delete-ticket-btn-${ticket.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPendingDeleteTicket(ticket);
-                        }}
-                        title="Delete chat"
-                        aria-label="Delete chat"
-                        className={cn(
-                          'p-1.5 rounded-lg border transition-colors cursor-pointer',
-                          isLight
-                            ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-600'
-                            : 'bg-rose-500/10 hover:bg-rose-500/25 border-rose-500/25 text-rose-300'
-                        )}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      {canDeleteSupport && (
+                        <button
+                          type="button"
+                          data-testid={`admin-delete-ticket-btn-${ticket.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingDeleteTicket(ticket);
+                          }}
+                          title="Delete chat"
+                          aria-label="Delete chat"
+                          className={cn(
+                            'p-1.5 rounded-lg border transition-colors cursor-pointer',
+                            isLight
+                              ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-600'
+                              : 'bg-rose-500/10 hover:bg-rose-500/25 border-rose-500/25 text-rose-300'
+                          )}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -4575,88 +4757,90 @@ export default function CipherCustomerSupport({
       {activeTab === 'archive' && !liveTicket && (
         <div className="space-y-4" data-testid="admin-archived-conversations-panel">
           {/* Configurable Inactivity Auto-Archive Settings Bar */}
-          <form
-            onSubmit={handleSaveInactivityConfig}
-            className={cn(
-              'p-4 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4',
-              isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-white/[0.04] border-white/10'
-            )}
-          >
-            <div className="space-y-0.5">
-              <h4 className="text-xs font-black uppercase tracking-wider text-[#009e42] flex items-center gap-1.5">
-                <Clock size={14} /> Customer Inactivity Auto-Closure Policy
-              </h4>
-              <p className={cn('text-[11px]', isLight ? 'text-slate-600' : 'text-white/65')}>
-                Sends one check-in reminder after an agent replies without customer response (default 5 min), then closes the conversation 10 minutes after the reminder if still unanswered.
-              </p>
-            </div>
+          {canEditSupport && (
+            <form
+              onSubmit={handleSaveInactivityConfig}
+              className={cn(
+                'p-4 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4',
+                isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-white/[0.04] border-white/10'
+              )}
+            >
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#009e42] flex items-center gap-1.5">
+                  <Clock size={14} /> Customer Inactivity Auto-Closure Policy
+                </h4>
+                <p className={cn('text-[11px]', isLight ? 'text-slate-600' : 'text-white/65')}>
+                  Sends one check-in reminder after an agent or virtual assistant replies without customer response (default 5 min), then closes the conversation 5 minutes after the reminder if still unanswered.
+                </p>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <label
-                className={cn(
-                  'flex items-center gap-1.5 text-[11px] border px-3 py-1.5 rounded-xl cursor-pointer',
-                  isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/85 bg-black/40 border-white/15'
-                )}
-              >
-                <input
-                  type="checkbox"
-                  checked={inactivityAutoEnabled}
-                  onChange={(e) => setInactivityAutoEnabled(e.target.checked)}
-                  className="accent-[#009e42]"
-                />
-                <span>Enabled</span>
-              </label>
-
-              <label
-                className={cn(
-                  'flex items-center gap-1.5 text-[11px] border px-3 py-1.5 rounded-xl',
-                  isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/75 bg-black/40 border-white/15'
-                )}
-              >
-                <span>Reminder (min):</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={inactivityTimeoutMinutes}
-                  onChange={(e) => setInactivityTimeoutMinutes(Number(e.target.value) || 5)}
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <label
                   className={cn(
-                    'w-14 bg-transparent font-mono font-bold outline-none text-right',
-                    isLight ? 'text-slate-900' : 'text-white'
+                    'flex items-center gap-1.5 text-[11px] border px-3 py-1.5 rounded-xl cursor-pointer',
+                    isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/85 bg-black/40 border-white/15'
                   )}
-                />
-              </label>
+                >
+                  <input
+                    type="checkbox"
+                    checked={inactivityAutoEnabled}
+                    onChange={(e) => setInactivityAutoEnabled(e.target.checked)}
+                    className="accent-[#009e42]"
+                  />
+                  <span>Enabled</span>
+                </label>
 
-              <label
-                className={cn(
-                  'flex items-center gap-1.5 text-[11px] border px-3 py-1.5 rounded-xl',
-                  isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/75 bg-black/40 border-white/15'
-                )}
-              >
-                <span>Close After Reminder (min):</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={120}
-                  value={inactivityWarningLeadMinutes}
-                  onChange={(e) => setInactivityWarningLeadMinutes(Number(e.target.value) || 10)}
+                <label
                   className={cn(
-                    'w-12 bg-transparent font-mono font-bold outline-none text-right',
-                    isLight ? 'text-slate-900' : 'text-white'
+                    'flex items-center gap-1.5 text-[11px] border px-3 py-1.5 rounded-xl',
+                    isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/75 bg-black/40 border-white/15'
                   )}
-                />
-              </label>
+                >
+                  <span>Reminder (min):</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={inactivityTimeoutMinutes}
+                    onChange={(e) => setInactivityTimeoutMinutes(Number(e.target.value) || 5)}
+                    className={cn(
+                      'w-14 bg-transparent font-mono font-bold outline-none text-right',
+                      isLight ? 'text-slate-900' : 'text-white'
+                    )}
+                  />
+                </label>
 
-              <button
-                type="submit"
-                disabled={isSavingInactivityConfig}
-                className="px-3.5 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-50 text-[#ffffff] text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save size={12} />
-                <span>{isSavingInactivityConfig ? 'Saving...' : 'Save Policy'}</span>
-              </button>
-            </div>
-          </form>
+                <label
+                  className={cn(
+                    'flex items-center gap-1.5 text-[11px] border px-3 py-1.5 rounded-xl',
+                    isLight ? 'text-slate-700 bg-slate-50 border-slate-200' : 'text-white/75 bg-black/40 border-white/15'
+                  )}
+                >
+                  <span>Close After Reminder (min):</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={inactivityWarningLeadMinutes}
+                    onChange={(e) => setInactivityWarningLeadMinutes(Number(e.target.value) || 5)}
+                    className={cn(
+                      'w-12 bg-transparent font-mono font-bold outline-none text-right',
+                      isLight ? 'text-slate-900' : 'text-white'
+                    )}
+                  />
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={isSavingInactivityConfig}
+                  className="px-3.5 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-50 text-[#ffffff] text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save size={12} />
+                  <span>{isSavingInactivityConfig ? 'Saving...' : 'Save Policy'}</span>
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Archive Search & Filters */}
           <div
@@ -4674,7 +4858,7 @@ export default function CipherCustomerSupport({
                 type="text"
                 value={archiveSearch}
                 onChange={(e) => setArchiveSearch(e.target.value)}
-                placeholder="Search customer, email, public ID, message..."
+                placeholder="Search customer, Chat ID (CGA-...), email, message..."
                 className={cn(
                   'w-full pl-9 pr-4 py-2 rounded-xl border text-xs outline-none focus:border-[#009e42]',
                   isLight
@@ -4772,7 +4956,7 @@ export default function CipherCustomerSupport({
             >
               <Archive className={cn('mx-auto mb-3', isLight ? 'text-slate-300' : 'text-white/15')} size={36} />
               <p className={cn('text-sm font-semibold', isLight ? 'text-slate-500' : 'text-white/50')}>
-                No archived conversations match your filter
+                {archiveSearch.trim() ? 'Conversation not found' : 'No archived conversations match your filter'}
               </p>
             </div>
           ) : (
@@ -4787,6 +4971,7 @@ export default function CipherCustomerSupport({
               {filteredArchivedTickets.map((ticket) => {
                 const displayName =
                   ticket.name || ticket.guestName || ticket.username || 'CGA Customer';
+                const rowChatId = formatSupportChatId(ticket);
                 const isBankReq = Boolean(
                   ticket.bankTransferRequest || ticket.category === 'bank_transfer_request'
                 );
@@ -4806,6 +4991,25 @@ export default function CipherCustomerSupport({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={cn('text-sm font-semibold truncate', isLight ? 'text-slate-900' : 'text-white')}>
                           {displayName}
+                        </span>
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded-md border',
+                            isLight
+                              ? 'bg-slate-100 text-slate-700 border-slate-200'
+                              : 'bg-white/[0.06] text-emerald-300 border-white/10'
+                          )}
+                        >
+                          {rowChatId}
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyChatId(rowChatId, e)}
+                            title={`Copy Chat ID ${rowChatId}`}
+                            aria-label={`Copy Chat ID ${rowChatId}`}
+                            className="hover:text-[#009e42] cursor-pointer"
+                          >
+                            {copiedChatId === rowChatId ? <Check size={10} /> : <Copy size={10} />}
+                          </button>
                         </span>
                         <span
                           className={cn(
@@ -4864,14 +5068,16 @@ export default function CipherCustomerSupport({
                         <Eye size={13} />
                         <span>View Read-Only</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleReopenArchivedConversation(ticket)}
-                        className="px-3 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <RotateCcw size={13} />
-                        <span>Reopen</span>
-                      </button>
+                      {canEditSupport && (
+                        <button
+                          type="button"
+                          onClick={() => handleReopenArchivedConversation(ticket)}
+                          className="px-3 py-1.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Reopen</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -4965,6 +5171,31 @@ export default function CipherCustomerSupport({
                   >
                     {liveCustomerDisplayName}
                   </h2>
+                  {(() => {
+                    const liveChatId = formatSupportChatId(liveTicket);
+                    return (
+                      <span
+                        data-testid="admin-conversation-chatid"
+                        className={cn(
+                          'inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0',
+                          isLight
+                            ? 'bg-slate-100 text-slate-700 border-slate-200'
+                            : 'bg-white/10 text-emerald-300 border-white/15'
+                        )}
+                      >
+                        {liveChatId}
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopyChatId(liveChatId, e)}
+                          title={`Copy Chat ID ${liveChatId}`}
+                          aria-label={`Copy Chat ID ${liveChatId}`}
+                          className="hover:text-[#009e42] cursor-pointer"
+                        >
+                          {copiedChatId === liveChatId ? <Check size={10} /> : <Copy size={10} />}
+                        </button>
+                      </span>
+                    );
+                  })()}
                   {liveRowStatus && (
                     <span
                       className={cn(
@@ -5019,38 +5250,44 @@ export default function CipherCustomerSupport({
             {/* Header Controls: Resolve + Virtual Assistant Toggle + Agent/Session Popover */}
             <div className="flex items-center gap-2 shrink-0">
               {isReadOnlyArchived ? (
-                <button
-                  type="button"
-                  onClick={() => handleReopenArchivedConversation(liveTicket)}
-                  data-testid="admin-reopen-archived-btn"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] transition-colors cursor-pointer"
-                >
-                  <RotateCcw size={14} />
-                  <span>Reopen Conversation</span>
-                </button>
-              ) : (
-                <>
+                canEditSupport ? (
                   <button
                     type="button"
-                    onClick={() => handleInitiateResolution(liveTicket)}
-                    disabled={liveTicket.status === 'closed'}
-                    data-testid="admin-header-resolve-btn"
-                    title="Send resolution confirmation prompt to customer"
-                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-[#009e42] bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] transition-colors cursor-pointer disabled:opacity-45"
+                    onClick={() => handleReopenArchivedConversation(liveTicket)}
+                    data-testid="admin-reopen-archived-btn"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] transition-colors cursor-pointer"
                   >
-                    <CheckCircle size={14} />
-                    <span>Resolve</span>
+                    <RotateCcw size={14} />
+                    <span>Reopen Conversation</span>
                   </button>
+                ) : null
+              ) : (
+                <>
+                  {canEditSupport && (
+                    <button
+                      type="button"
+                      onClick={() => handleInitiateResolution(liveTicket)}
+                      disabled={liveTicket.status === 'closed'}
+                      data-testid="admin-header-resolve-btn"
+                      title="Send resolution confirmation prompt to customer"
+                      className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-[#009e42] bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] transition-colors cursor-pointer disabled:opacity-45"
+                    >
+                      <CheckCircle size={14} />
+                      <span>Resolve</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
                     role="switch"
                     aria-checked={isAiAssistantEnabled}
                     onClick={() => handleToggleAiAssistant(liveTicket)}
-                    disabled={isTogglingVa || liveTicket.status === 'closed'}
+                    disabled={!canEditSupport || isTogglingVa || liveTicket.status === 'closed'}
                     data-testid="admin-va-toggle-btn"
                     title={
-                      isAiAssistantEnabled
+                      !canEditSupport
+                        ? 'View-only mode'
+                        : isAiAssistantEnabled
                         ? 'AI Assistant is ON — click to silently turn OFF automated AI replies for this conversation'
                         : 'AI Assistant is OFF — click to silently turn ON automated AI replies for this conversation'
                     }
@@ -5119,8 +5356,23 @@ export default function CipherCustomerSupport({
                   >
                     {/* Customer & Bank Transfer Summary */}
                     <div className={cn('space-y-1 text-xs border-b pb-3', isLight ? 'border-slate-200' : 'border-white/10')}>
-                      <p className={cn('text-[10px] font-black uppercase tracking-widest', isLight ? 'text-slate-500' : 'text-white/45')}>
-                        Customer Info • {liveTicket.publicId || liveTicket.id.slice(0, 12)}
+                      <p className={cn('text-[10px] font-black uppercase tracking-widest flex items-center justify-between gap-2', isLight ? 'text-slate-500' : 'text-white/45')}>
+                        <span>Customer Info • {formatSupportChatId(liveTicket)}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyChatId(formatSupportChatId(liveTicket))}
+                          className="inline-flex items-center gap-1 text-[10px] font-bold text-[#009e42] hover:underline cursor-pointer normal-case tracking-normal"
+                        >
+                          {copiedChatId === formatSupportChatId(liveTicket) ? (
+                            <>
+                              <Check size={10} /> Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={10} /> Copy ID
+                            </>
+                          )}
+                        </button>
                       </p>
                       <p className={cn('break-all font-medium', isLight ? 'text-slate-800' : 'text-white/85')}>
                         {liveTicket.email || liveTicket.guestEmail || matchedUserProfile?.email || 'No email'}
@@ -5139,11 +5391,19 @@ export default function CipherCustomerSupport({
                           )}
                         >
                           <p className="font-bold flex items-center gap-1.5">
-                            <Building2 size={12} /> Investment Account Request • $
-                            {Number(liveTicket.paymentContext.amountUsd || 0).toLocaleString()}
+                            <Building2 size={12} />{' '}
+                            {liveTicket.paymentContext.flowType === 'fund'
+                              ? 'Account Funding Request'
+                              : 'Investment Account Request'}{' '}
+                            • ${Number(liveTicket.paymentContext.amountUsd || 0).toLocaleString()}
                           </p>
                           <p className={cn('text-[11px]', isLight ? 'text-slate-700' : 'text-white/80')}>
-                            {liveTicket.paymentContext.planName || 'Account Funding'}
+                            {liveTicket.paymentContext.flowType === 'invest'
+                              ? `${resolveInvestmentPlanByAmount(
+                                  liveTicket.paymentContext.amountUsd,
+                                  liveTicket.paymentContext.planName
+                                )} Plan`
+                              : liveTicket.paymentContext.planName || 'Account Funding'}
                           </p>
                         </div>
                       )}
@@ -5264,6 +5524,7 @@ export default function CipherCustomerSupport({
                         type="button"
                         onClick={() => handleApproveAndAssign(liveTicket)}
                         disabled={
+                          !canEditSupport ||
                           liveTicket.status === 'closed' ||
                           isReadOnlyArchived ||
                           !isValidSupportAgentName(resolvedSelectedAgentName) ||
@@ -5302,89 +5563,93 @@ export default function CipherCustomerSupport({
 
                     {/* Ticket State Controls */}
                     <div className={cn('pt-2 border-t grid grid-cols-2 gap-2', isLight ? 'border-slate-200' : 'border-white/10')}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateTicketState(
-                            liveTicket,
-                            'pending',
-                            undefined,
-                            'Ticket marked as Pending review.'
-                          )
-                        }
-                        disabled={liveTicket.status === 'closed' || isReadOnlyArchived}
-                        className={cn(
-                          'px-3 py-2 rounded-xl disabled:opacity-40 border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer',
-                          isLight
-                            ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
-                            : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-500/30 text-amber-300'
-                        )}
-                      >
-                        <Clock size={13} /> Pending
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleInitiateResolution(liveTicket)}
-                        disabled={liveTicket.status === 'closed' || isReadOnlyArchived}
-                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-[#ffffff] text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <CheckCircle size={13} /> Resolve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isReadOnlyArchived
-                            ? handleReopenArchivedConversation(liveTicket)
-                            : handleUpdateTicketState(
+                      {canEditSupport && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateTicketState(
                                 liveTicket,
-                                'reopened',
+                                'pending',
                                 undefined,
-                                'Ticket reopened by CGA Support.'
+                                'Ticket marked as Pending review.'
                               )
-                        }
-                        className={cn(
-                          'px-3 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer border',
-                          isLight
-                            ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
-                            : 'bg-white/10 hover:bg-white/20 border-transparent text-white'
-                        )}
-                      >
-                        <RotateCcw size={13} /> Reopen
-                      </button>
-                      {!isReadOnlyArchived ? (
-                        <button
-                          type="button"
-                          onClick={() => handleManualArchiveTicket(liveTicket)}
-                          className={cn(
-                            'px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer',
-                            isLight
-                              ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
-                              : 'bg-slate-600/40 hover:bg-slate-600/60 border-slate-500/35 text-slate-200'
+                            }
+                            disabled={liveTicket.status === 'closed' || isReadOnlyArchived}
+                            className={cn(
+                              'px-3 py-2 rounded-xl disabled:opacity-40 border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer',
+                              isLight
+                                ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
+                                : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-500/30 text-amber-300'
+                            )}
+                          >
+                            <Clock size={13} /> Pending
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleInitiateResolution(liveTicket)}
+                            disabled={liveTicket.status === 'closed' || isReadOnlyArchived}
+                            className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-[#ffffff] text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <CheckCircle size={13} /> Resolve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isReadOnlyArchived
+                                ? handleReopenArchivedConversation(liveTicket)
+                                : handleUpdateTicketState(
+                                    liveTicket,
+                                    'reopened',
+                                    undefined,
+                                    'Ticket reopened by CGA Support.'
+                                  )
+                            }
+                            className={cn(
+                              'px-3 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer border',
+                              isLight
+                                ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                                : 'bg-white/10 hover:bg-white/20 border-transparent text-white'
+                            )}
+                          >
+                            <RotateCcw size={13} /> Reopen
+                          </button>
+                          {!isReadOnlyArchived ? (
+                            <button
+                              type="button"
+                              onClick={() => handleManualArchiveTicket(liveTicket)}
+                              className={cn(
+                                'px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer',
+                                isLight
+                                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                                  : 'bg-slate-600/40 hover:bg-slate-600/60 border-slate-500/35 text-slate-200'
+                              )}
+                            >
+                              <Archive size={13} /> Archive Now
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateTicketState(
+                                  liveTicket,
+                                  'open',
+                                  'ai',
+                                  'Conversation returned to automated CGA Support assistant.'
+                                )
+                              }
+                              disabled={true}
+                              className={cn(
+                                'px-3 py-2 rounded-xl disabled:opacity-40 text-[11px] font-bold flex items-center justify-center gap-1.5',
+                                isLight ? 'bg-slate-100 text-[#009e42]' : 'bg-white/10 text-aura-lime'
+                              )}
+                            >
+                              <Bot size={13} /> Auto Support
+                            </button>
                           )}
-                        >
-                          <Archive size={13} /> Archive Now
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateTicketState(
-                              liveTicket,
-                              'open',
-                              'ai',
-                              'Conversation returned to automated CGA Support assistant.'
-                            )
-                          }
-                          disabled={true}
-                          className={cn(
-                            'px-3 py-2 rounded-xl disabled:opacity-40 text-[11px] font-bold flex items-center justify-center gap-1.5',
-                            isLight ? 'bg-slate-100 text-[#009e42]' : 'bg-white/10 text-aura-lime'
-                          )}
-                        >
-                          <Bot size={13} /> Auto Support
-                        </button>
+                        </>
                       )}
-                      {!isDeletedLiveTicket && (
+                      {!isDeletedLiveTicket && canDeleteSupport && (
                         <button
                           type="button"
                           data-testid="admin-popover-delete-chat-btn"
@@ -5513,9 +5778,17 @@ export default function CipherCustomerSupport({
                 const isSystem = msg.senderType === 'system';
                 const isAi = msg.senderType === 'ai';
                 const attachmentUrl = msg.attachment?.url || msg.attachment?.downloadUrl;
-                const isImageMsg = Boolean(attachmentUrl);
+                const attachmentMime = msg.attachment?.mimeType || '';
+                const isImageAttachment = Boolean(
+                  attachmentUrl &&
+                    msg.messageType !== 'file' &&
+                    (!attachmentMime || isImageMimeType(attachmentMime))
+                );
+                const isFileAttachment = Boolean(attachmentUrl && !isImageAttachment);
                 const hasMeaningfulCaption =
-                  Boolean(msg.text) && !String(msg.text).startsWith('[Image Attachment:');
+                  Boolean(msg.text) &&
+                  !String(msg.text).startsWith('[Image Attachment:') &&
+                  !String(msg.text).startsWith('[File Attachment:');
                 const displayAdminSender =
                   sanitizeDisplayAgentName(msg.senderName) ||
                   liveAssignedValidAgent ||
@@ -5615,7 +5888,7 @@ export default function CipherCustomerSupport({
                           : 'bg-white/10 border border-white/10 text-white rounded-tl-sm'
                       )}
                     >
-                      {isImageMsg && attachmentUrl && (
+                      {isImageAttachment && attachmentUrl && (
                         <button
                           type="button"
                           onClick={() =>
@@ -5651,7 +5924,40 @@ export default function CipherCustomerSupport({
                           </div>
                         </button>
                       )}
-                      {(!isImageMsg || hasMeaningfulCaption) && <div>{msg.text}</div>}
+                      {isFileAttachment && attachmentUrl && (
+                        <a
+                          href={attachmentUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download={msg.attachment?.fileName || 'attachment'}
+                          className={cn(
+                            'flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors',
+                            isAdmin
+                              ? 'bg-white/15 border-white/25 text-white hover:bg-white/25'
+                              : isLight
+                              ? 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                              : 'bg-black/35 border-white/15 text-white hover:bg-black/55'
+                          )}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText size={16} className="shrink-0 text-[#009e42]" />
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold truncate">
+                                {msg.attachment?.fileName || 'Document Attachment'}
+                              </p>
+                              <p className="text-[10px] opacity-75">
+                                {formatAttachmentByteSize(Number(msg.attachment?.fileSize ?? msg.attachment?.byteSize ?? 0))}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold shrink-0">
+                            <Download size={12} /> Download
+                          </span>
+                        </a>
+                      )}
+                      {((!isImageAttachment && !isFileAttachment) || hasMeaningfulCaption) && (
+                        <div>{msg.text}</div>
+                      )}
                     </div>
                   </div>
                 );
@@ -5726,7 +6032,7 @@ export default function CipherCustomerSupport({
                     ? 'This conversation has been deleted and is read-only.'
                     : 'This archived conversation is read-only. Reopen it to send replies or request updates.'}
                 </span>
-                {!isDeletedLiveTicket && (
+                {!isDeletedLiveTicket && canEditSupport && (
                   <button
                     type="button"
                     onClick={() => handleReopenArchivedConversation(liveTicket)}
@@ -5735,6 +6041,17 @@ export default function CipherCustomerSupport({
                     <RotateCcw size={12} /> Reopen Conversation
                   </button>
                 )}
+              </div>
+            ) : !canEditSupport ? (
+              <div
+                className={cn(
+                  'px-3.5 py-2.5 rounded-2xl border text-xs',
+                  isLight
+                    ? 'bg-slate-100 border-slate-300 text-slate-700'
+                    : 'bg-slate-800/50 border-slate-600/35 text-slate-300'
+                )}
+              >
+                View-only support access: you can inspect this conversation, while replying and status actions are disabled.
               </div>
             ) : (
               <>
@@ -5815,11 +6132,22 @@ export default function CipherCustomerSupport({
                     )}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={adminPendingImage.previewUrl}
-                        alt={adminPendingImage.file.name}
-                        className={cn('w-12 h-12 rounded-xl object-cover border shrink-0', isLight ? 'border-slate-200' : 'border-white/20')}
-                      />
+                      {adminPendingImage.previewUrl ? (
+                        <img
+                          src={adminPendingImage.previewUrl}
+                          alt={adminPendingImage.file.name}
+                          className={cn('w-12 h-12 rounded-xl object-cover border shrink-0', isLight ? 'border-slate-200' : 'border-white/20')}
+                        />
+                      ) : (
+                        <div
+                          className={cn(
+                            'w-12 h-12 rounded-xl border flex items-center justify-center shrink-0',
+                            isLight ? 'bg-white border-slate-200 text-[#009e42]' : 'bg-black/30 border-white/15 text-emerald-300'
+                          )}
+                        >
+                          <FileText size={20} />
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <p className={cn('text-xs font-bold truncate', isLight ? 'text-slate-900' : 'text-white')}>
                           {adminPendingImage.file.name}
@@ -5833,7 +6161,7 @@ export default function CipherCustomerSupport({
                           </div>
                         ) : (
                           <p className={cn('text-[10px] font-semibold', isLight ? 'text-[#008a39]' : 'text-emerald-300')}>
-                            Ready to send with reply
+                            {formatAttachmentByteSize(adminPendingImage.file.size)} • Ready to send with reply
                           </p>
                         )}
                       </div>
@@ -5856,7 +6184,7 @@ export default function CipherCustomerSupport({
                   <input
                     ref={adminFileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,.pdf,.txt,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     onChange={handleAdminSelectSupportImage}
                     className="hidden"
                   />
@@ -5871,8 +6199,8 @@ export default function CipherCustomerSupport({
                         ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700 hover:text-[#009e42]'
                         : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-white/80 hover:text-emerald-300'
                     )}
-                    title="Attach JPG, PNG, or WebP image"
-                    aria-label="Attach image"
+                    title="Attach image or document (JPG, PNG, WebP, GIF, PDF, TXT, DOC, DOCX)"
+                    aria-label="Attach image or document"
                   >
                     <Paperclip size={16} />
                   </button>
@@ -6163,83 +6491,87 @@ export default function CipherCustomerSupport({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openUnansweredReview(item)}
-                        className="px-3.5 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Edit3 size={12} />
-                        <span>{item.draftAnswer ? 'Edit Draft & Publish' : 'Review & Answer'}</span>
-                      </button>
-
-                      {statusNorm === 'new' && (
-                        <button
-                          type="button"
-                          onClick={() => handleQuickUqStatus(item.id, 'under_review')}
-                          className={cn(
-                            'px-3 py-2 rounded-xl border text-[10px] font-black uppercase tracking-wider cursor-pointer',
-                            isLight
-                              ? 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700'
-                              : 'bg-blue-500/15 hover:bg-blue-500/25 border-blue-500/30 text-blue-300'
-                          )}
-                        >
-                          Under Review
-                        </button>
-                      )}
-
-                      {statusNorm !== 'archived' && (
-                        <button
-                          type="button"
-                          onClick={() => handleQuickUqStatus(item.id, 'archived')}
-                          className={cn(
-                            'px-3 py-2 rounded-xl border text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer',
-                            isLight
-                              ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
-                              : 'bg-white/10 hover:bg-white/20 border-transparent text-white/80'
-                          )}
-                        >
-                          <Archive size={11} />
-                          <span>Archive</span>
-                        </button>
-                      )}
-
-                      {pendingDeleteUqId === item.id ? (
-                        <div className="flex items-center gap-1">
+                    {canModifySupport && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {canEditSupport && (
                           <button
                             type="button"
-                            onClick={() => handleDeleteUnanswered(item.id)}
-                            className="px-2.5 py-2 rounded-xl bg-rose-600 text-[#ffffff] text-[10px] font-black uppercase cursor-pointer"
+                            onClick={() => openUnansweredReview(item)}
+                            className="px-3.5 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                           >
-                            Confirm
+                            <Edit3 size={12} />
+                            <span>{item.draftAnswer ? 'Edit Draft & Publish' : 'Review & Answer'}</span>
                           </button>
+                        )}
+
+                        {canEditSupport && statusNorm === 'new' && (
                           <button
                             type="button"
-                            onClick={() => setPendingDeleteUqId(null)}
+                            onClick={() => handleQuickUqStatus(item.id, 'under_review')}
                             className={cn(
-                              'px-2 py-2 rounded-xl text-[10px] cursor-pointer',
-                              isLight ? 'bg-slate-100 text-slate-700' : 'bg-white/10 text-white/75'
+                              'px-3 py-2 rounded-xl border text-[10px] font-black uppercase tracking-wider cursor-pointer',
+                              isLight
+                                ? 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700'
+                                : 'bg-blue-500/15 hover:bg-blue-500/25 border-blue-500/30 text-blue-300'
                             )}
                           >
-                            Cancel
+                            Under Review
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setPendingDeleteUqId(item.id)}
-                          className={cn(
-                            'p-2 rounded-xl border cursor-pointer',
-                            isLight
-                              ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
-                              : 'bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border-rose-500/20'
-                          )}
-                          title="Delete question"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
+                        )}
+
+                        {canEditSupport && statusNorm !== 'archived' && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickUqStatus(item.id, 'archived')}
+                            className={cn(
+                              'px-3 py-2 rounded-xl border text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer',
+                              isLight
+                                ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                                : 'bg-white/10 hover:bg-white/20 border-transparent text-white/80'
+                            )}
+                          >
+                            <Archive size={11} />
+                            <span>Archive</span>
+                          </button>
+                        )}
+
+                        {canDeleteSupport && (pendingDeleteUqId === item.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUnanswered(item.id)}
+                              className="px-2.5 py-2 rounded-xl bg-rose-600 text-[#ffffff] text-[10px] font-black uppercase cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteUqId(null)}
+                              className={cn(
+                                'px-2 py-2 rounded-xl text-[10px] cursor-pointer',
+                                isLight ? 'bg-slate-100 text-slate-700' : 'bg-white/10 text-white/75'
+                              )}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteUqId(item.id)}
+                            className={cn(
+                              'p-2 rounded-xl border cursor-pointer',
+                              isLight
+                                ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
+                                : 'bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border-rose-500/20'
+                            )}
+                            title="Delete question"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -6321,48 +6653,52 @@ export default function CipherCustomerSupport({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="toggle-categories-manager-btn"
-                onClick={() => setShowCategoryManager((prev) => !prev)}
-                className={cn(
-                  'px-3.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors',
-                  showCategoryManager
-                    ? 'bg-[#009e42] text-[#ffffff] border-[#009e42]'
-                    : isLight
-                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
-                    : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
-                )}
-              >
-                <FolderPlus size={13} />
-                <span>Manage Categories ({kbCategoryDocs.length || availableCategories.length})</span>
-              </button>
+            {(canCreateSupport || canEditSupport) && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="toggle-categories-manager-btn"
+                  onClick={() => setShowCategoryManager((prev) => !prev)}
+                  className={cn(
+                    'px-3.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors',
+                    showCategoryManager
+                      ? 'bg-[#009e42] text-[#ffffff] border-[#009e42]'
+                      : isLight
+                      ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                      : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
+                  )}
+                >
+                  <FolderPlus size={13} />
+                  <span>Manage Categories ({kbCategoryDocs.length || availableCategories.length})</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={handleSyncMissingDefaults}
-                disabled={isSyncingDefaults}
-                className={cn(
-                  'px-3.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50',
-                  isLight
-                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
-                    : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
-                )}
-              >
-                <Database size={13} />
-                <span>{isSyncingDefaults ? 'Syncing...' : 'Sync Default CGA KB'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleSyncMissingDefaults}
+                  disabled={isSyncingDefaults}
+                  className={cn(
+                    'px-3.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50',
+                    isLight
+                      ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                      : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
+                  )}
+                >
+                  <Database size={13} />
+                  <span>{isSyncingDefaults ? 'Syncing...' : 'Sync Default CGA KB'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => openCreateKbModal()}
-                className="px-4 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus size={14} />
-                <span>Create Q&A Entry</span>
-              </button>
-            </div>
+                {canCreateSupport && (
+                  <button
+                    type="button"
+                    onClick={() => openCreateKbModal()}
+                    className="px-4 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Create Q&A Entry</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Dynamic Knowledge Categories Manager Drawer */}
@@ -6734,7 +7070,7 @@ export default function CipherCustomerSupport({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {pubStatus !== 'published' ? (
+                        {canEditSupport && (pubStatus !== 'published' ? (
                           <button
                             type="button"
                             onClick={() => handleSetKbPublicationStatus(entry, 'published')}
@@ -6762,9 +7098,9 @@ export default function CipherCustomerSupport({
                             <Power size={11} />
                             <span>Unpublish</span>
                           </button>
-                        )}
+                        ))}
 
-                        {pubStatus !== 'archived' && (
+                        {canEditSupport && pubStatus !== 'archived' && (
                           <button
                             type="button"
                             onClick={() => handleSetKbPublicationStatus(entry, 'archived')}
@@ -6780,21 +7116,23 @@ export default function CipherCustomerSupport({
                           </button>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() => openEditKbModal(entry)}
-                          className={cn(
-                            'px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer border',
-                            isLight
-                              ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
-                              : 'bg-white/10 hover:bg-white/20 border-transparent text-white'
-                          )}
-                        >
-                          <Edit3 size={11} />
-                          <span>Edit</span>
-                        </button>
+                        {canEditSupport && (
+                          <button
+                            type="button"
+                            onClick={() => openEditKbModal(entry)}
+                            className={cn(
+                              'px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer border',
+                              isLight
+                                ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                                : 'bg-white/10 hover:bg-white/20 border-transparent text-white'
+                            )}
+                          >
+                            <Edit3 size={11} />
+                            <span>Edit</span>
+                          </button>
+                        )}
 
-                        {pendingDeleteKbId === entry.id ? (
+                        {canDeleteSupport && (pendingDeleteKbId === entry.id ? (
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
@@ -6828,7 +7166,7 @@ export default function CipherCustomerSupport({
                           >
                             <Trash2 size={13} />
                           </button>
-                        )}
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -6858,37 +7196,40 @@ export default function CipherCustomerSupport({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {welcomeDirty && (
+            {(canCreateSupport || canEditSupport) && (
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {welcomeDirty && (
+                  <button
+                    type="button"
+                    onClick={() => setWelcomeDirty(false)}
+                    className={cn(
+                      'px-3.5 py-2.5 rounded-xl text-[11px] font-bold cursor-pointer border',
+                      isLight
+                        ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                        : 'bg-white/10 hover:bg-white/20 border-transparent text-white/80'
+                    )}
+                  >
+                    Discard Unsaved
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setWelcomeDirty(false)}
-                  className={cn(
-                    'px-3.5 py-2.5 rounded-xl text-[11px] font-bold cursor-pointer border',
-                    isLight
-                      ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
-                      : 'bg-white/10 hover:bg-white/20 border-transparent text-white/80'
-                  )}
+                  onClick={handlePublishWelcomeQuestions}
+                  disabled={isPublishingWelcome}
+                  className="px-4 py-2.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-50 text-[#ffffff] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                 >
-                  Discard Unsaved
+                  <Save size={14} />
+                  <span>{isPublishingWelcome ? 'Publishing...' : 'Publish Changes'}</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={handlePublishWelcomeQuestions}
-                disabled={isPublishingWelcome}
-                className="px-4 py-2.5 rounded-xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-50 text-[#ffffff] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save size={14} />
-                <span>{isPublishingWelcome ? 'Publishing...' : 'Publish Changes'}</span>
-              </button>
-            </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* Left: Editor & Ordering List */}
             <div className="xl:col-span-7 space-y-4">
               {/* Add Welcome Question Form */}
+              {(canCreateSupport || canEditSupport) && (
               <form
                 onSubmit={handleAddWelcomeQuestion}
                 className={cn(
@@ -6967,6 +7308,7 @@ export default function CipherCustomerSupport({
                   </label>
                 </div>
               </form>
+              )}
 
               {/* Current List */}
               <div className="space-y-2.5">
@@ -7117,76 +7459,84 @@ export default function CipherCustomerSupport({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => handleMoveWelcomeItem(idx, -1)}
-                              className={cn(
-                                'p-1.5 rounded-lg disabled:opacity-30 cursor-pointer',
-                                isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/10 hover:bg-white/20 text-white'
+                          {(canEditSupport || canDeleteSupport) && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {canEditSupport && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => handleMoveWelcomeItem(idx, -1)}
+                                    className={cn(
+                                      'p-1.5 rounded-lg disabled:opacity-30 cursor-pointer',
+                                      isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/10 hover:bg-white/20 text-white'
+                                    )}
+                                    title="Move up"
+                                  >
+                                    <ArrowUp size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === welcomeDrafts.length - 1}
+                                    onClick={() => handleMoveWelcomeItem(idx, 1)}
+                                    className={cn(
+                                      'p-1.5 rounded-lg disabled:opacity-30 cursor-pointer',
+                                      isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/10 hover:bg-white/20 text-white'
+                                    )}
+                                    title="Move down"
+                                  >
+                                    <ArrowDown size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateWelcomeDraft(item.id, { isActive: !item.isActive })
+                                    }
+                                    className={cn(
+                                      'px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer border',
+                                      item.isActive
+                                        ? isLight
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                        : isLight
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    )}
+                                  >
+                                    {item.isActive ? 'Deactivate' : 'Activate'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingWelcomeId(isEditing ? null : item.id)
+                                    }
+                                    className={cn(
+                                      'p-1.5 rounded-lg cursor-pointer',
+                                      isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/10 hover:bg-white/20 text-white'
+                                    )}
+                                    title={isEditing ? 'Done editing' : 'Edit'}
+                                  >
+                                    <Edit3 size={13} />
+                                  </button>
+                                </>
                               )}
-                              title="Move up"
-                            >
-                              <ArrowUp size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === welcomeDrafts.length - 1}
-                              onClick={() => handleMoveWelcomeItem(idx, 1)}
-                              className={cn(
-                                'p-1.5 rounded-lg disabled:opacity-30 cursor-pointer',
-                                isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/10 hover:bg-white/20 text-white'
+                              {canDeleteSupport && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteWelcomeDraft(item.id)}
+                                  className={cn(
+                                    'p-1.5 rounded-lg border cursor-pointer',
+                                    isLight
+                                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
+                                      : 'bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border-rose-500/20'
+                                  )}
+                                  title="Delete welcome question"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
                               )}
-                              title="Move down"
-                            >
-                              <ArrowDown size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleUpdateWelcomeDraft(item.id, { isActive: !item.isActive })
-                              }
-                              className={cn(
-                                'px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer border',
-                                item.isActive
-                                  ? isLight
-                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                  : isLight
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                              )}
-                            >
-                              {item.isActive ? 'Deactivate' : 'Activate'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditingWelcomeId(isEditing ? null : item.id)
-                              }
-                              className={cn(
-                                'p-1.5 rounded-lg cursor-pointer',
-                                isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-white/10 hover:bg-white/20 text-white'
-                              )}
-                              title={isEditing ? 'Done editing' : 'Edit'}
-                            >
-                              <Edit3 size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteWelcomeDraft(item.id)}
-                              className={cn(
-                                'p-1.5 rounded-lg border cursor-pointer',
-                                isLight
-                                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
-                                  : 'bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border-rose-500/20'
-                              )}
-                              title="Delete welcome question"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -7287,32 +7637,36 @@ export default function CipherCustomerSupport({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleSyncDefaultAgents}
-                disabled={isSyncingAgents}
-                className={cn(
-                  'px-3.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50',
-                  isLight
-                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
-                    : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
-                )}
-              >
-                <Database size={13} />
-                <span>{isSyncingAgents ? 'Syncing...' : 'Sync Default Agents'}</span>
-              </button>
+            {(canCreateSupport || canEditSupport) && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSyncDefaultAgents}
+                  disabled={isSyncingAgents}
+                  className={cn(
+                    'px-3.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50',
+                    isLight
+                      ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                      : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
+                  )}
+                >
+                  <Database size={13} />
+                  <span>{isSyncingAgents ? 'Syncing...' : 'Sync Default Agents'}</span>
+                </button>
 
-              <button
-                type="button"
-                data-testid="add-agent-profile-btn"
-                onClick={openCreateAgentModal}
-                className="px-4 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus size={14} />
-                <span>Add Support Agent</span>
-              </button>
-            </div>
+                {canCreateSupport && (
+                  <button
+                    type="button"
+                    data-testid="add-agent-profile-btn"
+                    onClick={openCreateAgentModal}
+                    className="px-4 py-2 rounded-xl bg-[#009e42] hover:bg-[#02b54d] text-[#ffffff] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Add Support Agent</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {managedAgentsList.length === 0 ? (
@@ -7397,76 +7751,82 @@ export default function CipherCustomerSupport({
                     </div>
                   </div>
 
-                  <div className={cn('flex flex-wrap items-center justify-between gap-2 pt-3 border-t', isLight ? 'border-slate-200' : 'border-white/10')}>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleAgentActive(agent)}
-                      className={cn(
-                        'px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border',
-                        agent.isActive !== false
-                          ? isLight
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                          : isLight
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      )}
-                    >
-                      {agent.isActive !== false ? 'Deactivate' : 'Activate'}
-                    </button>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditAgentModal(agent)}
-                        className={cn(
-                          'px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer border',
-                          isLight
-                            ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
-                            : 'bg-white/10 hover:bg-white/20 border-transparent text-white'
-                        )}
-                      >
-                        <Camera size={12} />
-                        <span>Edit / Photo</span>
-                      </button>
-
-                      {pendingDeleteAgentId === agent.id ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteAgentProfile(agent)}
-                            className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-[#ffffff] text-[10px] font-black uppercase cursor-pointer"
-                          >
-                            Confirm
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeleteAgentId(null)}
-                            className={cn(
-                              'px-2 py-1.5 rounded-xl text-[10px] cursor-pointer',
-                              isLight ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-white/75'
-                            )}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
+                  {(canEditSupport || canDeleteSupport) && (
+                    <div className={cn('flex flex-wrap items-center justify-between gap-2 pt-3 border-t', isLight ? 'border-slate-200' : 'border-white/10')}>
+                      {canEditSupport ? (
                         <button
                           type="button"
-                          onClick={() => setPendingDeleteAgentId(agent.id)}
+                          onClick={() => handleToggleAgentActive(agent)}
                           className={cn(
-                            'p-1.5 rounded-xl border cursor-pointer',
-                            isLight
-                              ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
-                              : 'bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border-rose-500/20'
+                            'px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border',
+                            agent.isActive !== false
+                              ? isLight
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : isLight
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                           )}
-                          title="Delete agent profile"
                         >
-                          <Trash2 size={13} />
+                          {agent.isActive !== false ? 'Deactivate' : 'Activate'}
                         </button>
-                      )}
+                      ) : <span />}
+
+                      <div className="flex items-center gap-1.5">
+                        {canEditSupport && (
+                          <button
+                            type="button"
+                            onClick={() => openEditAgentModal(agent)}
+                            className={cn(
+                              'px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer border',
+                              isLight
+                                ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+                                : 'bg-white/10 hover:bg-white/20 border-transparent text-white'
+                            )}
+                          >
+                            <Camera size={12} />
+                            <span>Edit / Photo</span>
+                          </button>
+                        )}
+
+                        {canDeleteSupport && (pendingDeleteAgentId === agent.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAgentProfile(agent)}
+                              className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-[#ffffff] text-[10px] font-black uppercase cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteAgentId(null)}
+                              className={cn(
+                                'px-2 py-1.5 rounded-xl text-[10px] cursor-pointer',
+                                isLight ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-white/75'
+                              )}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteAgentId(agent.id)}
+                            className={cn(
+                              'p-1.5 rounded-xl border cursor-pointer',
+                              isLight
+                                ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
+                                : 'bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border-rose-500/20'
+                            )}
+                            title="Delete agent profile"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               ))}
             </div>

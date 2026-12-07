@@ -39,6 +39,7 @@ import { useMode } from '../contexts/ModeContext';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { db, auth } from '../lib/firebase';
 import { broadcastActivity } from '../lib/activity_logger';
+import { claimDailyCheckIn } from '../services/dailyCheckInService';
 import { 
   collection, 
   doc, 
@@ -866,11 +867,6 @@ export default function Rewards() {
   // DAILY CHECK IN TRIGGER
   const handleDailyCheckIn = async () => {
     if (isSubmitting) return;
-    if (!auth.currentUser && auth.authStateReady) {
-      await auth.authStateReady();
-    }
-    const authUser = auth.currentUser || user;
-    if (!authUser || !authUser.uid) return;
     if (!isDailyClaimable) {
       toast.error("You are currently on a 24-hour claim cycle lock.");
       return;
@@ -878,77 +874,9 @@ export default function Rewards() {
 
     setIsSubmitting(true);
     try {
-      const nowIso = new Date().toISOString();
-      const userRef = doc(db, 'users', authUser.uid);
-      
-      await runTransaction(db, async (transaction) => {
-        const userSnap = await transaction.get(userRef);
-        if (!userSnap.exists()) {
-          throw new Error("Core profile record does not exist on Capital Growth Alliance protocol.");
-        }
-
-        const userData = userSnap.data();
-        const existingWithdrawMethods = userData.withdraw_methods || {};
-        const currentStreak = existingWithdrawMethods.current_streak || 0;
-        const lastCheckIn = existingWithdrawMethods.last_check_in || '';
-        const claimedDatesList = existingWithdrawMethods.claimed_dates || userData.claimed_dates || [];
-        const claimedDatesSet = new Set(claimedDatesList);
-
-        if (claimedDatesSet.has(todayStr)) {
-          throw new Error("Safety protocol triggered: Attestation already signed for today.");
-        }
-
-        const yesterdayDate = new Date();
-        yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-        const yStr = [yesterdayDate.getFullYear(), String(yesterdayDate.getMonth() + 1).padStart(2, '0'), String(yesterdayDate.getDate()).padStart(2, '0')].join('-');
-        const lastCheckInDateOnly = lastCheckIn ? lastCheckIn.split('T')[0] : '';
-
-        let newStreak = 1;
-        if (lastCheckIn) {
-          if (lastCheckInDateOnly === yStr) {
-            newStreak = currentStreak + 1;
-          } else if (lastCheckInDateOnly === todayStr) {
-            newStreak = currentStreak;
-          } else {
-            newStreak = 1;
-          }
-        }
-
-        const newClaimedDates = [...claimedDatesList, todayStr];
-        const newPointsBalance = (existingWithdrawMethods.points_balance || userData.points_balance || 0) + 1;
-        const newTotalClaimedDays = (existingWithdrawMethods.total_claimed_days || 0) + 1;
-
-        transaction.update(userRef, {
-          points_balance: newPointsBalance,
-          withdraw_methods: {
-            ...existingWithdrawMethods,
-            points_balance: newPointsBalance,
-            total_claimed_days: newTotalClaimedDays,
-            current_streak: newStreak,
-            last_check_in: nowIso,
-            claimed_dates: newClaimedDates
-          }
-        });
-
-        const txRef = doc(collection(db, 'transactions'));
-        transaction.set(txRef, {
-          user_id: authUser.uid,
-          type: 'points_gain',
-          amount: 1,
-          status: 'approved',
-          created_at: nowIso,
-          description: 'Daily Check-In Incentive'
-        });
-
-        const notifRef = doc(collection(db, 'notifications'));
-        transaction.set(notifRef, {
-          user_id: authUser.uid,
-          type: 'success',
-          title: 'Daily Check-In Successful',
-          message: 'Successfully checked in! +1 Point (PTS) has been credited.',
-          read: false,
-          created_at: nowIso
-        });
+      await claimDailyCheckIn({
+        fallbackUid: user?.uid,
+        notificationMessage: 'Successfully checked in! +1 Point (PTS) has been credited.',
       });
 
       toast.success("Successfully checked-in today! +1 Point credited.");
@@ -961,7 +889,7 @@ export default function Rewards() {
         "✔️"
       );
     } catch (err: any) {
-      toast.error(err.message || "Something went wrong.");
+      toast.error(err?.message || "Something went wrong.");
     } finally {
       setIsSubmitting(false);
     }
@@ -997,10 +925,15 @@ export default function Rewards() {
 
         const userData = userSnap.data();
         const existingWithdrawMethods = userData.withdraw_methods || {};
-        const newPointsBalance = (existingWithdrawMethods.points_balance || 0) - ptsToConvert;
+        const existingPoints = Number(existingWithdrawMethods.points_balance ?? userData.points_balance ?? 0);
+        if (ptsToConvert > existingPoints) {
+          throw new Error("Insufficient points for conversion.");
+        }
+        const newPointsBalance = Math.max(0, existingPoints - ptsToConvert);
         const newRewardDollarBalance = (existingWithdrawMethods.reward_dollar_balance || 0) + dollarReward;
 
         transaction.update(userRef, {
+          points_balance: newPointsBalance,
           withdraw_methods: {
             ...existingWithdrawMethods,
             points_balance: newPointsBalance,

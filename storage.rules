@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedSupportAttachmentMime() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif)') ||
+             request.resource.contentType == 'application/pdf' ||
+             request.resource.contentType == 'text/plain' ||
+             request.resource.contentType == 'application/msword' ||
+             request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+
+    function isAllowedProfilePhotoMime() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    match /profile_photos/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+                   request.auth.uid == userId &&
+                   fileName.size() >= 3 &&
+                   fileName.size() <= 160 &&
+                   request.resource != null &&
+                   request.resource.size > 0 &&
+                   request.resource.size <= 5 * 1024 * 1024 &&
+                   isAllowedProfilePhotoMime();
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /support_attachments/{ticketId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+                   ticketId.size() >= 3 &&
+                   fileName.size() >= 3 &&
+                   request.resource != null &&
+                   request.resource.size > 0 &&
+                   request.resource.size <= 10 * 1024 * 1024 &&
+                   isAllowedSupportAttachmentMime();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

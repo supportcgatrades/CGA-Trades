@@ -256,6 +256,7 @@ const SYNONYM_MAP: Record<string, string> = {
   tiers: 'plan',
   tier: 'plan',
   packages: 'plan',
+  package: 'plan',
   limits: 'limit',
   minimums: 'minimum',
   min: 'minimum',
@@ -264,6 +265,15 @@ const SYNONYM_MAP: Record<string, string> = {
   benefits: 'benefit',
   advantages: 'benefit',
   advantage: 'benefit',
+  perks: 'benefit',
+  perk: 'benefit',
+  steps: 'step',
+  follow: 'follow',
+  begin: 'start',
+  starting: 'start',
+  started: 'start',
+  personnel: 'representative',
+  attend: 'attend',
   fees: 'fee',
   charges: 'fee',
   hours: 'schedule',
@@ -369,12 +379,20 @@ export function normalizeQueryText(raw: string): string {
     )
     .replace(/\badd\s+funds?\b/g, 'deposit')
     .replace(/\bfund\s+(?:my\s+|the\s+|an?\s+)?(?:cga\s+)?(?:account|wallet)\b/g, 'deposit')
+    .replace(/\bwhy\s+(?:should\s+i|to)\s+invest(?:\s+(?:with|on)\s+cga(?:\s+trades?)?)?\b/g, 'benefits of cga')
+    .replace(/\b(?:how\s+(?:do|can)\s+i|ways?\s+to)\s+invest(?:\s+(?:with|on)\s+cga(?:\s+trades?)?)?\b/g, 'how to invest')
     .replace(/\bget\s+started\s+invest(?:ing)?\b/g, 'how to invest')
+    .replace(/\b(?:how\s+(?:can|do)\s+i|ways?\s+to)\s+get\s+started(?:\s+(?:with|on)\s+cga(?:\s+trades?)?)?\b/g, 'how do i get started')
+    .replace(/\b(?:im|i\s*am)\s+new\s+here\s*(?:how\s+(?:do|can)\s+i\s+begin)?\b/g, 'how do i get started')
+    .replace(/\b(?:make|place|do)\s+(?:my\s+)?first\s+invest(?:ment|ing)?\b/g, 'how to invest')
+    .replace(/\bwhat\s+steps\s+(?:do\s+i\s+|should\s+i\s+)?follow\s+to\s+invest\b/g, 'how to invest')
     .replace(/\bstart\s+investing\b/g, 'how to invest')
     .replace(/\bcash\s+out\b/g, 'withdraw')
     .replace(/\breal\s+person\b/g, 'live agent')
     .replace(/\bhuman\s+assistant\b/g, 'live agent')
     .replace(/\bsupport\s+representative\b/g, 'live agent')
+    .replace(/\bsupport\s+personnel\b/g, 'live agent')
+    .replace(/\bcustomer\s+(?:service|support)\s+personnel\b/g, 'live agent')
     .replace(/\$+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -695,14 +713,45 @@ export function detectHumanAgentIntent(text: string): boolean {
   if (isInformationalQuestion) return false;
 
   const extraPatterns = [
-    /\b(speak|talk|connect|chat)\s+(to|with)\s+(a\s+)?(live\s+|human\s+)?(customer\s+)?(support|care|service|agent|person|representative)\b/,
+    /\b(speak|talk|connect|chat)\s+(to|with)\s+(a\s+)?(live\s+|human\s+)?(customer\s+)?(support|care|service|agent|person|representative|personnel)\b/,
     /\btransfer\s+(me\s+)?to\s+(a\s+)?(live\s+)?(support|agent|human|admin)\b/,
-    /\b(i want|i need|please connect|connect me)\b.*\b(live\s+(chat|support|agent)|customer\s+(service|care|support|assistance)|human\s+assistant|real\s+person|live\s+agent)\b/,
-    /^(live\s+support|live\s+chat|live\s+agent|customer\s+service|customer\s+care)$/,
-    /\bcan\s+someone\s+help\s+me\b/,
+    /\b(i want|i need|please connect|connect me)\b.*\b(live\s+(chat|support|agent)|customer\s+(service|care|support|assistance)|human\s+assistant|real\s+person|live\s+agent|human\s+agent)\b/,
+    /^(live\s+support|live\s+chat|live\s+agent|customer\s+service|customer\s+care|live\s+agent\s+please)$/,
+    /\bcan\s+someone\s+(help\s+me|attend\s+to\s+me|assist\s+me)\b/,
+    /\battend\s+to\s+me\b/,
   ];
 
   return extraPatterns.some((re) => re.test(normalized));
+}
+
+function buildStep4PaymentGuidance(
+  safeContext?: ReturnType<typeof buildSafeUserContext> | null
+): string {
+  if (!safeContext || !safeContext.isCountryKnown) {
+    return (
+      '\n\n**Country Confirmation Required for Payment Options:** Payment methods depend strictly on your registered country. Please let me know your country (for example, **Nigeria** or another country), or sign in so I can confirm the exact payment methods available to you.'
+    );
+  }
+
+  if (safeContext.isNigeria) {
+    const liteLine =
+      safeContext.interfaceMode === 'lite'
+        ? '\n• **Minimum Note:** Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
+        : '\n• **Minimum Note:** Regular Plan minimum is **$100** (`$100–$90,000`).';
+    return (
+      '\n\n**Payment Methods Available for Nigeria:**\n' +
+      '• **OPay Nigerian Bank Transfer:** Bank: **OPay** | Account Number: **`6550002094`** | Account Name: **TAVARI WAVE NETWORK/CGA TRADES**.\n' +
+      '• **Crypto:** **Bitcoin (BTC Native Network)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) or **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`).' +
+      liteLine
+    );
+  }
+
+  return (
+    `\n\n**Payment Methods Available for International Accounts (${safeContext.country}):**\n` +
+    '• **Crypto:** **Bitcoin (BTC Native Network)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) or **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`).\n' +
+    '• **Dedicated Bank Account Request:** Click **Request Account** on the deposit screen to request dedicated bank transfer details from support.\n' +
+    '• **Minimum Note:** Regular Plan: $100–$90,000.'
+  );
 }
 
 function formatDynamicContextNote(
@@ -716,15 +765,12 @@ function formatDynamicContextNote(
   switch (entry.dynamicContextType) {
     case 'regional_limits': {
       if (safeContext.planLimits?.summaryText) {
-        return `\n\nCurrent Account Limits Summary:\n${safeContext.planLimits.summaryText}`;
+        return `\n\nCurrent Plan Ranges:\n${safeContext.planLimits.summaryText}`;
       }
       return '';
     }
     case 'regional_deposits': {
-      if (safeContext.isAuthenticated && Array.isArray(safeContext.paymentMethodsAllowed)) {
-        return `\n\nEligible Payment Methods for Your Account (${safeContext.country}):\n• ${safeContext.paymentMethodsAllowed.join('\n• ')}`;
-      }
-      return '';
+      return buildStep4PaymentGuidance(safeContext);
     }
     case 'regional_withdrawal_schedule': {
       if (safeContext.withdrawalSchedule?.summaryText) {
@@ -749,72 +795,82 @@ function resolveEntryAnswerText(
   entry: SupportKnowledgeEntry,
   safeContext?: ReturnType<typeof buildSafeUserContext> | null
 ): string {
-  if (!entry.adminManualEdit && safeContext?.livePlans && safeContext.livePlans.length > 0) {
-    if (entry.id === 'kb_investment_plans') {
-      const planBullets = safeContext.livePlans.map((p) => {
-        const idLower = p.id.toLowerCase();
-        const botLabel = idLower.includes('elite')
-          ? 'AI 3.0'
-          : idLower.includes('premium')
-          ? 'AI 2.5'
-          : 'AI 2.0';
-        const statusNote = p.activeStatus === false ? ' *(Currently Paused)*' : '';
-        const isNgLite =
-          idLower.includes('regular') &&
-          safeContext.isNigeria &&
-          safeContext.interfaceMode === 'lite';
-        const rangeText = isNgLite
-          ? `\`$${p.min.toLocaleString()} – $${p.max.toLocaleString()}\` *(Nigeria CGA Lite)*`
-          : `\`$${p.min.toLocaleString()} – $${p.max.toLocaleString()}\``;
-        return `• **${p.name}**${statusNote}: Base ROI **${(p.weekdayRoi * 100).toFixed(1)}% daily (Weekday)** / **${(
-          p.weekendRoi * 100
-        ).toFixed(1)}% (Weekend)** • Range: ${rangeText} • Plan minWithdrawal parameter: \`$${p.minWithdrawal.toLocaleString()}\` • Activates **${botLabel}**.`;
-      });
-      const limitsFooter = safeContext.planLimits?.summaryText
-        ? `\n\nCurrent Account Limits Summary:\n${safeContext.planLimits.summaryText}`
-        : '';
+  if (!entry.adminManualEdit) {
+    if (entry.id === 'kb_getting_started' || entry.id === 'kb_how_to_invest') {
+      const stepsBody =
+        'Follow these four steps to get started and invest on CGA Trades:\n\n' +
+        '1. **Click Invest on the Dashboard:** Select **Invest** directly from your main dashboard.\n' +
+        '2. **Select Your Investment Amount:** Choose the amount you wish to invest based on your preferred plan and its minimum limit.\n' +
+        '3. **Proceed with the Investment:** Review your details and proceed with the investment.\n' +
+        '4. **Complete Payment:** Finish payment using the payment method eligible for your registered country.';
+      return `${stepsBody}${buildStep4PaymentGuidance(safeContext)}`;
+    }
+
+    if (entry.id === 'kb_how_to_deposit' || entry.id === 'kb_deposit_payment_methods' || entry.id === 'kb_payment_instructions') {
+      if (safeContext?.isCountryKnown && safeContext.isNigeria) {
+        return (
+          'Deposit options for your **Nigeria** account:\n\n' +
+          '• **OPay Nigerian Bank Transfer:** Bank: **OPay** | Account Number: **`6550002094`** | Account Name: **TAVARI WAVE NETWORK/CGA TRADES**.\n' +
+          '• **Crypto:** **Bitcoin (BTC Native)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) and **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`). *(Do NOT send USDT on ERC20 or BEP20.)*\n\n' +
+          (safeContext.interfaceMode === 'lite'
+            ? 'Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
+            : 'Regular Plan: $100–$90,000.')
+        );
+      }
+      if (safeContext?.isCountryKnown && !safeContext.isNigeria) {
+        return (
+          `Deposit options for your **${safeContext.country}** account:\n\n` +
+          '• **Crypto:** **Bitcoin (BTC Native)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) and **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`). *(Do NOT send USDT on ERC20 or BEP20.)*\n' +
+          '• **Dedicated Bank Account Request:** Click **Request Account** on the deposit screen to request dedicated bank transfer details.\n\n' +
+          'Regular Plan: $100–$90,000.'
+        );
+      }
       return (
-        'CGA Trades offers three 24-hour investment tiers on **Invest (`/invest`)** powered by live platform plan parameters:\n\n' +
-        planBullets.join('\n') +
-        '\n\nEvery investment operates on a **24-hour harvest cycle**. Standard withdrawals on `/fund/withdraw` require a **`$200`** minimum Available Balance and apply a **`20%`** withdrawal fee.' +
-        limitsFooter
+        'To deposit on CGA Trades, choose **Invest** on your dashboard, enter your amount, and proceed to payment.\n\n' +
+        '**Country Confirmation Needed:** Available deposit payment methods depend strictly on your registered country. Please share your country (e.g., **Nigeria** or an **international country**), or sign in so I can display the exact payment options available for you.'
       );
     }
 
-    if (entry.id === 'kb_investment_limits') {
-      const reg =
-        safeContext.livePlans.find((p) => p.id.toLowerCase().includes('regular')) ||
-        safeContext.livePlans[0];
-      const prem = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('premium'));
-      const elite = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('elite'));
-      const limitsFooter = safeContext.planLimits?.summaryText
-        ? `\n\nCurrent Account Limits Summary:\n${safeContext.planLimits.summaryText}`
-        : '';
-      const planSummaryParts: string[] = [];
-      if (reg) {
-        planSummaryParts.push(
-          `${reg.name} \`$${reg.min.toLocaleString()} – $${reg.max.toLocaleString()}\` (minWithdrawal \`$${reg.minWithdrawal.toLocaleString()}\`)`
+    if (safeContext?.livePlans && safeContext.livePlans.length > 0) {
+      if (entry.id === 'kb_investment_plans') {
+        const isNgLite = Boolean(
+          safeContext.isCountryKnown && safeContext.isNigeria && safeContext.interfaceMode === 'lite'
+        );
+        const reg = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('regular'));
+        const prem = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('premium'));
+        const elite = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('elite'));
+
+        const regularLine = isNgLite
+          ? '• Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
+          : `• **Regular Plan:** \`$100–$${(reg?.max ?? 90000).toLocaleString()}\` (Base ROI **${((reg?.weekdayRoi ?? 0.02) * 100).toFixed(1)}% daily Weekday** / **${((reg?.weekendRoi ?? 0.01) * 100).toFixed(1)}% Weekend**)`;
+        const premiumLine = `• **Premium Plan:** \`$${(prem?.min ?? 100000).toLocaleString()}–$${(prem?.max ?? 900000).toLocaleString()}\` (Base ROI **${((prem?.weekdayRoi ?? 0.025) * 100).toFixed(1)}% daily Weekday** / **${((prem?.weekendRoi ?? 0.015) * 100).toFixed(1)}% Weekend**)`;
+        const eliteMaxCapped = Math.min(elite?.max ?? 15000000, 15000000);
+        const eliteLine = `• **Elite Plan:** \`$${(elite?.min ?? 1000000).toLocaleString()}–$${eliteMaxCapped.toLocaleString()}\` (Base ROI **${((elite?.weekdayRoi ?? 0.03) * 100).toFixed(1)}% daily Weekday** / **${((elite?.weekendRoi ?? 0.015) * 100).toFixed(1)}% Weekend**)`;
+
+        return (
+          'CGA Trades offers three 24-hour investment plans:\n\n' +
+          `${regularLine}\n${premiumLine}\n${eliteLine}\n\n` +
+          'Click **Invest** on your dashboard to choose a plan and enter your amount.'
         );
       }
-      if (prem) {
-        planSummaryParts.push(
-          `${prem.name} \`$${prem.min.toLocaleString()} – $${prem.max.toLocaleString()}\` (minWithdrawal \`$${prem.minWithdrawal.toLocaleString()}\`)`
+
+      if (entry.id === 'kb_investment_limits') {
+        const isNgLite = Boolean(
+          safeContext.isCountryKnown && safeContext.isNigeria && safeContext.interfaceMode === 'lite'
+        );
+        const prem = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('premium'));
+        const elite = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('elite'));
+        const eliteMaxCapped = Math.min(elite?.max ?? 15000000, 15000000);
+        const regularLine = isNgLite
+          ? '• Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
+          : '• **Regular Plan:** `$100–$90,000`';
+        return (
+          'Here are the current investment plan ranges on CGA Trades:\n\n' +
+          `${regularLine}\n` +
+          `• **Premium Plan:** \`$${(prem?.min ?? 100000).toLocaleString()}–$${(prem?.max ?? 900000).toLocaleString()}\`\n` +
+          `• **Elite Plan:** \`$${(elite?.min ?? 1000000).toLocaleString()}–$${eliteMaxCapped.toLocaleString()}\``
         );
       }
-      if (elite) {
-        planSummaryParts.push(
-          `${elite.name} \`$${elite.min.toLocaleString()} – $${elite.max.toLocaleString()}\` (minWithdrawal \`$${elite.minWithdrawal.toLocaleString()}\`)`
-        );
-      }
-      return (
-        'CGA Trades investment minimums and maximums follow live platform plan settings and your registered account country and mode:\n\n' +
-        `• **Live Active Plan Ranges (${safeContext.isNigeria ? 'Nigeria' : 'International'}, CGA ${
-          safeContext.interfaceMode === 'beta' ? 'Beta' : 'Lite'
-        }):** ${planSummaryParts.join(' | ')}.\n` +
-        '• **Regional Regular Plan Rule:** Nigeria accounts have a `$10` minimum in **CGA Lite** (`$100` in **CGA Beta**), while International (outside Nigeria) accounts follow the live Regular plan minimum (`$100` default).\n\n' +
-        'Standard `/fund/withdraw` portal minimum is **`$200`** with a **`20%`** withdrawal fee.' +
-        limitsFooter
-      );
     }
   }
 
@@ -894,7 +950,7 @@ function tryEvaluateInvestmentCalculation(
             id: 'elite',
             name: 'Elite Plan',
             min: 1000000,
-            max: 50000000,
+            max: 15000000,
             weekdayRoi: 0.03,
             weekendRoi: 0.015,
             cycleDurationHours: 24,
@@ -904,6 +960,11 @@ function tryEvaluateInvestmentCalculation(
         ]
   )
     .filter((p) => p.activeStatus !== false)
+    .map((p) =>
+      p.id.toLowerCase().includes('elite')
+        ? { ...p, max: Math.min(p.max, 15000000) }
+        : p
+    )
     .slice()
     .sort((a, b) => a.min - b.min);
 
@@ -1008,7 +1069,6 @@ function tryEvaluateInvestmentCalculation(
       'kb_investment_limits',
       'kb_investment_enquiries',
       'kb_ai_marketplace',
-      'kb_how_to_withdraw',
     ],
   };
 }
@@ -1365,28 +1425,94 @@ function resolveContextualFollowUpQuery(
   return {};
 }
 
-export function computeSuggestedFollowUps(params: {
+const TOPIC_CATEGORY_GROUPS: Record<string, string[]> = {
+  investment: [
+    'Getting Started',
+    'How to invest',
+    'Investment',
+    'Investment plans',
+    'Investment limits',
+    'Investment enquiries',
+    'Marketplace',
+  ],
+  deposit: [
+    'Deposit',
+    'How to make deposits',
+    'Deposit payment methods',
+    'Payment instructions',
+  ],
+  withdrawal: [
+    'Withdrawal',
+    'How to make withdrawals',
+    'Withdrawal requirements',
+    'Wallet and Balances',
+  ],
+  rewards: [
+    'Rewards',
+    'Referral programme',
+    'Referral benefits',
+    'Benefits of CGA Trades',
+    'CGA Token',
+  ],
+  transfers: [
+    'Internal Transfer',
+    'Wallet and Balances',
+    'Transaction history',
+  ],
+  security: [
+    'Security',
+    'Account verification',
+    'Account registration',
+    'Account management',
+  ],
+  markets: [
+    'Markets & Securities',
+    'Loans & Retirement',
+    'Mining',
+    'CGA Token',
+  ],
+  general: [
+    'What is CGA Trades?',
+    'About CGA Trades',
+    'Benefits of CGA Trades',
+    'General Information',
+    'Frequently asked questions',
+    'Getting Started',
+  ],
+  support: [
+    'Contacting customer support',
+    'Requesting a live support agent',
+  ],
+};
+
+export function getRelatedTopicGroupCategories(categoryOrTitle: string): string[] {
+  const lower = String(categoryOrTitle || '').trim().toLowerCase();
+  if (!lower) return TOPIC_CATEGORY_GROUPS.general;
+
+  for (const categories of Object.values(TOPIC_CATEGORY_GROUPS)) {
+    if (categories.some((c) => c.toLowerCase() === lower)) {
+      return categories;
+    }
+  }
+  if (/invest|plan|limit|roi|compound|start/.test(lower)) return TOPIC_CATEGORY_GROUPS.investment;
+  if (/deposit|payment|opay|crypto/.test(lower)) return TOPIC_CATEGORY_GROUPS.deposit;
+  if (/withdraw|cashout|payout/.test(lower)) return TOPIC_CATEGORY_GROUPS.withdrawal;
+  if (/reward|refer|bonus|point|benefit/.test(lower)) return TOPIC_CATEGORY_GROUPS.rewards;
+  if (/transfer|wallet|balance|transaction/.test(lower)) return TOPIC_CATEGORY_GROUPS.transfers;
+  if (/security|verify|pin|password|register|account/.test(lower)) return TOPIC_CATEGORY_GROUPS.security;
+  if (/market|stock|bond|loan|retire|401|mine|mining|token/.test(lower)) return TOPIC_CATEGORY_GROUPS.markets;
+  if (/support|agent|contact/.test(lower)) return TOPIC_CATEGORY_GROUPS.support;
+  return TOPIC_CATEGORY_GROUPS.general;
+}
+
+function getAllTopicCandidateQuestions(params: {
   matchedEntry?: SupportKnowledgeEntry | null;
   followUpEntryIdsOverride?: string[];
   entries: SupportKnowledgeEntry[];
   userText?: string;
-  clarificationOptions?: string[];
-  requestHumanAgent?: boolean;
+  topicCategory?: string;
 }): string[] {
-  const {
-    matchedEntry,
-    followUpEntryIdsOverride,
-    entries,
-    userText = '',
-    clarificationOptions,
-    requestHumanAgent,
-  } = params;
-
-  if (requestHumanAgent) return [];
-  if (clarificationOptions && clarificationOptions.length > 0) {
-    return clarificationOptions.slice(0, 6);
-  }
-
+  const { matchedEntry, followUpEntryIdsOverride, entries, userText = '', topicCategory } = params;
   const activeEntries = (entries || []).filter((e) => isKnowledgeEntryPubliclyActive(e));
   if (activeEntries.length === 0) return [];
 
@@ -1394,6 +1520,11 @@ export function computeSuggestedFollowUps(params: {
   const normMatchedTitle = matchedEntry ? normalizeQueryText(matchedEntry.title) : '';
   const selected: string[] = [];
   const seenNorm = new Set<string>();
+
+  const targetCat = matchedEntry?.category || topicCategory || inferSupportCategory(userText);
+  const allowedCategories = new Set(
+    getRelatedTopicGroupCategories(targetCat).map((c) => c.toLowerCase())
+  );
 
   const pushUnique = (questionText: string) => {
     const clean = String(questionText || '').trim();
@@ -1406,91 +1537,129 @@ export function computeSuggestedFollowUps(params: {
     selected.push(clean);
   };
 
-  // 1. Prioritize configured followUpEntryIds that point to active published KB entries
+  // 1. Prioritize explicitly configured followUpEntryIds (filtered to same topic domain)
   const targetIds = followUpEntryIdsOverride || matchedEntry?.followUpEntryIds || [];
   for (const fid of targetIds) {
-    if (selected.length >= 6) break;
     if (matchedEntry && fid === matchedEntry.id) continue;
     const target = activeEntries.find((e) => e.id === fid);
-    if (target) {
-      pushUnique(target.title);
-    }
-  }
-
-  // 2. Include admin-configured followUpQuestions ONLY if a matching active KB entry or live support workflow exists
-  for (const fq of matchedEntry?.followUpQuestions || []) {
-    if (selected.length >= 6) break;
-    const clean = String(fq || '').trim();
-    if (!clean) continue;
-    if (detectHumanAgentIntent(clean)) {
-      pushUnique(clean);
+    if (!target || target.triggersLiveSupport) continue;
+    if (
+      matchedEntry &&
+      !allowedCategories.has((target.category || '').toLowerCase()) &&
+      (target.category || '').toLowerCase() !== (matchedEntry.category || '').toLowerCase()
+    ) {
       continue;
     }
+    pushUnique(target.title);
+  }
+
+  // 2. Include entry-specific followUpQuestions strictly within the same topic domain
+  for (const fq of matchedEntry?.followUpQuestions || []) {
+    const clean = String(fq || '').trim();
+    if (!clean) continue;
     const check = matchKnowledgeBaseQuestion(clean, activeEntries, undefined, undefined, {
       skipFollowUps: true,
     });
-    if (check.matched && !check.unmatched && (!matchedEntry || check.entryId !== matchedEntry.id)) {
+    if (
+      check.matched &&
+      !check.unmatched &&
+      !check.requestHumanAgent &&
+      (!matchedEntry || check.entryId !== matchedEntry.id) &&
+      allowedCategories.has((check.topicCategory || '').toLowerCase())
+    ) {
       pushUnique(clean);
     }
   }
 
-  // 3. Backfill from relevant active KB entries up to 4-5 items so every answer guides forward
-  if (selected.length < 4 && matchedEntry) {
-    const matchedCatLower = (matchedEntry.category || '').toLowerCase();
-    const sameCategory = activeEntries.filter(
-      (e) =>
-        e.id !== matchedEntry.id &&
-        (e.category || '').toLowerCase() === matchedCatLower &&
-        !e.triggersLiveSupport
-    );
-    for (const e of sameCategory) {
-      if (selected.length >= 5) break;
-      pushUnique(e.title);
-    }
-
-    // Cross-topic natural progression
-    const progressionIds = [
-      'kb_investment_plans',
-      'kb_how_to_deposit',
-      'kb_wallet_balances_overview',
-      'kb_how_to_withdraw',
-      'kb_rewards_system',
-      'kb_what_is_cga_trades',
-    ];
-    for (const pid of progressionIds) {
-      if (selected.length >= 5) break;
-      if (pid === matchedEntry.id) continue;
-      const target = activeEntries.find((e) => e.id === pid);
-      if (target) pushUnique(target.title);
-    }
+  // 3. Backfill strictly from entries sharing the exact category or related topic group
+  const sameCategory = activeEntries.filter(
+    (e) =>
+      (!matchedEntry || e.id !== matchedEntry.id) &&
+      !e.triggersLiveSupport &&
+      (e.category || '').toLowerCase() === String(targetCat || '').toLowerCase()
+  );
+  for (const e of sameCategory) {
+    pushUnique(e.title);
   }
 
-  if (selected.length < 3 && !matchedEntry) {
-    const inferredCat = inferSupportCategory(userText).toLowerCase();
-    const inferredMatches = activeEntries.filter(
-      (e) =>
-        !e.triggersLiveSupport &&
-        ((e.category || '').toLowerCase() === inferredCat ||
-          (e.category || '').toLowerCase().includes(inferredCat.split(' ')[0] || ''))
-    );
-    for (const e of inferredMatches) {
-      if (selected.length >= 4) break;
-      pushUnique(e.title);
-    }
-    const coreFallbacks = [
-      'kb_what_is_cga_trades',
-      'kb_how_to_invest',
-      'kb_how_to_deposit',
-      'kb_how_to_withdraw',
-    ];
-    for (const cid of coreFallbacks) {
-      if (selected.length >= 4) break;
-      const target = activeEntries.find((e) => e.id === cid);
-      if (target) pushUnique(target.title);
-    }
+  const sameTopicGroup = activeEntries.filter(
+    (e) =>
+      (!matchedEntry || e.id !== matchedEntry.id) &&
+      !e.triggersLiveSupport &&
+      allowedCategories.has((e.category || '').toLowerCase())
+  );
+  for (const e of sameTopicGroup) {
+    pushUnique(e.title);
   }
 
-  return selected.slice(0, 6);
+  return selected;
+}
+
+export function computeSuggestedFollowUps(params: {
+  matchedEntry?: SupportKnowledgeEntry | null;
+  followUpEntryIdsOverride?: string[];
+  entries: SupportKnowledgeEntry[];
+  userText?: string;
+  topicCategory?: string;
+  clarificationOptions?: string[];
+  requestHumanAgent?: boolean;
+}): string[] {
+  const {
+    matchedEntry,
+    followUpEntryIdsOverride,
+    entries,
+    userText = '',
+    topicCategory,
+    clarificationOptions,
+    requestHumanAgent,
+  } = params;
+
+  if (requestHumanAgent) return [];
+  if (clarificationOptions && clarificationOptions.length > 0) {
+    return clarificationOptions.slice(0, 4);
+  }
+
+  return getAllTopicCandidateQuestions({
+    matchedEntry,
+    followUpEntryIdsOverride,
+    entries,
+    userText,
+    topicCategory,
+  }).slice(0, 4);
+}
+
+/**
+ * Returns additional unexplored same-topic suggested questions when the user taps
+ * "None of the above", excluding previously displayed suggestions to avoid repetition.
+ */
+export function getMoreTopicFollowUps(params: {
+  entryId?: string | null;
+  topicCategory?: string;
+  entries: SupportKnowledgeEntry[];
+  excludeQuestions: string[];
+  userText?: string;
+}): { questions: string[]; hasMore: boolean } {
+  const { entryId, topicCategory, entries, excludeQuestions = [], userText = '' } = params;
+  const activeEntries = (entries || []).filter((e) => isKnowledgeEntryPubliclyActive(e));
+  const matchedEntry = entryId ? activeEntries.find((e) => e.id === entryId) || null : null;
+
+  const excludedNorm = new Set(
+    excludeQuestions.map((q) => normalizeQueryText(q)).filter(Boolean)
+  );
+
+  const allCandidates = getAllTopicCandidateQuestions({
+    matchedEntry,
+    entries: activeEntries,
+    userText,
+    topicCategory,
+  });
+
+  const remaining = allCandidates.filter((q) => !excludedNorm.has(normalizeQueryText(q)));
+  const batch = remaining.slice(0, 4);
+  return {
+    questions: batch,
+    hasMore: remaining.length > batch.length,
+  };
 }
 
 function scoreEntry(
@@ -1529,8 +1698,15 @@ function scoreEntry(
 
     const candTokens = extractMeaningfulTokens(candidateRaw);
     const candCanonicalStr = candTokens.join(' ');
+    const queryHasWhy = /\bwhy\b/.test(normalizedQuery);
+    const candHasWhy = /\bwhy\b/.test(normCand);
+    const queryHasHow = /\bhow\b/.test(normalizedQuery);
+    const candHasHow = /\bhow\b/.test(normCand);
+    const interrogativeMismatch =
+      (queryHasWhy !== candHasWhy && (queryHasWhy || candHasWhy)) ||
+      (queryHasHow !== candHasHow && (queryHasHow || candHasHow));
 
-    if (candCanonicalStr && candCanonicalStr === queryCanonicalStr) {
+    if (candCanonicalStr && candCanonicalStr === queryCanonicalStr && !interrogativeMismatch) {
       return {
         score: i === 0 ? 920 : 880,
         matchedSpecificTokens: Math.max(1, queryTokens.filter(isDomainSpecificToken).length),
@@ -1687,6 +1863,63 @@ export function matchKnowledgeBaseQuestion(
       unmatched: false,
       suggestedFollowUps: [],
     };
+  }
+
+  // 1b. Contextual Country Confirmation Resolution (when previous step asked user for country)
+  const isCountryConfirmEntry = Boolean(
+    contextState?.lastEntryId &&
+      [
+        'kb_getting_started',
+        'kb_how_to_invest',
+        'kb_how_to_deposit',
+        'kb_deposit_payment_methods',
+        'kb_payment_instructions',
+        'kb_investment_plans',
+        'kb_investment_limits',
+      ].includes(contextState.lastEntryId)
+  );
+  if (isCountryConfirmEntry && (!safeContext || !safeContext.isCountryKnown)) {
+    const isNgReply = /\b(nigeria|nigerian|lagos|abuja)\b/i.test(trimmed);
+    const isIntlReply =
+      !isNgReply &&
+      /\b(international|outside nigeria|abroad|usa|united states|america|uk|united kingdom|england|canada|ghana|kenya|south africa|india|germany|france|australia|uae|dubai|europe|asia|other country)\b/i.test(
+        trimmed
+      );
+    if (isNgReply || isIntlReply) {
+      const targetEntry =
+        activeEntries.find((e) => e.id === contextState!.lastEntryId) ||
+        activeEntries.find((e) => e.id === 'kb_getting_started') ||
+        null;
+      if (targetEntry) {
+        const confirmedContext = buildSafeUserContext({
+          isAuthenticated: true,
+          profile: {
+            country: isNgReply ? 'Nigeria' : trimmed.trim(),
+            country_code: isNgReply ? 'NG' : '',
+            email_verified: true,
+          },
+          plans: safeContext?.livePlans,
+          interfaceMode: safeContext?.interfaceMode || 'lite',
+        });
+        return {
+          matched: true,
+          text: resolveEntryAnswerText(targetEntry, confirmedContext),
+          requestHumanAgent: false,
+          topicCategory: targetEntry.category || 'Getting Started',
+          entryId: targetEntry.id,
+          entryTitle: targetEntry.title,
+          score: 980,
+          unmatched: false,
+          suggestedFollowUps: skipFollowUps
+            ? []
+            : computeSuggestedFollowUps({
+                matchedEntry: targetEntry,
+                entries: activeEntries,
+                userText: targetEntry.title,
+              }),
+        };
+      }
+    }
   }
 
   // 2. Deterministic investment amount / ROI calculator

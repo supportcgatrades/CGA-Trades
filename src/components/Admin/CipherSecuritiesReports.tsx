@@ -28,9 +28,19 @@ import { toast } from 'sonner';
 
 interface CipherSecuritiesReportsProps {
   currentUserEmail: string;
+  canApprove?: boolean;
+  canReject?: boolean;
+  canEdit?: boolean;
 }
 
-export default function CipherSecuritiesReports({ currentUserEmail }: CipherSecuritiesReportsProps) {
+export default function CipherSecuritiesReports({
+  currentUserEmail,
+  canApprove = true,
+  canReject = true,
+  canEdit = true,
+}: CipherSecuritiesReportsProps) {
+  const canApproveOrder = canApprove || canEdit;
+  const canRejectOrder = canReject || canEdit;
   const [orders, setOrders] = useState<SecuritiesOrderRecord[]>([]);
   const [holdings, setHoldings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -213,6 +223,14 @@ export default function CipherSecuritiesReports({ currentUserEmail }: CipherSecu
   // Status Change by Cipher Administrator
   const handleAdminAction = async (newStatus: 'filled' | 'rejected' | 'cancelled') => {
     if (!inspectOrder) return;
+    if (newStatus === 'filled' && !canApproveOrder) {
+      toast.error('You do not have permission to authorize and fill securities orders.');
+      return;
+    }
+    if ((newStatus === 'rejected' || newStatus === 'cancelled') && !canRejectOrder) {
+      toast.error('You do not have permission to reject securities orders.');
+      return;
+    }
     setIsProcessing(true);
     try {
       const res = await adminUpdateOrderStatus(inspectOrder.id, newStatus, currentUserEmail, adminNotes);
@@ -638,8 +656,9 @@ export default function CipherSecuritiesReports({ currentUserEmail }: CipherSecu
               <textarea
                 value={adminNotes}
                 onChange={(e) => setAdminNotes(e.target.value)}
+                disabled={!canApproveOrder && !canRejectOrder}
                 placeholder="Enter notes for this audit action..."
-                className="w-full bg-black/40 border border-white/10 rounded-xl p-3 text-xs font-mono outline-none focus:border-aura-lime text-white"
+                className="w-full bg-black/40 border border-white/10 rounded-xl p-3 text-xs font-mono outline-none focus:border-aura-lime text-white disabled:opacity-50"
                 rows={3}
               />
             </div>
@@ -655,20 +674,24 @@ export default function CipherSecuritiesReports({ currentUserEmail }: CipherSecu
 
               {(inspectOrder.status === 'pending' || inspectOrder.status === 'submitted') && (
                 <>
-                  <button
-                    onClick={() => handleAdminAction('rejected')}
-                    disabled={isProcessing}
-                    className="px-5 py-2.5 bg-red-500/20 hover:bg-red-500 text-red-400 hover:text-white rounded-xl text-xs uppercase font-black tracking-wider transition-all"
-                  >
-                    Reject Order
-                  </button>
-                  <button
-                    onClick={() => handleAdminAction('filled')}
-                    disabled={isProcessing}
-                    className="px-6 py-2.5 bg-aura-lime text-black hover:bg-aura-lime/90 rounded-xl text-xs uppercase font-black tracking-widest transition-all"
-                  >
-                    Authorize & Fill Order
-                  </button>
+                  {canRejectOrder && (
+                    <button
+                      onClick={() => handleAdminAction('rejected')}
+                      disabled={isProcessing}
+                      className="px-5 py-2.5 bg-red-500/20 hover:bg-red-500 text-red-400 hover:text-white rounded-xl text-xs uppercase font-black tracking-wider transition-all"
+                    >
+                      Reject Order
+                    </button>
+                  )}
+                  {canApproveOrder && (
+                    <button
+                      onClick={() => handleAdminAction('filled')}
+                      disabled={isProcessing}
+                      className="px-6 py-2.5 bg-aura-lime text-black hover:bg-aura-lime/90 rounded-xl text-xs uppercase font-black tracking-widest transition-all"
+                    >
+                      Authorize & Fill Order
+                    </button>
+                  )}
                 </>
               )}
             </div>

@@ -18,6 +18,8 @@ function sanitizePhotoCandidate(value: unknown): string | null {
 export interface ProfilePhotoSource {
   photoURL?: unknown;
   photoUrl?: unknown;
+  photoStoragePath?: unknown;
+  photo_removed?: unknown;
   avatar?: unknown;
   avatar_url?: unknown;
   avatarUrl?: unknown;
@@ -32,15 +34,17 @@ export interface ProfilePhotoSource {
 }
 
 /**
- * Resolves the user's real profile image URL/dataURL from Firestore profile
+ * Resolves the user's real profile image URL from Firestore profile
  * records and/or Firebase Auth user metadata. Returns `null` when no custom
- * or provider photo exists.
+ * or provider photo exists or when the user explicitly removed their photo.
  */
 export function resolveUserProfilePhoto(
   profile?: ProfilePhotoSource | null,
   user?: { photoURL?: unknown; uid?: unknown; email?: unknown; displayName?: unknown } | null
 ): string | null {
-  const candidates: unknown[] = [
+  const explicitlyRemoved = profile?.photo_removed === true;
+
+  const profileCandidates: unknown[] = [
     profile?.photoURL,
     profile?.photoUrl,
     profile?.avatar,
@@ -50,13 +54,19 @@ export function resolveUserProfilePhoto(
     profile?.profilePicture,
     profile?.profileImage,
     profile?.photoDataUrl,
-    user?.photoURL,
   ];
 
-  for (const candidate of candidates) {
+  for (const candidate of profileCandidates) {
     const clean = sanitizePhotoCandidate(candidate);
     if (clean) return clean;
   }
+
+  if (explicitlyRemoved) {
+    return null;
+  }
+
+  const providerPhoto = sanitizePhotoCandidate(user?.photoURL);
+  if (providerPhoto) return providerPhoto;
 
   return null;
 }

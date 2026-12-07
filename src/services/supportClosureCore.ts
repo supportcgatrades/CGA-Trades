@@ -2,15 +2,15 @@ import fs from 'fs';
 import path from 'path';
 
 export const ONE_HOUR_MS = 60 * 60 * 1000;
-export const INACTIVITY_SEQUENCE_VERSION = 2;
+export const INACTIVITY_SEQUENCE_VERSION = 3;
 export const DEFAULT_INACTIVITY_REMINDER_MINUTES = 5;
-export const DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES = 10;
+export const DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES = 5;
 export const DEFAULT_INACTIVITY_TIMEOUT_MINUTES =
   DEFAULT_INACTIVITY_REMINDER_MINUTES + DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES;
 export const DEFAULT_WARNING_LEAD_MINUTES = DEFAULT_INACTIVITY_CLOSE_AFTER_REMINDER_MINUTES;
 
 export const INACTIVITY_WARNING_MESSAGE =
-  'Are you still there? If you are still there, respond. Otherwise I will close this conversation.';
+  'Are you still available? If you are, kindly respond. Otherwise, this chat will be closed.';
 
 export const INACTIVITY_CLOSE_MESSAGE =
   'It seems you are not available. I am now closing the chat.';
@@ -291,10 +291,10 @@ export function evaluateInactivityTimeoutEligibility(
   const warnedForMs = Number(ticket.inactivityWarningSentForActivityMs || 0);
   const warnedAtMs = Number(ticket.inactivityWarningSentAtMs || 0);
 
-  // Stage 2: Reminder was already sent for this agent reply cycle -> check 10-minute post-reminder closure
+  // Stage 2: Reminder was already sent for this reply cycle -> check 5-minute post-reminder closure
   if (warnedForMs === anchorMs && warnedAtMs > 0) {
     const closeThresholdMs = warnedAtMs + closeAfterReminderMs;
-    if (lastSenderType !== 'system' && lastSenderType !== 'admin') {
+    if (lastSenderType !== 'system' && lastSenderType !== 'admin' && lastSenderType !== 'ai') {
       return {
         action: 'none',
         reason: 'not_waiting_on_customer_after_warning',
@@ -321,8 +321,8 @@ export function evaluateInactivityTimeoutEligibility(
     };
   }
 
-  // Stage 1: Only initiate inactivity reminder after an admin/agent reply (not pure AI/system chatter)
-  if (lastSenderType !== 'admin') {
+  // Stage 1: Initiate inactivity reminder after either a human agent reply or AI response
+  if (lastSenderType !== 'admin' && lastSenderType !== 'ai') {
     return {
       action: 'none',
       reason: 'not_waiting_after_agent_reply',
@@ -380,8 +380,15 @@ async function fetchInactivityConfigWithToken(
     return normalizeInactivityConfig({
       enabled: enabledField ? enabledField.booleanValue !== false : true,
       sequenceVersion: readFirestoreInt(fields.sequenceVersion),
-      reminderMinutes: readFirestoreInt(fields.reminderMinutes) || undefined,
-      closeAfterReminderMinutes: readFirestoreInt(fields.closeAfterReminderMinutes) || undefined,
+      reminderMinutes:
+        readFirestoreInt(fields.reminderMinutes) ||
+        readFirestoreInt(fields.reminderDelayMinutes) ||
+        readFirestoreInt(fields.inactivityTimeoutMinutes) ||
+        undefined,
+      closeAfterReminderMinutes:
+        readFirestoreInt(fields.closeAfterReminderMinutes) ||
+        readFirestoreInt(fields.warningLeadMinutes) ||
+        undefined,
     });
   } catch {
     return normalizeInactivityConfig(null);
@@ -568,11 +575,12 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
 
     const fields = docObj.fields;
     const status = readFirestoreString(fields.status);
+    const ownerUid = readFirestoreString(fields.userId);
     const isArchived = readFirestoreBool(fields.isArchived);
     const isDeleted = readFirestoreBool(fields.isDeleted);
     const docNameParts = String(docObj.name).split('/');
     const ticketId = docNameParts[docNameParts.length - 1];
-    if (!ticketId || !callerIsCipher || status.toLowerCase() === 'deleted' || isDeleted) {
+    if (!ticketId || (!callerIsCipher && ownerUid !== uid) || status.toLowerCase() === 'deleted' || isDeleted) {
       skippedCount += 1;
       continue;
     }
@@ -700,7 +708,7 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
       if (msgRes.ok || msgRes.alreadyExists) {
         const patchUrl =
           `https://firestore.googleapis.com/v1/${docObj.name}` +
-          `?updateMask.fieldPaths=lastAgentActivityAtMs` +
+          `?updateMask.fieldPaths=inactivityWarningSent` +
           `&updateMask.fieldPaths=inactivityWarningSentAtMs` +
           `&updateMask.fieldPaths=inactivityWarningSentForActivityMs` +
           `&updateMask.fieldPaths=lastSenderType` +
@@ -717,7 +725,7 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
           },
           body: JSON.stringify({
             fields: {
-              lastAgentActivityAtMs: { integerValue: String(inactivityCheck.anchorMs) },
+              inactivityWarningSent: { booleanValue: true },
               inactivityWarningSentAtMs: { integerValue: String(nowMs) },
               inactivityWarningSentForActivityMs: { integerValue: String(inactivityCheck.anchorMs) },
               lastSenderType: { stringValue: 'system' },
@@ -752,13 +760,9 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
       const patchUrl =
         `https://firestore.googleapis.com/v1/${docObj.name}` +
         `?updateMask.fieldPaths=status` +
-        `&updateMask.fieldPaths=isArchived` +
-        `&updateMask.fieldPaths=resolutionPromptPending` +
         `&updateMask.fieldPaths=resolutionReason` +
         `&updateMask.fieldPaths=closedAt` +
         `&updateMask.fieldPaths=closedAtMs` +
-        `&updateMask.fieldPaths=resolvedAt` +
-        `&updateMask.fieldPaths=resolvedAtMs` +
         `&updateMask.fieldPaths=resolvedByRole` +
         `&updateMask.fieldPaths=resolvedByName` +
         `&updateMask.fieldPaths=autoClosedAt` +
@@ -778,13 +782,9 @@ export async function reconcileResolvedSupportTicketsWithToken(params: {
         body: JSON.stringify({
           fields: {
             status: { stringValue: 'closed' },
-            isArchived: { booleanValue: false },
-            resolutionPromptPending: { booleanValue: false },
             resolutionReason: { stringValue: 'inactivity_timeout' },
             closedAt: { timestampValue: nowIso },
             closedAtMs: { integerValue: String(nowMs) },
-            resolvedAt: { timestampValue: nowIso },
-            resolvedAtMs: { integerValue: String(nowMs) },
             resolvedByRole: { stringValue: 'system' },
             resolvedByName: { stringValue: 'Inactivity Policy' },
             autoClosedAt: { timestampValue: nowIso },
@@ -925,6 +925,7 @@ export async function reconcileResolvedSupportTicketsViaAdminDb(
       }
       await docSnap.ref.update({
         lastAgentActivityAtMs: inactivityCheck.anchorMs,
+        inactivityWarningSent: true,
         inactivityWarningSentAtMs: nowMs,
         inactivityWarningSentForActivityMs: inactivityCheck.anchorMs,
         lastSenderType: 'system',

@@ -44,9 +44,16 @@ import { doc, setDoc } from 'firebase/firestore';
 
 interface CipherRetirementAdminProps {
   currentUserEmail?: string;
+  canEdit?: boolean;
+  canManage?: boolean;
 }
 
-export default function CipherRetirementAdmin({ currentUserEmail = 'cipher_root' }: CipherRetirementAdminProps) {
+export default function CipherRetirementAdmin({
+  currentUserEmail = 'cipher_root',
+  canEdit = true,
+  canManage = true,
+}: CipherRetirementAdminProps) {
+  const canModifyRetirement = canEdit || canManage;
   // Accounts List
   const [accounts, setAccounts] = useState<RetirementAccount[]>([]);
   const [loading, setLoading] = useState(true);
@@ -139,6 +146,10 @@ export default function CipherRetirementAdmin({ currentUserEmail = 'cipher_root'
   // Handle Status Update
   const handleUpdateStatus = async (newStatus: 'active' | 'pending_verification' | 'verification_required' | 'suspended' | 'closed') => {
     if (!selectedUser) return;
+    if (!canModifyRetirement) {
+      toast.error('View-only access: you do not have permission to update 401(k) statuses.');
+      return;
+    }
     try {
       setIsUpdatingStatus(true);
       await adminUpdateRetirementStatus(
@@ -159,6 +170,10 @@ export default function CipherRetirementAdmin({ currentUserEmail = 'cipher_root'
   // Handle Verification Status Update
   const handleUpdateVerification = async (newVerification: 'verified' | 'pending' | 'required') => {
     if (!selectedUser) return;
+    if (!canModifyRetirement) {
+      toast.error('View-only access: you do not have permission to update verification status.');
+      return;
+    }
     try {
       await adminUpdateRetirementVerification(
         selectedUser.userId,
@@ -176,6 +191,10 @@ export default function CipherRetirementAdmin({ currentUserEmail = 'cipher_root'
   // Section 25: Authorized Verification Access for SSN
   const handleAuthorizedSsnAccess = async () => {
     if (!selectedUser) return;
+    if (!canModifyRetirement) {
+      toast.error('Authorized SSN reveal requires edit or manage permission.');
+      return;
+    }
     try {
       // Log Authorized Access Event to retirement_audit_logs
       const auditId = 'AUD-SSN-' + Date.now().toString(36).toUpperCase();
@@ -249,22 +268,24 @@ export default function CipherRetirementAdmin({ currentUserEmail = 'cipher_root'
             </div>
 
             {/* Action Bar */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative inline-block">
-                <select
-                  value={selectedUser.status}
-                  onChange={(e) => handleUpdateStatus(e.target.value as any)}
-                  disabled={isUpdatingStatus}
-                  className="bg-[#0f1422] border border-white/10 text-xs font-bold rounded-xl px-3 py-2 text-white focus:outline-none focus:border-aura-lime cursor-pointer"
-                >
-                  <option value="active">Set Status: Active</option>
-                  <option value="pending_verification">Set Status: Pending Verification</option>
-                  <option value="verification_required">Set Status: Verification Required</option>
-                  <option value="suspended">Set Status: Suspended</option>
-                  <option value="closed">Set Status: Closed</option>
-                </select>
+            {canModifyRetirement && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative inline-block">
+                  <select
+                    value={selectedUser.status}
+                    onChange={(e) => handleUpdateStatus(e.target.value as any)}
+                    disabled={isUpdatingStatus}
+                    className="bg-[#0f1422] border border-white/10 text-xs font-bold rounded-xl px-3 py-2 text-white focus:outline-none focus:border-aura-lime cursor-pointer"
+                  >
+                    <option value="active">Set Status: Active</option>
+                    <option value="pending_verification">Set Status: Pending Verification</option>
+                    <option value="verification_required">Set Status: Verification Required</option>
+                    <option value="suspended">Set Status: Suspended</option>
+                    <option value="closed">Set Status: Closed</option>
+                  </select>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* User Information Grid */}
@@ -341,25 +362,27 @@ export default function CipherRetirementAdmin({ currentUserEmail = 'cipher_root'
               </div>
 
               {/* Authorized Verification Access Action */}
-              <div className="pt-2">
-                {!isSsnRevealed ? (
-                  <button
-                    onClick={() => setSsnPasscodeModalOpen(true)}
-                    className="w-full py-2.5 px-3 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 font-bold text-[10px] uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Unlock size={13} />
-                    <span>Authorized Verification Access</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => setIsSsnRevealed(false)}
-                    className="w-full py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold text-[10px] uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Lock size={13} />
-                    <span>Mask SSN Display</span>
-                  </button>
-                )}
-              </div>
+              {canModifyRetirement && (
+                <div className="pt-2">
+                  {!isSsnRevealed ? (
+                    <button
+                      onClick={() => setSsnPasscodeModalOpen(true)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 font-bold text-[10px] uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Unlock size={13} />
+                      <span>Authorized Verification Access</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => setIsSsnRevealed(false)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold text-[10px] uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Lock size={13} />
+                      <span>Mask SSN Display</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Box 3: Financial Information */}

@@ -23,6 +23,18 @@ import {
 import { auth, db, fetchUserDocRest, upsertUserDocRest } from '../lib/firebase';
 import { getRoiByAmount, isWeekendROI } from '../lib/utils';
 import { ensureUserProfileInFirestore, readConfirmedSignupCountry } from '../utils/userProfileSync';
+import type {
+  AdminAction,
+  AdminAssignmentRecord,
+  AdminAssignmentStatus,
+  AdminModuleKey,
+} from '../types/adminAccess';
+import {
+  canAccessSupportTicket,
+  computeEffectiveAdminStatus,
+  hasModulePermission,
+  resolveTimestampMs,
+} from '../utils/adminPermissions';
 
 export const CIPHER_ADMIN_EMAILS = [
   'support@tavariwave.network',
@@ -287,6 +299,14 @@ interface AuthContextType {
   loading: boolean;
   profileLoaded: boolean;
   isCipher: boolean;
+  isPrimaryCipher: boolean;
+  delegatedAdmin: AdminAssignmentRecord | null;
+  delegatedAdminLoaded: boolean;
+  delegatedAdminStatus: AdminAssignmentStatus | 'none';
+  hasDelegatedAdminAccess: boolean;
+  hasAdminPortalAccess: boolean;
+  canAdminModule: (moduleKey: AdminModuleKey, action?: AdminAction) => boolean;
+  canAdminSupportTicket: (ticketId: string | null | undefined, action?: AdminAction) => boolean;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   syncAuthSession: (signedInUser?: FirebaseUser) => Promise<void>;
@@ -304,6 +324,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [hasCipherClaim, setHasCipherClaim] = useState(false);
+  const [delegatedAdmin, setDelegatedAdmin] = useState<AdminAssignmentRecord | null>(null);
+  const [delegatedAdminLoaded, setDelegatedAdminLoaded] = useState(false);
+  const [delegatedNowMs, setDelegatedNowMs] = useState<number>(() => Date.now());
   const [plans, setPlans] = useState<any[]>(DEFAULT_PLANS);
   const plansRef = useRef<any[]>(DEFAULT_PLANS);
   const unsubscribeProfileRef = useRef<(() => void) | null>(null);
@@ -1821,9 +1844,142 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loading]);
 
   const isCipher = isUserCipher(user || auth.currentUser, profile, hasCipherClaim);
+  const isPrimaryCipher = isCipher;
+
+  useEffect(() => {
+    const activeUid = user?.uid || auth.currentUser?.uid;
+    if (!activeUid) {
+      setDelegatedAdmin(null);
+      setDelegatedAdminLoaded(true);
+      return;
+    }
+
+    if (isPrimaryCipher) {
+      setDelegatedAdmin(null);
+      setDelegatedAdminLoaded(true);
+      return;
+    }
+
+    setDelegatedAdminLoaded(false);
+    const assignmentRef = doc(db, 'admin_assignments', activeUid);
+    const unsub = onSnapshot(
+      assignmentRef,
+      (snap) => {
+        if (!snap.exists()) {
+          setDelegatedAdmin(null);
+        } else {
+          const data = snap.data() as Record<string, any>;
+          const resolvedExpiresAtMs =
+            data.isUnlimited === true
+              ? null
+              : typeof data.expiresAtMs === 'number'
+              ? data.expiresAtMs
+              : resolveTimestampMs(data.expiresAt);
+          setDelegatedAdmin({
+            ...(data as AdminAssignmentRecord),
+            uid: String(data.uid || snap.id),
+            expiresAtMs: resolvedExpiresAtMs,
+          });
+        }
+        setDelegatedNowMs(Date.now());
+        setDelegatedAdminLoaded(true);
+      },
+      (err) => {
+        console.warn('[AuthContext:DelegatedAdmin] listener notice:', err?.message || err);
+        setDelegatedAdmin(null);
+        setDelegatedAdminLoaded(true);
+      }
+    );
+
+    return () => unsub();
+  }, [user?.uid, isPrimaryCipher]);
+
+  useEffect(() => {
+    if (!delegatedAdmin || delegatedAdmin.isUnlimited || delegatedAdmin.status !== 'active') {
+      return;
+    }
+    const expiresMs =
+      typeof delegatedAdmin.expiresAtMs === 'number'
+        ? delegatedAdmin.expiresAtMs
+        : resolveTimestampMs(delegatedAdmin.expiresAt);
+    if (!expiresMs) return;
+
+    const now = Date.now();
+    const diff = expiresMs - now;
+    if (diff <= 0) {
+      setDelegatedNowMs(now);
+      return;
+    }
+
+    const delay = Math.min(diff + 250, 2_000_000_000);
+    const timer = window.setTimeout(() => {
+      setDelegatedNowMs(Date.now());
+    }, delay);
+
+    const interval = window.setInterval(() => {
+      setDelegatedNowMs(Date.now());
+    }, 30000);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
+  }, [delegatedAdmin, delegatedNowMs]);
+
+  const delegatedAdminStatus = computeEffectiveAdminStatus(delegatedAdmin, delegatedNowMs);
+  const hasDelegatedAdminAccess =
+    Boolean(user || auth.currentUser) &&
+    !isPrimaryCipher &&
+    !profile?.suspended &&
+    !profile?.banned &&
+    delegatedAdminStatus === 'active';
+  const hasAdminPortalAccess = isPrimaryCipher || hasDelegatedAdminAccess;
+
+  const canAdminModule = useCallback(
+    (moduleKey: AdminModuleKey, action: AdminAction = 'view') =>
+      hasModulePermission(
+        { isPrimaryCipher, delegatedAdmin, nowMs: delegatedNowMs },
+        moduleKey,
+        action
+      ),
+    [isPrimaryCipher, delegatedAdmin, delegatedNowMs]
+  );
+
+  const canAdminSupportTicket = useCallback(
+    (ticketId: string | null | undefined, action: AdminAction = 'view') =>
+      canAccessSupportTicket(
+        { isPrimaryCipher, delegatedAdmin, nowMs: delegatedNowMs },
+        ticketId,
+        action
+      ),
+    [isPrimaryCipher, delegatedAdmin, delegatedNowMs]
+  );
 
   return (
-    <AuthContext.Provider value={{ user, profile, loading, profileLoaded, isCipher, logout, refreshAuth, syncAuthSession, plans: dynamicPlans, expectedDailyRoi, activeInvestments, activeInvestmentsLoaded }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        profile,
+        loading,
+        profileLoaded,
+        isCipher,
+        isPrimaryCipher,
+        delegatedAdmin,
+        delegatedAdminLoaded,
+        delegatedAdminStatus,
+        hasDelegatedAdminAccess,
+        hasAdminPortalAccess,
+        canAdminModule,
+        canAdminSupportTicket,
+        logout,
+        refreshAuth,
+        syncAuthSession,
+        plans: dynamicPlans,
+        expectedDailyRoi,
+        activeInvestments,
+        activeInvestmentsLoaded,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
