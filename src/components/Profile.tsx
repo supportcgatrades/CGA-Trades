@@ -197,10 +197,11 @@ export default function Profile() {
     const previousPhotoUrl = resolvedProfilePhoto || '';
 
     if (isEditing) {
+      setAvatarLoadError(false);
       setEditPhotoURL(url);
       setEditPhotoStoragePath(storagePath);
       setEditPhotoRemoved(photoRemoved);
-      toast.success(successMessage);
+      toast.success('Photo uploaded! Click Save to finalize changes.');
       setShowPhotoModal(false);
       return;
     }

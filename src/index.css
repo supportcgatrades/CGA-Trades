@@ -515,9 +515,6 @@ html.light .bg-\[\#131926\],
 html.light .bg-\[\#121620\],
 html.light .bg-\[\#0f131c\],
 html.light .bg-\[\#131722\],
-html.light .bg-\[\#020202\]\/90,
-html.light .bg-\[\#020202\]\/95,
-html.light .bg-\[\#020305\]\/92,
 html.light .bg-\[\#030406\]\/90,
 html.light .bg-\[\#050608\]\/35,
 html.light .bg-\[\#050608\]\/40,
@@ -667,8 +664,10 @@ html.light .bg-amber-500\/10 .text-amber-300 {
   font-weight: 600;
 }
 
+html.light .bg-\[\#020202\]\/90,
+html.light .bg-\[\#020202\]\/95,
 html.light .bg-\[\#020305\]\/92 {
-  background-color: rgba(15, 23, 42, 0.6) !important;
+  background-color: rgba(15, 23, 42, 0.56) !important;
 }
 
 html.light .bg-white\/\[0\.01\] {

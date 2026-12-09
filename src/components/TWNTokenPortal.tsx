@@ -225,23 +225,38 @@ export default function TWNTokenPortal() {
   // Recipient real-time verification (Send Flow)
   useEffect(() => {
     const lookupRecipient = async () => {
-      if (sendUserId.length === 8) {
+      const cleanId = sendUserId.trim();
+      if (cleanId.length >= 8 && !/\s/.test(cleanId)) {
         setIsSearchingRecipient(true);
         setSearchError(false);
         try {
-          let q = query(collection(db, 'users'), where('public_id', '==', sendUserId));
-          let snap = await getDocs(q);
-          
-          if (snap.empty) {
-            const numericId = parseInt(sendUserId, 10);
+          const upperId = cleanId.toUpperCase();
+          const lowerId = cleanId.toLowerCase();
+          const usersRef = collection(db, 'users');
+
+          const lookupQueries = [
+            getDocs(query(usersRef, where('public_id', '==', upperId))),
+            getDocs(query(usersRef, where('public_id_lower', '==', lowerId))),
+            getDocs(query(usersRef, where('legacy_public_ids', 'array-contains', upperId))),
+          ];
+          if (cleanId !== upperId) {
+            lookupQueries.push(
+              getDocs(query(usersRef, where('public_id', '==', cleanId))),
+              getDocs(query(usersRef, where('legacy_public_ids', 'array-contains', cleanId)))
+            );
+          }
+          if (/^\d+$/.test(cleanId)) {
+            const numericId = parseInt(cleanId, 10);
             if (!isNaN(numericId)) {
-              q = query(collection(db, 'users'), where('public_id', '==', numericId));
-              snap = await getDocs(q);
+              lookupQueries.push(getDocs(query(usersRef, where('public_id', '==', numericId))));
             }
           }
 
-          if (!snap.empty) {
-            const recipientDoc = { id: snap.docs[0].id, ...snap.docs[0].data() } as any;
+          const results = await Promise.all(lookupQueries.map((p) => p.catch(() => null)));
+          const matchedSnap = results.find((s) => s && !s.empty) || null;
+
+          if (matchedSnap && !matchedSnap.empty) {
+            const recipientDoc = { id: matchedSnap.docs[0].id, ...matchedSnap.docs[0].data() } as any;
             
             if (recipientDoc.banned || recipientDoc.suspended) {
               toast.error("Recipient account is currently restricted.");

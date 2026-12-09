@@ -60,67 +60,90 @@ export const ROIEngineStats = React.memo(
 
     const { mode, isBeta } = useMode();
 
-    // Collapsible Home Card State (collapsed by default at all times) + Preserved Height Measurement
+    // Responsive viewport check: desktop (>=768px) always renders expanded with zero collapse toggle
+    const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+      typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+    );
+    useEffect(() => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+        return;
+      }
+      const mql = window.matchMedia('(min-width: 768px)');
+      const handleViewportChange = () => setIsDesktopViewport(mql.matches);
+      handleViewportChange();
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', handleViewportChange);
+        return () => mql.removeEventListener('change', handleViewportChange);
+      }
+      mql.addListener(handleViewportChange);
+      return () => mql.removeListener(handleViewportChange);
+    }, []);
+
+    // Collapsible Home Card State (collapsed by default on mobile)
     const [isCollapsed, setIsCollapsed] = useState(true);
     const [collapsedSlide, setCollapsedSlide] = useState<0 | 1>(0);
-    const [hasManualSwipe, setHasManualSwipe] = useState(false);
-    const [expandedHeightPx, setExpandedHeightPx] = useState<number | null>(null);
+    const [isPageVisible, setIsPageVisible] = useState(() =>
+      typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true
+    );
     const homeCardRef = useRef<HTMLDivElement | null>(null);
+    const hasAutoSwipedRef = useRef(false);
     const swipeStartXRef = useRef<number | null>(null);
     const swipeDeltaXRef = useRef<number>(0);
 
-    // Always return to collapsed default when switching between CGA Beta and CGA Lite
+    const effectiveCollapsed =
+      variant === 'home' && !isDesktopViewport ? isCollapsed : false;
+
+    useEffect(() => {
+      if (typeof document === 'undefined') return;
+      const handleVisibilityChange = () => {
+        setIsPageVisible(document.visibilityState !== 'hidden');
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      return () =>
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }, []);
+
+    // Always return to collapsed default on Slide 0 when switching between CGA Beta and CGA Lite
     useEffect(() => {
       if (variant !== 'home') return;
+      hasAutoSwipedRef.current = false;
       setIsCollapsed(true);
       setCollapsedSlide(0);
-      setHasManualSwipe(false);
     }, [mode, variant]);
 
-    // Automatic 5-second horizontal transition from Bot/Activities (slide 0) to Earnings/Timer/Progress (slide 1)
+    // Single 5-second auto-swipe from AI Bot/Live Trading (0) to Real-Time Earnings (1) on initial load/refresh
     useEffect(() => {
-      if (variant !== 'home' || !isCollapsed || collapsedSlide !== 0 || hasManualSwipe) {
+      if (
+        variant !== 'home' ||
+        isDesktopViewport ||
+        !effectiveCollapsed ||
+        !isPageVisible ||
+        hasAutoSwipedRef.current ||
+        collapsedSlide !== 0
+      ) {
         return;
       }
-      const timer = setTimeout(() => {
+      const timeoutId = window.setTimeout(() => {
+        hasAutoSwipedRef.current = true;
         setCollapsedSlide(1);
       }, 5000);
-      return () => clearTimeout(timer);
-    }, [variant, isCollapsed, collapsedSlide, hasManualSwipe]);
-
-    useEffect(() => {
-      if (variant !== 'home' || isCollapsed) return;
-      const el = homeCardRef.current;
-      if (!el) return;
-
-      const updateMeasuredHeight = () => {
-        const nextHeight = Math.round(el.getBoundingClientRect().height);
-        if (nextHeight > 0) {
-          setExpandedHeightPx(nextHeight);
-        }
-      };
-
-      updateMeasuredHeight();
-
-      if (typeof ResizeObserver !== 'undefined') {
-        const ro = new ResizeObserver(() => updateMeasuredHeight());
-        ro.observe(el);
-        return () => ro.disconnect();
-      }
-      return undefined;
-    }, [variant, isCollapsed, isConfirmedActive, isPaused, operationalStatus]);
+      return () => window.clearTimeout(timeoutId);
+    }, [
+      variant,
+      isDesktopViewport,
+      effectiveCollapsed,
+      isPageVisible,
+      collapsedSlide,
+      mode,
+    ]);
 
     const handleToggleCollapse = (e: React.MouseEvent | React.KeyboardEvent) => {
       e.stopPropagation();
-      if (!isCollapsed && homeCardRef.current) {
-        const currentH = Math.round(homeCardRef.current.getBoundingClientRect().height);
-        if (currentH > 0) setExpandedHeightPx(currentH);
-      }
+      if (isDesktopViewport) return;
       setIsCollapsed((prev) => {
         const next = !prev;
         if (next) {
           setCollapsedSlide(0);
-          setHasManualSwipe(false);
         }
         return next;
       });
@@ -144,7 +167,7 @@ export const ROIEngineStats = React.memo(
       swipeDeltaXRef.current = 0;
 
       if (Math.abs(deltaX) > 36) {
-        setHasManualSwipe(true);
+        hasAutoSwipedRef.current = true;
         setCollapsedSlide(deltaX < 0 ? 1 : 0);
       }
     };
@@ -504,7 +527,7 @@ export const ROIEngineStats = React.memo(
 
     const renderProgressTrack = (compact = false) => (
       <div
-        className={cn('relative z-10 w-full', compact ? 'mt-1 pb-0.5' : 'mt-0.5 pb-0.5')}
+        className={cn('relative z-10 w-full', compact ? 'mt-0.5 pb-0' : 'mt-0.5 pb-0.5')}
       >
         <div
           className={cn(
@@ -529,7 +552,12 @@ export const ROIEngineStats = React.memo(
         </div>
 
         {/* Tip-aligned arrow + percentage indicator directly below the progress bar */}
-        <div className="relative w-full h-5 mt-1 pointer-events-none select-none">
+        <div
+          className={cn(
+            'relative w-full pointer-events-none select-none',
+            compact ? 'h-4 mt-0.5' : 'h-5 mt-1'
+          )}
+        >
           <span
             aria-hidden="true"
             className={cn(
@@ -542,7 +570,10 @@ export const ROIEngineStats = React.memo(
             }}
           />
           <div
-            className="absolute top-[6px] transition-all duration-500 ease-out"
+            className={cn(
+              'absolute transition-all duration-500 ease-out',
+              compact ? 'top-[5px]' : 'top-[6px]'
+            )}
             style={{
               left: `${clampedProgress}%`,
               transform: `translateX(-${clampedProgress}%)`,
@@ -566,7 +597,7 @@ export const ROIEngineStats = React.memo(
       <div
         className={cn(
           'relative rounded-2xl border overflow-hidden flex items-center justify-between gap-2.5 sm:gap-3.5 transition-colors',
-          compact ? 'p-2.5 min-h-[88px]' : 'p-2.5 sm:p-3.5 min-h-[104px] sm:min-h-[118px]',
+          compact ? 'p-2' : 'p-2.5 sm:p-3.5 min-h-[104px] sm:min-h-[118px]',
           isLight
             ? 'bg-slate-50/75 border-slate-200/75'
             : 'bg-[#090c12]/90 border-white/10'
@@ -723,12 +754,6 @@ export const ROIEngineStats = React.memo(
       <div
         className="w-full"
         data-testid="home-live-trading-wrapper"
-        style={{
-          minHeight:
-            isCollapsed && expandedHeightPx
-              ? `${expandedHeightPx}px`
-              : undefined,
-        }}
       >
         <div
           ref={homeCardRef}
@@ -745,15 +770,15 @@ export const ROIEngineStats = React.memo(
           data-testid="home-live-trading-card"
           className={cn(
             'w-full border rounded-[24px] sm:rounded-[26px] overflow-hidden flex flex-col relative group transition-all duration-300 cursor-pointer text-left select-none',
-            isCollapsed
-              ? 'p-3.5 sm:p-4 gap-2.5'
+            effectiveCollapsed
+              ? 'px-3 pt-2.5 pb-1.5 sm:p-4 gap-1.5'
               : 'p-3.5 sm:p-5 gap-3 sm:gap-3.5',
             isLight
               ? 'bg-white border-slate-200/80 shadow-[0_12px_36px_rgba(15,23,42,0.06)] hover:border-[#009e42]/40 hover:shadow-[0_16px_44px_rgba(0,158,66,0.10)]'
               : 'bg-[#0B0D13]/92 border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.85)] hover:border-[#009e42]/45 backdrop-blur-md'
           )}
         >
-          {/* 1. TOP HEADER ROW: Activity Icon + Live Trading (Left) | Dynamic Robot Status + Collapse Toggle (Right) */}
+          {/* 1. TOP HEADER ROW: Activity Icon + Live Trading (Left) | Dynamic Robot Status (Right) */}
           <div className="flex items-start justify-between gap-2 w-full relative z-10">
             <div className="flex items-start gap-2 min-w-0">
               <Activity
@@ -788,7 +813,7 @@ export const ROIEngineStats = React.memo(
             </div>
           </div>
 
-          {!isCollapsed ? (
+          {!effectiveCollapsed ? (
             <>
               {/* 2. RESTORED LIVE TERMINAL: Original AI Trading Robot + Background Candlestick Chart + Continuous Market Feed */}
               {renderLiveTerminalBox(false)}
@@ -894,14 +919,14 @@ export const ROIEngineStats = React.memo(
             /* COLLAPSED VIEW: Compact 2-section Horizontally Swipeable Card */
             <div
               data-testid="trading-card-collapsed-view"
-              className="w-full relative z-10 space-y-2.5"
+              className="w-full relative z-10 space-y-1.5"
               onTouchStart={handleSwipeTouchStart}
               onTouchMove={handleSwipeTouchMove}
               onTouchEnd={handleSwipeTouchEnd}
             >
               <div className="overflow-hidden w-full">
                 <div
-                  className="flex transition-transform duration-300 ease-out"
+                  className="flex items-stretch transition-transform duration-300 ease-out"
                   style={{ transform: `translateX(-${collapsedSlide * 100}%)` }}
                 >
                   {/* SLIDE 0: AI Trading Robot + Live Trading Executions */}
@@ -912,7 +937,7 @@ export const ROIEngineStats = React.memo(
                   {/* SLIDE 1: Real-Time Earnings, Countdown Timer & Cycle Progress */}
                   <div
                     className={cn(
-                      'w-full shrink-0 rounded-2xl border p-2.5 sm:p-3 flex flex-col justify-between gap-2 min-h-[88px]',
+                      'w-full shrink-0 rounded-2xl border p-2 sm:p-2.5 flex flex-col justify-between gap-1.5',
                       isLight
                         ? 'bg-slate-50/75 border-slate-200/75'
                         : 'bg-[#090c12]/90 border-white/10'
@@ -923,7 +948,7 @@ export const ROIEngineStats = React.memo(
                       <div className="col-span-6 min-w-0">
                         <span
                           className={cn(
-                            'text-[9.5px] font-bold uppercase tracking-wider block',
+                            'text-[9.5px] font-bold uppercase tracking-wider block leading-tight',
                             isLight ? 'text-slate-500' : 'text-zinc-400'
                           )}
                         >
@@ -977,7 +1002,7 @@ export const ROIEngineStats = React.memo(
 
                     <div
                       className={cn(
-                        'flex items-center justify-between w-full pt-1.5 border-t',
+                        'flex items-center justify-between w-full pt-1 border-t',
                         isLight ? 'border-slate-200/70' : 'border-white/10'
                       )}
                     >
@@ -999,17 +1024,17 @@ export const ROIEngineStats = React.memo(
                 </div>
               </div>
 
-              {/* Compact Swipe Indicator Dots + Accessible Slide Toggle */}
+              {/* Compact Bottom Row: Swipe Indicator Dots (Left) + Inline Expand Handle (Center) */}
               <div
-                className="flex items-center justify-between gap-2 pt-0.5"
+                className="grid grid-cols-3 items-center pt-0.5"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 justify-self-start">
                   <button
                     type="button"
                     aria-label="Show AI Bot and live trades"
                     onClick={() => {
-                      setHasManualSwipe(true);
+                      hasAutoSwipedRef.current = true;
                       setCollapsedSlide(0);
                     }}
                     className={cn(
@@ -1025,7 +1050,7 @@ export const ROIEngineStats = React.memo(
                     type="button"
                     aria-label="Show earnings and cycle countdown"
                     onClick={() => {
-                      setHasManualSwipe(true);
+                      hasAutoSwipedRef.current = true;
                       setCollapsedSlide(1);
                     }}
                     className={cn(
@@ -1038,52 +1063,67 @@ export const ROIEngineStats = React.memo(
                     )}
                   />
                 </div>
-                <span
-                  className={cn(
-                    'text-[10px] font-semibold tracking-tight',
-                    isLight ? 'text-slate-400' : 'text-zinc-500'
-                  )}
-                >
-                  {collapsedSlide === 0 ? 'Swipe for Earnings →' : '← Swipe for Bot Feed'}
-                </span>
+                <div className="flex justify-center justify-self-center">
+                  <button
+                    type="button"
+                    aria-expanded={false}
+                    aria-label="Expand Live Trading card"
+                    data-testid="trading-card-collapse-toggle"
+                    onClick={handleToggleCollapse}
+                    title="Expand card"
+                    className={cn(
+                      'group/handle inline-flex flex-col items-center justify-center gap-0.5 px-5 py-0.5 min-h-[20px] rounded-full cursor-pointer transition-colors focus:outline-none touch-manipulation',
+                      isLight ? 'hover:bg-slate-100/80 active:bg-slate-200/70' : 'hover:bg-white/[0.04] active:bg-white/[0.08]'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'w-9 h-[3.5px] rounded-full transition-all duration-200',
+                        isLight
+                          ? 'bg-slate-300 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
+                          : 'bg-white/25 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
+                      )}
+                    />
+                    <ChevronDown
+                      size={10}
+                      strokeWidth={2.5}
+                      className={cn(
+                        'transition-colors -mt-0.5',
+                        isLight
+                          ? 'text-slate-400 group-hover/handle:text-[#009e42]'
+                          : 'text-zinc-500 group-hover/handle:text-emerald-400'
+                      )}
+                    />
+                  </button>
+                </div>
+                <div aria-hidden="true" />
               </div>
             </div>
           )}
 
-          {/* Bottom-Center Horizontal Dash Expand/Collapse Control */}
-          <div className="flex justify-center pt-0.5 -mb-1 relative z-10">
-            <button
-              type="button"
-              aria-expanded={!isCollapsed}
-              aria-label={isCollapsed ? 'Expand Live Trading card' : 'Collapse Live Trading card'}
-              data-testid="trading-card-collapse-toggle"
-              onClick={handleToggleCollapse}
-              title={isCollapsed ? 'Expand card' : 'Collapse card'}
-              className={cn(
-                'group/handle inline-flex flex-col items-center justify-center gap-0.5 px-8 py-1.5 min-h-[26px] rounded-full cursor-pointer transition-colors focus:outline-none touch-manipulation',
-                isLight ? 'hover:bg-slate-100/80 active:bg-slate-200/70' : 'hover:bg-white/[0.04] active:bg-white/[0.08]'
-              )}
-            >
-              <span
+          {/* Bottom-Center Horizontal Dash Collapse Control when Expanded on Mobile */}
+          {!isDesktopViewport && !effectiveCollapsed && (
+            <div className="flex justify-center pt-0 -mb-1.5 relative z-10">
+              <button
+                type="button"
+                aria-expanded={true}
+                aria-label="Collapse Live Trading card"
+                data-testid="trading-card-collapse-toggle"
+                onClick={handleToggleCollapse}
+                title="Collapse card"
                 className={cn(
-                  'w-9 h-[3.5px] rounded-full transition-all duration-200',
-                  isLight
-                    ? 'bg-slate-300 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
-                    : 'bg-white/25 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
+                  'group/handle inline-flex flex-col items-center justify-center gap-0.5 px-6 py-1 min-h-[22px] rounded-full cursor-pointer transition-colors focus:outline-none touch-manipulation',
+                  isLight ? 'hover:bg-slate-100/80 active:bg-slate-200/70' : 'hover:bg-white/[0.04] active:bg-white/[0.08]'
                 )}
-              />
-              {isCollapsed ? (
-                <ChevronDown
-                  size={10}
-                  strokeWidth={2.5}
+              >
+                <span
                   className={cn(
-                    'transition-colors -mt-0.5',
+                    'w-9 h-[3.5px] rounded-full transition-all duration-200',
                     isLight
-                      ? 'text-slate-400 group-hover/handle:text-[#009e42]'
-                      : 'text-zinc-500 group-hover/handle:text-emerald-400'
+                      ? 'bg-slate-300 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
+                      : 'bg-white/25 group-hover/handle:bg-[#009e42] group-hover/handle:w-11'
                   )}
                 />
-              ) : (
                 <ChevronUp
                   size={10}
                   strokeWidth={2.5}
@@ -1094,9 +1134,9 @@ export const ROIEngineStats = React.memo(
                       : 'text-zinc-500 group-hover/handle:text-emerald-400'
                   )}
                 />
-              )}
-            </button>
-          </div>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );

@@ -1577,7 +1577,7 @@ export default function CipherCustomerSupport({
 
   // Real-time transcript listener (with offline/pending metadata & Map deduplication)
   useEffect(() => {
-    if (!liveTicket?.id) {
+    if (!liveTicket?.id || !checkTicketAllowed(liveTicket.id)) {
       setTranscript([]);
       return;
     }
@@ -5684,7 +5684,7 @@ export default function CipherCustomerSupport({
             }}
             data-testid="admin-conversation-messages"
             className={cn(
-              'flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-3.5 transition-colors',
+              'flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-6 space-y-3.5 transition-colors',
               isLight ? 'bg-slate-50/85' : 'bg-[#070a0f]'
             )}
           >
@@ -5817,7 +5817,7 @@ export default function CipherCustomerSupport({
                   <div
                     key={msg.id}
                     className={cn(
-                      'flex flex-col max-w-[85%] sm:max-w-[75%] space-y-1',
+                      'flex flex-col min-w-0 max-w-[85%] sm:max-w-[75%] space-y-1',
                       isAdmin ? 'ml-auto items-end' : 'mr-auto items-start'
                     )}
                   >
@@ -5876,7 +5876,7 @@ export default function CipherCustomerSupport({
 
                     <div
                       className={cn(
-                        'px-4 py-3 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words shadow-sm space-y-2',
+                        'px-4 py-3 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] min-w-0 max-w-full shadow-sm space-y-2',
                         isAdmin
                           ? 'bg-blue-600 text-[#ffffff] rounded-tr-sm'
                           : isAi
@@ -5899,7 +5899,7 @@ export default function CipherCustomerSupport({
                             })
                           }
                           className={cn(
-                            'group relative block rounded-xl overflow-hidden border cursor-pointer text-left',
+                            'group relative block rounded-xl overflow-hidden border cursor-pointer text-left max-w-full',
                             isLight
                               ? 'border-slate-200 bg-slate-100'
                               : 'border-white/20 bg-black/40'
@@ -5956,7 +5956,7 @@ export default function CipherCustomerSupport({
                         </a>
                       )}
                       {((!isImageAttachment && !isFileAttachment) || hasMeaningfulCaption) && (
-                        <div>{msg.text}</div>
+                        <div className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{msg.text}</div>
                       )}
                     </div>
                   </div>

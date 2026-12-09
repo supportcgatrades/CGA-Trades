@@ -1262,30 +1262,36 @@ export default function Homepage() {
     <div
       data-testid="home-primary-actions-row"
       className={cn(
-        "relative z-10 grid grid-cols-4 gap-2 sm:gap-3 w-full",
-        !isDesktopGrid && "max-w-xl mx-auto"
+        "relative z-10 grid w-full",
+        isDesktopGrid
+          ? "grid-cols-4 gap-2 sm:gap-3"
+          : "grid-cols-5 gap-1.5 sm:gap-2.5 max-w-xl mx-auto"
       )}
     >
       <button
         type="button"
         onClick={handleInvestAction}
         className={cn(
-          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 rounded-[16px] sm:rounded-[20px] min-h-[54px] sm:min-h-[66px] font-black uppercase tracking-tight sm:tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          isDesktopGrid ? "px-1 sm:px-1.5 text-[9.5px] sm:text-[11px]" : "px-0.5 sm:px-1.5 text-[8.5px] sm:text-[10.5px]",
           isLight
             ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
             : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-blue-500/40 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
         )}
       >
-        <TrendingUp size={17} className={isLight ? "text-blue-600" : "text-blue-400"} />
+        <TrendingUp size={16} className={isLight ? "text-blue-600" : "text-blue-400"} />
         <span className="truncate max-w-full">Invest</span>
       </button>
 
       <button
         type="button"
         onClick={handleFundAction}
-        className="flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider text-[#ffffff] bg-[#009e42] hover:bg-[#02b84d] border border-[#009e42]/20 shadow-[0_8px_22px_rgba(0,158,66,0.28)] hover:shadow-[0_10px_26px_rgba(0,158,66,0.38)] active:scale-95 transition-all duration-200 cursor-pointer"
+        className={cn(
+          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 rounded-[16px] sm:rounded-[20px] min-h-[54px] sm:min-h-[66px] font-black uppercase tracking-tight sm:tracking-wider text-[#ffffff] bg-[#009e42] hover:bg-[#02b84d] border border-[#009e42]/20 shadow-[0_8px_22px_rgba(0,158,66,0.28)] hover:shadow-[0_10px_26px_rgba(0,158,66,0.38)] active:scale-95 transition-all duration-200 cursor-pointer",
+          isDesktopGrid ? "px-1 sm:px-1.5 text-[9.5px] sm:text-[11px]" : "px-0.5 sm:px-1.5 text-[8.5px] sm:text-[10.5px]"
+        )}
       >
-        <Wallet size={17} className="text-[#ffffff]" />
+        <Wallet size={16} className="text-[#ffffff]" />
         <span className="text-[#ffffff] truncate max-w-full">Fund</span>
       </button>
 
@@ -1293,13 +1299,14 @@ export default function Homepage() {
         type="button"
         onClick={() => navigate('/fund/withdraw')}
         className={cn(
-          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 rounded-[16px] sm:rounded-[20px] min-h-[54px] sm:min-h-[66px] font-black uppercase tracking-tight sm:tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          isDesktopGrid ? "px-1 sm:px-1.5 text-[9.5px] sm:text-[11px]" : "px-0.5 sm:px-1.5 text-[8.5px] sm:text-[10.5px]",
           isLight
             ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
             : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-red-500/40 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
         )}
       >
-        <ArrowUpRight size={17} className={isLight ? "text-red-500" : "text-red-400"} />
+        <ArrowUpRight size={16} className={isLight ? "text-red-500" : "text-red-400"} />
         <span className="truncate max-w-full">Withdraw</span>
       </button>
 
@@ -1307,15 +1314,33 @@ export default function Homepage() {
         type="button"
         onClick={() => openTransferModal()}
         className={cn(
-          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-1.5 rounded-[18px] sm:rounded-[20px] min-h-[56px] sm:min-h-[66px] text-[9.5px] sm:text-[11px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 rounded-[16px] sm:rounded-[20px] min-h-[54px] sm:min-h-[66px] font-black uppercase tracking-tight sm:tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+          isDesktopGrid ? "px-1 sm:px-1.5 text-[9.5px] sm:text-[11px]" : "px-0.5 sm:px-1.5 text-[8.5px] sm:text-[10.5px]",
           isLight
             ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
             : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-purple-500/40 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
         )}
       >
-        <ArrowRightLeft size={17} className={isLight ? "text-violet-600" : "text-violet-400"} />
+        <ArrowRightLeft size={16} className={isLight ? "text-violet-600" : "text-violet-400"} />
         <span className="truncate max-w-full">Transfer</span>
       </button>
+
+      {!isDesktopGrid && (
+        <button
+          type="button"
+          data-testid="mobile-action-history"
+          onClick={() => navigate('/fund/transactions')}
+          className={cn(
+            "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-0.5 sm:px-1.5 rounded-[16px] sm:rounded-[20px] min-h-[54px] sm:min-h-[66px] text-[8.5px] sm:text-[10.5px] font-black uppercase tracking-tight sm:tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
+            isLight
+              ? "text-slate-800 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-[0_6px_18px_rgba(15,23,42,0.05)]"
+              : "text-zinc-200 bg-zinc-900/90 border border-white/10 hover:border-amber-500/40 hover:text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
+          )}
+        >
+          <History size={16} className={isLight ? "text-amber-600" : "text-amber-400"} />
+          <span className="truncate max-w-full">History</span>
+        </button>
+      )}
     </div>
   );
 

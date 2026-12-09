@@ -403,14 +403,44 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /usernames/{usernameKey} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isPrimaryCipher() || (
+                    isSignedIn() &&
+                    incoming().keys().hasAll(['uid', 'username', 'createdAt']) &&
+                    incoming().keys().hasOnly(['uid', 'username', 'createdAt']) &&
+                    incoming().uid == request.auth.uid &&
+                    incoming().username is string &&
+                    incoming().username == usernameKey &&
+                    incoming().username.size() >= 3 &&
+                    incoming().username.size() <= 40 &&
+                    !exists(/databases/$(database)/documents/usernames/$(usernameKey))
+      );
+      allow update: if isPrimaryCipher() || (
+        isSignedIn() &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == request.auth.uid &&
+        incoming().keys().hasOnly(['uid', 'username', 'createdAt']) &&
+        incoming().username == usernameKey
+      );
+      allow delete: if isPrimaryCipher();
+    }
+
     match /users/{userId} {
       allow get: if isSignedIn(); 
-      allow list: if true; // Required for unauthenticated referral code checking during signup
-      allow create: if isOwner(userId) && isSignedIn() && (incoming().get('role', 'user') == 'user' || isPrimaryCipher()); 
+      allow list: if isSignedIn() || (request.query.limit != null && request.query.limit <= 5);
+      allow create: if isOwner(userId) &&
+                    isSignedIn() &&
+                    (incoming().get('role', 'user') == 'user' || isPrimaryCipher()) &&
+                    (isPrimaryCipher() || (
+                      (!incoming().keys().hasAny(['email']) || (incoming().email is string && request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())) &&
+                      (!incoming().keys().hasAny(['email_verified']) || incoming().email_verified == false || request.auth.token.email_verified == true)
+                    )); 
       allow update: if (isPrimaryCipher() || 
                        (hasActiveDelegatedAdmin() &&
                         hasAnyUserMutationDelegation() &&
-                        !incoming().diff(existing()).affectedKeys().hasAny(['role', 'uid']) &&
+                        !incoming().diff(existing()).affectedKeys().hasAny(['role', 'uid', 'email', 'email_verified']) &&
                         existing().get('role', 'user') != 'cipher') ||
                        (isOwner(userId) && 
                         incoming().diff(existing()).affectedKeys().hasOnly([
@@ -429,12 +459,15 @@ service cloud.firestore {
                         !isBanned(incoming()) && 
                         !isBanned(existing()) && 
                         isValidOwnerPointsMutation(incoming(), existing(), userId) &&
+                        (!incoming().diff(existing()).affectedKeys().hasAny(['email']) || (incoming().email is string && request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())) &&
+                        (!incoming().diff(existing()).affectedKeys().hasAny(['email_verified']) || incoming().email_verified == false || request.auth.token.email_verified == true) &&
                         incoming().diff(existing()).affectedKeys().hasOnly([
-                          'name', 'username', 'email', 'phone', 'photoURL', 'photoStoragePath', 'photo_removed', 'transfer_pin', 'transaction_pin', 
+                          'name', 'username', 'username_lower', 'email', 'phone', 'photoURL', 'photoStoragePath', 'photo_removed', 'transfer_pin', 'transaction_pin', 
                           'push_notifications', 'available_balance', 'funding_balance', 'total_earnings', 
                           'total_invested', 'roi_cycle_start', 'referral_earnings', 'active_referrals', 
                           'referrals_count', 'withdraw_methods', 'last_rebook', 'roi_disabled', 
                           'withdrawals_frozen', 'transfers_frozen', 'email_verified', 'public_id',
+                          'public_id_lower', 'legacy_public_id', 'legacy_public_ids',
                           'referral_code', 'referral_link', 'referred_by', 'created_at', 'last_active_at',
                           'country', 'countryName', 'country_code', 'countryCode', 'country_flag', 'countryFlag',
                           'twn_balance', 'points_balance', 'profile_edited', 'welcome_bonus_deducted',
@@ -652,6 +685,14 @@ service cloud.firestore {
     function isTicketDeleted(ticketData) {
       return ticketData.get('status', '') == 'deleted' ||
              ticketData.get('isDeleted', false) == true;
+    }
+
+    function supportTicketExists(ticketId) {
+      return exists(/databases/$(database)/documents/support_tickets/$(ticketId));
+    }
+
+    function supportTicketData(ticketId) {
+      return get(/databases/$(database)/documents/support_tickets/$(ticketId)).data;
     }
 
     match /support_tickets/{id} {
@@ -905,18 +946,20 @@ service cloud.firestore {
           canAdminSupportTicket(id, 'view') ||
           (
             isSignedIn() &&
-            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
-            !isTicketDeleted(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
-            !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data)
+            supportTicketExists(id) &&
+            supportTicketData(id).userId == request.auth.uid &&
+            !isTicketDeleted(supportTicketData(id)) &&
+            !isTicketArchived(supportTicketData(id))
           )
         );
         allow list: if isValidId(id) && (
           canAdminSupportTicket(id, 'view') ||
           (
             isSignedIn() &&
-            get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
-            !isTicketDeleted(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
-            !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data)
+            supportTicketExists(id) &&
+            supportTicketData(id).userId == request.auth.uid &&
+            !isTicketDeleted(supportTicketData(id)) &&
+            !isTicketArchived(supportTicketData(id))
           )
         );
         allow create: if isValidId(id) && isValidId(messageId) &&
@@ -929,27 +972,28 @@ service cloud.firestore {
             canAdminSupportTicket(id, 'create') ||
             canAdminSupportTicket(id, 'manage') ||
             (
-              get(/databases/$(database)/documents/support_tickets/$(id)).data.status != 'closed' &&
-              !isTicketDeleted(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
-              !isTicketArchived(get(/databases/$(database)/documents/support_tickets/$(id)).data) &&
+              supportTicketExists(id) &&
+              supportTicketData(id).status != 'closed' &&
+              !isTicketDeleted(supportTicketData(id)) &&
+              !isTicketArchived(supportTicketData(id)) &&
               (!incoming().keys().hasAny(['attachment']) || incoming().senderType == 'user') &&
               (
                 (
                   isSignedIn() &&
-                  get(/databases/$(database)/documents/support_tickets/$(id)).data.userId == request.auth.uid &&
+                  supportTicketData(id).userId == request.auth.uid &&
                   (
                     incoming().senderType in ['user', 'system'] ||
                     (
                       incoming().senderType == 'ai' &&
-                      get(/databases/$(database)/documents/support_tickets/$(id)).data.get('aiAssistantEnabled', true) == true &&
-                      get(/databases/$(database)/documents/support_tickets/$(id)).data.get('virtualAssistantPaused', false) != true
+                      supportTicketData(id).get('aiAssistantEnabled', true) == true &&
+                      supportTicketData(id).get('virtualAssistantPaused', false) != true
                     )
                   )
                 ) ||
                 (
-                  get(/databases/$(database)/documents/support_tickets/$(id)).data.get('isGuest', false) == true &&
+                  supportTicketData(id).get('isGuest', false) == true &&
                   incoming().senderType in ['user', 'system'] &&
-                  incoming().get('guestSessionId', '') == get(/databases/$(database)/documents/support_tickets/$(id)).data.get('guestSessionId', '')
+                  incoming().get('guestSessionId', '') == supportTicketData(id).get('guestSessionId', '')
                 )
               )
             )

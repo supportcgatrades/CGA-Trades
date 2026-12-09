@@ -390,26 +390,9 @@ function makeClientId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
-/**
- * Computes a realistic human-like Virtual Assistant typing duration (5 to 15 seconds)
- * scaled smoothly by the length and complexity of the approved knowledge base answer.
- */
-function computeVirtualAssistantDelayMs(replyText: string): number {
-  const clean = replyText.trim();
-  const len = clean.length;
-  const lineBreaks = (clean.match(/\n/g) || []).length;
-  const jitter = Math.floor(Math.random() * 900);
-
-  let delayMs = 5000;
-  if (len <= 120 && lineBreaks <= 1) {
-    delayMs = 5000 + Math.round((len / 120) * 1400) + Math.min(600, jitter);
-  } else if (len <= 380) {
-    delayMs = 7000 + Math.round(((len - 120) / 260) * 3400) + lineBreaks * 250 + jitter;
-  } else {
-    delayMs = 11000 + Math.round(Math.min(1, (len - 380) / 500) * 3200) + Math.min(800, jitter);
-  }
-
-  return Math.max(5000, Math.min(15000, delayMs));
+function computeVirtualAssistantDelayMs(_replyText: string): number {
+  // Respond promptly without artificial 5s-15s idle holds
+  return 0;
 }
 
 function getOrCreateGuestSessionId(): string {
@@ -637,6 +620,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
   const lastCustomerTypingTicketIdRef = useRef<string | null>(null);
   const offlinePendingVaRef = useRef<Array<{ ticketId: string; text: string; msgId: string }>>([]);
   const latestMessagesRef = useRef<SupportChatMessage[]>([]);
+  const messagesUnsubRef = useRef<(() => void) | null>(null);
   const lastMatchedContextRef = useRef<Record<string, ConversationContextState>>({});
   const isAuthenticatedUser = Boolean(user?.uid);
 
@@ -942,7 +926,12 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           }
           if (currentId) {
             const matchedCurrent = list.find((t) => t.id === currentId);
-            if (matchedCurrent) {
+            if (
+              matchedCurrent &&
+              !isTicketDeleted(matchedCurrent) &&
+              matchedCurrent.isArchived !== true &&
+              String(matchedCurrent.status || '').toLowerCase() !== 'archived'
+            ) {
               if (manualHistorySelectionRef.current === currentId) {
                 return currentId;
               }
@@ -950,12 +939,14 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
                 return currentId;
               }
               if (
-                !isTicketDeleted(matchedCurrent) &&
                 matchedCurrent.status === 'closed' &&
                 matchedCurrent.resolutionReason === 'inactivity_timeout'
               ) {
                 return currentId;
               }
+            }
+            if (manualHistorySelectionRef.current === currentId) {
+              manualHistorySelectionRef.current = null;
             }
           }
           try {
@@ -1034,19 +1025,39 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, isOpen]);
 
+  const isActiveTicketDeleted = isTicketDeleted(activeTicket);
+  const isActiveTicketArchived = Boolean(
+    activeTicket &&
+      (activeTicket.isArchived === true ||
+        String(activeTicket.status || '').toLowerCase() === 'archived')
+  );
+  const canSubscribeActiveMessages = Boolean(
+    user?.uid &&
+      activeTicketId &&
+      /^[a-zA-Z0-9_-]{1,128}$/.test(activeTicketId) &&
+      activeTicket &&
+      activeTicket.userId === user.uid &&
+      !isActiveTicketDeleted &&
+      !isActiveTicketArchived
+  );
+
   // Subscribe to messages of the active ticket (with metadata changes for real-time offline pending tracking)
   useEffect(() => {
-    const activeTargetTicket = ticketHistory.find((t) => t.id === activeTicketId);
-    if (!user?.uid || !activeTicketId || isTicketDeleted(activeTargetTicket)) {
+    if (!canSubscribeActiveMessages || !user?.uid || !activeTicketId) {
       setAuthMessages([]);
       return;
     }
 
-    const messagesRef = collection(db, 'support_tickets', activeTicketId, 'messages');
+    let cancelled = false;
+    const subscribedTicketId = activeTicketId;
+    const subscribedUid = user.uid;
+    const messagesPath = `support_tickets/${subscribedTicketId}/messages`;
+    const messagesRef = collection(db, 'support_tickets', subscribedTicketId, 'messages');
     const unsubscribe = onSnapshot(
       messagesRef,
       { includeMetadataChanges: true },
       (snapshot) => {
+        if (cancelled) return;
         const dedup = new Map<string, SupportChatMessage>();
         for (const d of snapshot.docs) {
           dedup.set(d.id, {
@@ -1066,12 +1077,67 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         setAuthMessages(msgs);
       },
       (err) => {
-        console.error('Support messages listener error:', err);
+        if (cancelled) return;
+        if (err?.code === 'permission-denied') {
+          void (async () => {
+            if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+              try {
+                const ticketSnap = await getDocFromServer(
+                  doc(db, 'support_tickets', subscribedTicketId)
+                );
+                if (cancelled) return;
+                const data = ticketSnap.exists()
+                  ? (ticketSnap.data() as SupportConversationTicket)
+                  : null;
+                const blockedByLifecycle =
+                  !data ||
+                  data.userId !== subscribedUid ||
+                  isTicketDeleted(data) ||
+                  data.isArchived === true ||
+                  String(data.status || '').toLowerCase() === 'archived';
+                if (blockedByLifecycle) {
+                  try {
+                    localStorage.removeItem(`cga_active_chat_ticket_${subscribedUid}`);
+                  } catch {}
+                  setAuthMessages([]);
+                  setActiveTicketId((curr) => (curr === subscribedTicketId ? null : curr));
+                  return;
+                }
+              } catch (verifyErr: any) {
+                if (cancelled) return;
+                if (verifyErr?.code === 'permission-denied') {
+                  // Parent ticket was archived or inaccessible to customer; detach cleanly
+                  try {
+                    localStorage.removeItem(`cga_active_chat_ticket_${subscribedUid}`);
+                  } catch {}
+                  setAuthMessages([]);
+                  setActiveTicketId((curr) => (curr === subscribedTicketId ? null : curr));
+                  return;
+                }
+              }
+            }
+            try {
+              handleFirestoreError(err, OperationType.LIST, messagesPath);
+            } catch (handledErr) {
+              console.error('Support messages listener error:', handledErr);
+            }
+          })();
+          return;
+        }
+        console.warn('Support messages listener notice:', err?.message || err);
       }
     );
 
-    return () => unsubscribe();
-  }, [user?.uid, activeTicketId, activeTicket?.status, activeTicket?.isDeleted]);
+    messagesUnsubRef.current = unsubscribe;
+
+    return () => {
+      cancelled = true;
+      if (messagesUnsubRef.current === unsubscribe) {
+        messagesUnsubRef.current = null;
+      }
+      unsubscribe();
+    };
+  }, [canSubscribeActiveMessages, user?.uid, activeTicketId]);
 
   // Subscribe to PII-free queue entries for real queue position calculation
   useEffect(() => {
@@ -1484,8 +1550,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       const currentlyOffline =
         typeof navigator !== 'undefined' && navigator.onLine === false;
 
-      const writePromises: Promise<any>[] = [];
-      writePromises.push(setDoc(doc(db, 'support_tickets', ticketId), ticketDoc));
+      const parentTicketWrite = setDoc(doc(db, 'support_tickets', ticketId), ticketDoc);
+      const childWritePromises: Promise<any>[] = [];
 
       if (params.welcomeAiText && params.welcomeAiText.trim()) {
         const welcomeId = makeClientId('msg');
@@ -1498,7 +1564,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           clientTimestamp: nowMs,
           createdAtSentinel: serverTimestamp(),
         });
-        writePromises.push(
+        childWritePromises.push(
           setDoc(doc(db, 'support_tickets', ticketId, 'messages', welcomeId), welcomeDoc)
         );
       }
@@ -1517,7 +1583,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           clientTimestamp: nowMs + 1,
           createdAtSentinel: serverTimestamp(),
         });
-        writePromises.push(
+        childWritePromises.push(
           setDoc(doc(db, 'support_tickets', ticketId, 'messages', userMsgId), userMsgDoc)
         );
       }
@@ -1533,13 +1599,13 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           clientTimestamp: nowMs + 2,
           createdAtSentinel: serverTimestamp(),
         });
-        writePromises.push(
+        childWritePromises.push(
           setDoc(doc(db, 'support_tickets', ticketId, 'messages', sysMsgId), sysMsgDoc)
         );
       }
 
       if (status === 'queued') {
-        writePromises.push(
+        childWritePromises.push(
           setDoc(
             doc(db, 'support_queue', ticketId),
             sanitizeFirestoreData({
@@ -1556,13 +1622,29 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (currentlyOffline) {
-        writePromises.forEach((p) => {
-          p.catch((err) => console.warn('Offline new ticket write queued notice:', err));
+        parentTicketWrite.catch((err) =>
+          console.warn('Offline new ticket write queued notice:', err)
+        );
+        childWritePromises.forEach((p) => {
+          p.catch((err) => console.warn('Offline new ticket child write queued notice:', err));
         });
       } else {
-        await Promise.all(writePromises);
+        // Ensure parent ticket exists in Firestore before message rules call get() on it
+        await parentTicketWrite;
+        if (childWritePromises.length > 0) {
+          await Promise.all(childWritePromises);
+        }
       }
 
+      const optimisticTicket = {
+        ...ticketDoc,
+        id: ticketId,
+        created_at: nowMs,
+        updated_at: nowMs,
+      } as SupportConversationTicket;
+      setTicketHistory((prev) =>
+        prev.some((t) => t.id === ticketId) ? prev : [optimisticTicket, ...prev]
+      );
       isDraftNewChatRef.current = false;
       manualHistorySelectionRef.current = null;
       setActiveTicketId(ticketId);
@@ -1978,7 +2060,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // Schedule a 5-15s human-like Virtual Assistant response that cancels immediately if disabled/paused or superseded
+  // Immediate Virtual Assistant knowledge base response (cancels cleanly if disabled/paused or superseded)
   const scheduleAuthenticatedVirtualAssistantReply = useCallback(
     async (ticketId: string, customerText: string) => {
       const latestBefore = latestTicketsByIdRef.current.get(ticketId);
@@ -2011,99 +2093,88 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
       const mySeq = ++vaSeqCounterRef.current;
       cancelPendingVirtualAssistant();
-
-      const match = await resolveAutomatedSupportReply(customerText, ticketId);
-
-      // Re-check AI assistant enabled flag & sequence after async KB lookup
-      const latestAfterLookup = latestTicketsByIdRef.current.get(ticketId);
-      if (
-        vaSeqCounterRef.current !== mySeq ||
-        !isConversationAiEnabled(latestAfterLookup) ||
-        isTicketClosedOrExpired(latestAfterLookup)
-      ) {
-        return;
-      }
-
-      if (!isAlreadyAssigned && match.requestHumanAgent) {
-        const existingOtherLive = findExistingLiveSupportTicket(ticketId);
-        if (existingOtherLive) {
-          isDraftNewChatRef.current = false;
-          manualHistorySelectionRef.current = existingOtherLive.id;
-          setActiveTicketId(existingOtherLive.id);
-          return;
-        }
-        await performAuthenticatedHandover(ticketId, match.topicCategory || 'live_support');
-        return;
-      }
-
-      const replyText = validateSupportMessageText(match.text || UNMATCHED_FALLBACK_MESSAGE);
-      const delayMs = computeVirtualAssistantDelayMs(replyText);
       const vaDisplayName =
-        sanitizePublicAgentName(latestAfterLookup?.assignedAgentName) || 'CGA AI Support';
+        sanitizePublicAgentName(freshBefore?.assignedAgentName || latestBefore?.assignedAgentName) ||
+        'CGA AI Support';
 
       setVirtualAssistantTyping({ ticketId, displayName: vaDisplayName });
 
-      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-        updateDoc(doc(db, 'support_tickets', ticketId), {
-          vaTypingUntilMs: Date.now() + delayMs + 500,
-        }).catch(() => {});
-      }
+      try {
+        const match = await resolveAutomatedSupportReply(customerText, ticketId);
 
-      const timer = setTimeout(async () => {
-        if (pendingVaTaskRef.current?.seq !== mySeq) return;
-        pendingVaTaskRef.current = null;
-        setVirtualAssistantTyping(null);
-
-        const freshTicket = await fetchFreshTicketControl(ticketId);
-        if (!isConversationAiEnabled(freshTicket) || isTicketClosedOrExpired(freshTicket)) {
-          if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-            updateDoc(doc(db, 'support_tickets', ticketId), { vaTypingUntilMs: 0 }).catch(() => {});
-          }
+        const latestAfterLookup = latestTicketsByIdRef.current.get(ticketId);
+        if (
+          vaSeqCounterRef.current !== mySeq ||
+          !isConversationAiEnabled(latestAfterLookup) ||
+          isTicketClosedOrExpired(latestAfterLookup)
+        ) {
           return;
         }
 
+        if (!isAlreadyAssigned && match.requestHumanAgent) {
+          const existingOtherLive = findExistingLiveSupportTicket(ticketId);
+          if (existingOtherLive) {
+            isDraftNewChatRef.current = false;
+            manualHistorySelectionRef.current = existingOtherLive.id;
+            setActiveTicketId(existingOtherLive.id);
+            return;
+          }
+          await performAuthenticatedHandover(ticketId, match.topicCategory || 'live_support');
+          return;
+        }
+
+        const freshTicket = await fetchFreshTicketControl(ticketId);
+        if (
+          vaSeqCounterRef.current !== mySeq ||
+          !isConversationAiEnabled(freshTicket) ||
+          isTicketClosedOrExpired(freshTicket)
+        ) {
+          return;
+        }
+
+        const replyText = validateSupportMessageText(match.text || UNMATCHED_FALLBACK_MESSAGE);
         const commitDisplayName =
           sanitizePublicAgentName(freshTicket?.assignedAgentName) || vaDisplayName;
 
-        try {
-          await appendAuthenticatedMessage(ticketId, {
-            idOverride: `va_${ticketId}_${mySeq}`,
-            senderType: 'ai',
-            senderName: commitDisplayName,
-            text: replyText,
-            topicCategory: match.topicCategory,
-            metadata: match.unmatched
-              ? {
-                  isUnmatchedFallback: true,
-                  suggestedFollowUps: match.suggestedFollowUps,
-                }
-              : {
-                  kbEntryId: match.entryId || undefined,
-                  matchedTitle: match.entryTitle || undefined,
-                  suggestedFollowUps: match.suggestedFollowUps,
-                  isCalculation: match.isCalculation || undefined,
-                },
-            markUnreadForAdmin: false,
-            clearVaTyping: true,
-          });
+        await appendAuthenticatedMessage(ticketId, {
+          idOverride: `va_${ticketId}_${mySeq}`,
+          senderType: 'ai',
+          senderName: commitDisplayName,
+          text: replyText,
+          topicCategory: match.topicCategory,
+          metadata: match.unmatched
+            ? {
+                isUnmatchedFallback: true,
+                suggestedFollowUps: match.suggestedFollowUps,
+              }
+            : {
+                kbEntryId: match.entryId || undefined,
+                matchedTitle: match.entryTitle || undefined,
+                suggestedFollowUps: match.suggestedFollowUps,
+                isCalculation: match.isCalculation || undefined,
+              },
+          markUnreadForAdmin: false,
+          clearVaTyping: true,
+        });
 
-          if (match.unmatched) {
-            void recordUnansweredQuestion(customerText, ticketId);
-          }
-        } catch (err: any) {
-          if (err?.code === 'permission-denied') {
-            // Authoritative Firestore rule blocked AI reply because admin toggled AI ASSISTANT OFF
-            return;
-          }
-          console.warn('Virtual assistant delayed reply write notice:', err);
+        if (match.unmatched) {
+          void recordUnansweredQuestion(customerText, ticketId);
         }
-      }, delayMs);
-
-      pendingVaTaskRef.current = {
-        seq: mySeq,
-        ticketId,
-        timer,
-      };
+      } catch (err: any) {
+        if (err?.code === 'permission-denied') {
+          return;
+        }
+        console.warn('Virtual assistant reply write notice:', err);
+      } finally {
+        if (vaSeqCounterRef.current === mySeq) {
+          setVirtualAssistantTyping((prev) =>
+            prev?.ticketId === ticketId ? null : prev
+          );
+        }
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          updateDoc(doc(db, 'support_tickets', ticketId), { vaTypingUntilMs: 0 }).catch(() => {});
+        }
+      }
     },
     [
       fetchFreshTicketControl,
@@ -2231,49 +2302,42 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           }
 
           const replyText = validateSupportMessageText(match.text || UNMATCHED_FALLBACK_MESSAGE);
-          const delayMs = computeVirtualAssistantDelayMs(replyText);
           const mySeq = ++vaSeqCounterRef.current;
           cancelPendingVirtualAssistant();
-          setVirtualAssistantTyping({ ticketId: sid, displayName: 'CGA AI Support' });
+          setVirtualAssistantTyping(null);
 
-          const timer = setTimeout(() => {
-            if (pendingVaTaskRef.current?.seq !== mySeq) return;
-            pendingVaTaskRef.current = null;
-            setVirtualAssistantTyping(null);
-            setGuestMessages((prev) => [
-              ...prev,
-              {
-                id: `gai_${mySeq}`,
-                ticketId: sid,
-                senderType: 'ai',
-                senderName: 'CGA AI Support',
-                text: replyText,
-                topicCategory: match.topicCategory,
-                metadata: match.unmatched
-                  ? {
-                      isUnmatchedFallback: true,
-                      suggestedFollowUps: match.suggestedFollowUps,
-                    }
-                  : {
-                      kbEntryId: match.entryId || undefined,
-                      matchedTitle: match.entryTitle || undefined,
-                      suggestedFollowUps: match.suggestedFollowUps,
-                      isCalculation: match.isCalculation || undefined,
-                    },
-                clientTimestamp: Date.now(),
-              },
-            ]);
-            if (match.unmatched) {
-              void recordUnansweredQuestion(text);
-            }
-          }, delayMs);
-
-          pendingVaTaskRef.current = { seq: mySeq, ticketId: sid, timer };
+          setGuestMessages((prev) => [
+            ...prev,
+            {
+              id: `gai_${mySeq}`,
+              ticketId: sid,
+              senderType: 'ai',
+              senderName: 'CGA AI Support',
+              text: replyText,
+              topicCategory: match.topicCategory,
+              metadata: match.unmatched
+                ? {
+                    isUnmatchedFallback: true,
+                    suggestedFollowUps: match.suggestedFollowUps,
+                  }
+                : {
+                    kbEntryId: match.entryId || undefined,
+                    matchedTitle: match.entryTitle || undefined,
+                    suggestedFollowUps: match.suggestedFollowUps,
+                    isCalculation: match.isCalculation || undefined,
+                  },
+              clientTimestamp: Date.now(),
+            },
+          ]);
+          if (match.unmatched) {
+            void recordUnansweredQuestion(text);
+          }
         } catch (err: any) {
           setChatError(err?.message || 'Unable to process your support question right now.');
           setFailedRetryMessage(text);
           failedRetryMetaRef.current = { ticketId: null, skipUserEcho: true };
         } finally {
+          setVirtualAssistantTyping(null);
           inFlightSendRef.current = false;
         }
         return;
@@ -2329,13 +2393,14 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           resolvedTicketId = newId;
           userMessageSaved = true;
           setIsSending(false);
+          inFlightSendRef.current = false;
 
           if (currentlyOffline) {
             offlinePendingVaRef.current.push({ ticketId: newId, text, msgId: newId });
             return;
           }
 
-          await scheduleAuthenticatedVirtualAssistantReply(newId, text);
+          void scheduleAuthenticatedVirtualAssistantReply(newId, text);
           return;
         }
 
@@ -2379,6 +2444,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         }
 
         setIsSending(false);
+        inFlightSendRef.current = false;
 
         if (currentlyOffline) {
           offlinePendingVaRef.current.push({
@@ -2396,7 +2462,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        await scheduleAuthenticatedVirtualAssistantReply(ticketIdToUse, text);
+        void scheduleAuthenticatedVirtualAssistantReply(ticketIdToUse, text);
       } catch (err: any) {
         try {
           handleFirestoreError(err, OperationType.WRITE, 'support_tickets');
@@ -2775,6 +2841,16 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             })
           );
 
+          // Detach active messages listener before marking ticket archived so Firestore rules do not emit permission-denied
+          if (messagesUnsubRef.current) {
+            messagesUnsubRef.current();
+            messagesUnsubRef.current = null;
+          }
+          try {
+            localStorage.removeItem(`cga_active_chat_ticket_${user.uid}`);
+          } catch {}
+          setActiveTicketId(null);
+
           await updateDoc(doc(db, 'support_tickets', activeTicket.id), {
             status: 'archived',
             isArchived: true,
@@ -2789,11 +2865,6 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
             unreadForUser: false,
             updated_at: serverTimestamp(),
           });
-
-          try {
-            localStorage.removeItem(`cga_active_chat_ticket_${user.uid}`);
-          } catch {}
-          setActiveTicketId(null);
         }
       } catch (err: any) {
         setArchivedClosureView(null);

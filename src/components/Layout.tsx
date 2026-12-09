@@ -63,6 +63,8 @@ import { toast } from 'sonner';
 import MarketTicker from './MarketTicker';
 import Footer from './Footer';
 import ChatbotLauncher from './Chatbot/ChatbotLauncher';
+import { FloatingAdvertCard, InAppCarouselBanner } from './AdvertRenderer';
+import { AdvertRecord, normalizeAdvertRecord } from '../types/advert';
 import AdminPortalFloatingButton from './Admin/AdminPortalFloatingButton';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
@@ -554,7 +556,21 @@ export default function Layout() {
 
   // Global Adverts System Hooks
   const [layoutAdverts, setLayoutAdverts] = useState<any[]>([]);
-  const [activeLayoutAd, setActiveLayoutAd] = useState<any | null>(null);
+  const [activeLayoutAd, setActiveLayoutAd] = useState<AdvertRecord | null>(null);
+  const [activeCarouselAd, setActiveCarouselAd] = useState<AdvertRecord | null>(null);
+  const [dismissedCarouselIds, setDismissedCarouselIds] = useState<Record<string, boolean>>({});
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const syncViewport = () => setIsDesktopViewport(mq.matches);
+    syncViewport();
+    mq.addEventListener('change', syncViewport);
+    return () => mq.removeEventListener('change', syncViewport);
+  }, []);
 
   const [isDeductingBotFee, setIsDeductingBotFee] = useState(false);
 
@@ -733,29 +749,31 @@ export default function Layout() {
   useEffect(() => {
     if (layoutAdverts.length === 0) {
       setActiveLayoutAd(null);
+      setActiveCarouselAd(null);
       return;
     }
 
     const currentPath = location.pathname;
+    const now = Date.now();
+    const userId = user?.uid || 'guest';
 
-    const matchingAd = layoutAdverts.find(ad => {
-      if (ad.active === false) return false;
+    const doesAdvertMatchContext = (ad: AdvertRecord) => {
+      if (ad.status !== 'published' || ad.active === false) return false;
 
-      const now = new Date().getTime();
       if (ad.scheduling?.startDate) {
         const start = new Date(ad.scheduling.startDate).getTime();
-        if (now < start) return false;
+        if (!Number.isNaN(start) && now < start) return false;
       }
       if (ad.scheduling?.endDate) {
         const end = new Date(ad.scheduling.endDate).getTime();
-        if (now > end) return false;
+        if (!Number.isNaN(end) && now > end) return false;
       }
 
       const targetingType = ad.pageTargeting?.type || 'all';
       let pageMatches = false;
       if (targetingType === 'all') {
         pageMatches = true;
-      } else if (targetingType === 'dashboard' && currentPath === '/dashboard') {
+      } else if (targetingType === 'dashboard' && (currentPath === '/dashboard' || currentPath === '/home')) {
         pageMatches = true;
       } else if (targetingType === 'rewards' && currentPath === '/rewards') {
         pageMatches = true;
@@ -763,7 +781,7 @@ export default function Layout() {
         pageMatches = true;
       } else if (targetingType === 'profile' && currentPath === '/profile') {
         pageMatches = true;
-      } else if (targetingType === 'fund' && currentPath === '/fund') {
+      } else if (targetingType === 'fund' && currentPath.startsWith('/fund')) {
         pageMatches = true;
       } else if (targetingType === 'custom' && ad.pageTargeting?.customPath === currentPath) {
         pageMatches = true;
@@ -772,7 +790,6 @@ export default function Layout() {
       if (!pageMatches) return false;
 
       const frequency = ad.scheduling?.type || 'every-refresh';
-      const userId = user?.uid || 'guest';
       const dismissedKey = `adv_dismissed_${ad.id}_${userId}`;
       const shownSessionKey = `adv_shown_session_${ad.id}`;
 
@@ -796,20 +813,30 @@ export default function Layout() {
       }
 
       return true;
-    });
+    };
 
-    if (matchingAd) {
+    const normalizedList = layoutAdverts.map(normalizeAdvertRecord);
+    const matchingCarousel = normalizedList.find(
+      (ad) => ad.format === 'carousel' && !dismissedCarouselIds[ad.id] && doesAdvertMatchContext(ad)
+    );
+    setActiveCarouselAd(matchingCarousel || null);
+
+    const matchingFloating = normalizedList.find(
+      (ad) => ad.format !== 'carousel' && doesAdvertMatchContext(ad)
+    );
+
+    if (matchingFloating) {
       requestPopup(
-        `global-advert-${matchingAd.id}`, 
-        () => setActiveLayoutAd(matchingAd), 
+        `global-advert-${matchingFloating.id}`,
+        () => setActiveLayoutAd(matchingFloating),
         () => setActiveLayoutAd(null)
       );
     } else {
       setActiveLayoutAd(null);
     }
-  }, [layoutAdverts, location.pathname, user?.uid, requestPopup]);
+  }, [layoutAdverts, location.pathname, user?.uid, requestPopup, dismissedCarouselIds]);
 
-  const handleDismissLayoutAd = (ad: any) => {
+  const handleDismissLayoutAd = (ad: AdvertRecord) => {
     const userId = user?.uid || 'guest';
     const frequency = ad.scheduling?.type || 'every-refresh';
     const dismissedKey = `adv_dismissed_${ad.id}_${userId}`;
@@ -821,13 +848,18 @@ export default function Layout() {
     } else if (frequency === 'every-login') {
       sessionStorage.setItem(shownSessionKey, 'true');
     } else if (frequency === 'custom-interval') {
-      localStorage.setItem(dismissedKey, String(new Date().getTime()));
+      localStorage.setItem(dismissedKey, String(Date.now()));
     } else if (frequency === 'every-refresh') {
       sessionStorage.setItem(`adv_dismissed_ref_${ad.id}`, 'true');
     }
 
-    closePopup(`global-advert-${ad.id}`);
-    setActiveLayoutAd(null);
+    if (ad.format === 'carousel') {
+      setDismissedCarouselIds((prev) => ({ ...prev, [ad.id]: true }));
+      setActiveCarouselAd(null);
+    } else {
+      closePopup(`global-advert-${ad.id}`);
+      setActiveLayoutAd(null);
+    }
   };
 
   const profileRef = useRef<HTMLDivElement>(null);
@@ -1508,12 +1540,22 @@ export default function Layout() {
         </div>
       </nav>
 
-      {/* --- TICKER BAR HIDDEN PER USER REQUEST --- */}
-      {/*
-      {(location.pathname === '/home' || location.pathname === '/') && (
-        <MarketTicker isDark={isDark} />
+      {/* --- IN-APP CAROUSEL BANNER (DIRECTLY UNDER TOP NAVBAR, NATURALLY PUSHES CONTENT) --- */}
+      {activeCarouselAd && !isDistractionFree && (
+        <InAppCarouselBanner
+          advert={activeCarouselAd}
+          viewport={isDesktopViewport ? 'desktop' : 'mobile'}
+          isDark={isDark}
+          onDismiss={() => handleDismissLayoutAd(activeCarouselAd)}
+          onNavigate={(dest) => {
+            if (dest.startsWith('http')) {
+              window.open(dest, '_blank', 'noopener,noreferrer');
+            } else {
+              navigate(dest);
+            }
+          }}
+        />
       )}
-      */}
 
       {/* --- MAIN CONTENT AREA --- */}
       <main className={cn(
@@ -1712,145 +1754,31 @@ export default function Layout() {
         avatarUrl={verificationSuccessAvatar || resolvedProfilePhoto}
       />
 
-      {/* Global Dynamic Adverts Overlay System */}
+      {/* Non-blocking Floating Advertisements Overlay */}
       <AnimatePresence>
         {activeLayoutAd && (
-          <div 
+          <div
+            aria-live="polite"
             className={cn(
-              "fixed z-[1100] p-4 pointer-events-none flex font-sans",
-              activeLayoutAd.position === 'center' && "inset-0 items-center justify-center",
-              activeLayoutAd.position === 'top-left' && "top-20 left-4 justify-start items-start",
-              activeLayoutAd.position === 'top-right' && "top-20 right-4 justify-end items-start",
-              activeLayoutAd.position === 'bottom-left' && "bottom-24 left-4 justify-start items-end lg:bottom-4",
-              activeLayoutAd.position === 'bottom-right' && "bottom-24 right-4 justify-end items-end lg:bottom-4",
-              activeLayoutAd.position === 'top-center' && "top-20 inset-x-0 justify-center items-start",
-              activeLayoutAd.position === 'bottom-center' && "bottom-24 inset-x-0 justify-center items-end lg:bottom-4",
+              "fixed pointer-events-none z-[95]",
+              isDesktopViewport
+                ? "top-[76px] right-4 left-4 bottom-6"
+                : "top-[64px] right-2 left-2 bottom-[76px]"
             )}
           >
-            {/* Overlay backdrop only if center popup */}
-            {activeLayoutAd.position === 'center' && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="absolute inset-0 bg-black/60 backdrop-blur-[4px] pointer-events-auto"
-                onClick={() => handleDismissLayoutAd(activeLayoutAd)}
-              />
-            )}
-
-            {/* Modal Body Container */}
-            <motion.div
-              initial={
-                activeLayoutAd.popupType === 'bottom-slide' 
-                  ? { y: 100, opacity: 0 } 
-                  : activeLayoutAd.popupType === 'top-banner' 
-                    ? { y: -100, opacity: 0 } 
-                    : { scale: 0.9, opacity: 0, y: 15 }
-              }
-              animate={{ y: 0, scale: 1, opacity: 1 }}
-              exit={
-                activeLayoutAd.popupType === 'bottom-slide' 
-                  ? { y: 100, opacity: 0 } 
-                  : activeLayoutAd.popupType === 'top-banner' 
-                    ? { y: -100, opacity: 0 } 
-                    : { scale: 0.95, opacity: 0, y: 10 }
-              }
-              transition={{ type: "spring", damping: 22, stiffness: 180 }}
-              style={{
-                width: activeLayoutAd.width || (activeLayoutAd.size === 'small' ? '290px' : activeLayoutAd.size === 'large' ? '460px' : '380px'),
-                height: activeLayoutAd.height || 'auto',
-                maxWidth: '92vw'
+            <FloatingAdvertCard
+              advert={activeLayoutAd}
+              viewport={isDesktopViewport ? 'desktop' : 'mobile'}
+              isDark={isDark}
+              onDismiss={() => handleDismissLayoutAd(activeLayoutAd)}
+              onNavigate={(dest) => {
+                if (dest.startsWith('http')) {
+                  window.open(dest, '_blank', 'noopener,noreferrer');
+                } else {
+                  navigate(dest);
+                }
               }}
-              className={cn(
-                "relative rounded-[28px] p-6 text-center select-none shadow-[0_25px_60px_rgba(0,0,0,0.8)] border overflow-hidden pointer-events-auto",
-                // styles mapping
-                activeLayoutAd.styleTemplate === 'glass' && "bg-white/[0.04] backdrop-blur-3xl border-white/10 text-white",
-                activeLayoutAd.styleTemplate === 'neon' && "bg-[#0b031c] border-purple-500 text-purple-100 shadow-[0_0_40px_rgba(168,85,247,0.3)]",
-                activeLayoutAd.styleTemplate === 'minimal' && "bg-[#111215] border-white/15 text-gray-200",
-                activeLayoutAd.styleTemplate === 'brutalist' && "bg-black border-4 border-white text-white font-mono rounded-none",
-                activeLayoutAd.styleTemplate === 'warm' && "bg-gradient-to-tr from-[#130d07] to-[#1a100a] border-amber-600/35 text-amber-50",
-              )}
-            >
-              {/* Style Decorations */}
-              {activeLayoutAd.styleTemplate === 'neon' && (
-                <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent animate-pulse" />
-              )}
-              {activeLayoutAd.styleTemplate === 'warm' && (
-                <div className="absolute top-[-35%] left-[-35%] w-[60%] h-[60%] bg-amber-500/10 rounded-full blur-3xl" />
-              )}
-
-              {/* Close Button Trigger */}
-              <button
-                onClick={() => handleDismissLayoutAd(activeLayoutAd)}
-                className={cn(
-                  "absolute top-4 right-4 p-1.5 rounded-full transition-all hover:bg-white/10",
-                  activeLayoutAd.styleTemplate === 'brutalist' ? "border border-white bg-black rounded-none" : "bg-white/5 border border-white/5"
-                )}
-              >
-                <X size={14} />
-              </button>
-
-              <div className="space-y-5 mt-3">
-                {/* Image Banner */}
-                {activeLayoutAd.imageUrl && (
-                  <div className={cn("overflow-hidden mx-auto", activeLayoutAd.styleTemplate === 'brutalist' ? "border-2 border-white rounded-none w-full h-34" : "rounded-2xl w-full h-34 bg-white/5 border border-white/5")}>
-                    <img 
-                      referrerPolicy="no-referrer"
-                      src={activeLayoutAd.imageUrl} 
-                      alt="" 
-                      className="w-full h-full object-cover" 
-                    />
-                  </div>
-                )}
-
-                <div className="space-y-1">
-                  <h4 className={cn(
-                    "font-serif tracking-tight font-black uppercase italic leading-tight text-lg",
-                    activeLayoutAd.styleTemplate === 'neon' && "text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-cyan-400 not-italic font-sans font-extrabold tracking-wide",
-                    activeLayoutAd.styleTemplate === 'brutalist' && "font-mono not-italic tracking-normal text-left"
-                  )}>
-                    {activeLayoutAd.title}
-                  </h4>
-                  
-                  {activeLayoutAd.styleTemplate === 'brutalist' ? (
-                    <div className="w-full h-0.5 bg-white" />
-                  ) : (
-                    <div className="w-12 h-0.5 bg-gradient-to-r from-transparent via-aura-lime/30 to-transparent mx-auto" />
-                  )}
-
-                  <p className={cn(
-                    "text-xs leading-relaxed opacity-75 px-1 pt-2",
-                    activeLayoutAd.styleTemplate === 'brutalist' && "font-mono text-left opacity-100 text-xs"
-                  )}>
-                    {activeLayoutAd.message}
-                  </p>
-                </div>
-
-                <button
-                  onClick={() => {
-                    const dest = activeLayoutAd.redirectLink;
-                    handleDismissLayoutAd(activeLayoutAd);
-                    if (dest) {
-                      if (dest.startsWith('http')) {
-                        window.open(dest, '_blank');
-                      } else {
-                        navigate(dest);
-                      }
-                    }
-                  }}
-                  className={cn(
-                    "w-full py-4 text-[10px] uppercase font-black tracking-widest transition-all shadow-md active:scale-95 cursor-pointer",
-                    activeLayoutAd.styleTemplate === 'glass' && "bg-white/5 border border-white/10 text-white rounded-xl hover:bg-white/10",
-                    activeLayoutAd.styleTemplate === 'neon' && "bg-gradient-to-r from-purple-600 to-cyan-500 text-white rounded-md hover:brightness-110",
-                    activeLayoutAd.styleTemplate === 'minimal' && "bg-white/10 text-white rounded-lg hover:bg-white/15",
-                    activeLayoutAd.styleTemplate === 'brutalist' && "bg-white text-black border-2 border-white rounded-none hover:bg-black hover:text-white",
-                    activeLayoutAd.styleTemplate === 'warm' && "bg-amber-600 text-white rounded-xl hover:bg-amber-500",
-                  )}
-                >
-                  {activeLayoutAd.ctaText || "Continue"}
-                </button>
-              </div>
-            </motion.div>
+            />
           </div>
         )}
       </AnimatePresence>

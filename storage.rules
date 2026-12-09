@@ -42,6 +42,19 @@ service firebase.storage {
                    isAllowedSupportAttachmentMime();
     }
 
+    match /adverts/{advertId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+                   advertId.size() >= 3 &&
+                   fileName.size() >= 3 &&
+                   fileName.size() <= 180 &&
+                   request.resource != null &&
+                   request.resource.size > 0 &&
+                   request.resource.size <= 10 * 1024 * 1024 &&
+                   isAllowedProfilePhotoMime();
+      allow delete: if isSignedIn();
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

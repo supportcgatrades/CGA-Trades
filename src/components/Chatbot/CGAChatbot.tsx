@@ -334,8 +334,8 @@ export default function CGAChatbot() {
 
   const [input, setInput] = useState('');
   const [showHistoryView, setShowHistoryView] = useState(false);
-  const [welcomeStage, setWelcomeStage] = useState<WelcomeStage>('idle');
-  const [typedCharCount, setTypedCharCount] = useState(0);
+  const [welcomeStage, setWelcomeStage] = useState<WelcomeStage>('ready');
+  const [typedCharCount, setTypedCharCount] = useState(WELCOME_FULL_TEXT.length);
   const [freshWelcomeSessionKey, setFreshWelcomeSessionKey] = useState<string | null>(null);
   const [freshWelcomeTicketId, setFreshWelcomeTicketId] = useState<string | null>(null);
   const [suggestionSubmittedForKey, setSuggestionSubmittedForKey] = useState<string | null>(null);
@@ -349,6 +349,7 @@ export default function CGAChatbot() {
   const [extraFollowUpsByMsgId, setExtraFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [shownFollowUpsHistoryByMsgId, setShownFollowUpsHistoryByMsgId] = useState<Record<string, string[]>>({});
   const [exhaustedFollowUpsByMsgId, setExhaustedFollowUpsByMsgId] = useState<Record<string, boolean>>({});
+  const [noneClickedByMsgId, setNoneClickedByMsgId] = useState<Record<string, boolean>>({});
   const [viewportBox, setViewportBox] = useState<{
     height: number | null;
     offsetTop: number;
@@ -411,7 +412,7 @@ export default function CGAChatbot() {
   }, [isOpen, showHistoryView, activeTicket?.id]);
 
   useEffect(() => {
-    if (!isOpen || showHistoryView || isLoading) {
+    if (!isOpen || showHistoryView) {
       return;
     }
 
@@ -435,49 +436,12 @@ export default function CGAChatbot() {
 
     setFreshWelcomeTicketId(null);
     setFreshWelcomeSessionKey(currentSessionKey);
-
-    if (completedSessionKeyRef.current === currentSessionKey) {
-      setWelcomeStage('ready');
-      setTypedCharCount(WELCOME_FULL_TEXT.length);
-      return;
-    }
-
-    // Stage 1: brief clean/empty canvas (~2.2s) -> Stage 2: subtle typing indicator (~0.75s)
-    // -> Stage 3: progressive welcome typing -> Stage 4: reveal 5 suggested questions
-    setWelcomeStage('idle');
-    setTypedCharCount(0);
-
-    let waitTimer: ReturnType<typeof setTimeout> | null = null;
-    let typeInterval: ReturnType<typeof setInterval> | null = null;
-
-    const idleTimer = setTimeout(() => {
-      setWelcomeStage('waiting');
-      waitTimer = setTimeout(() => {
-        setWelcomeStage('typing');
-        let count = 0;
-        typeInterval = setInterval(() => {
-          count += 2;
-          if (count >= WELCOME_FULL_TEXT.length) {
-            setTypedCharCount(WELCOME_FULL_TEXT.length);
-            setWelcomeStage('ready');
-            completedSessionKeyRef.current = currentSessionKey;
-            if (typeInterval) clearInterval(typeInterval);
-          } else {
-            setTypedCharCount(count);
-          }
-        }, 18);
-      }, 750);
-    }, 2200);
-
-    return () => {
-      clearTimeout(idleTimer);
-      if (waitTimer) clearTimeout(waitTimer);
-      if (typeInterval) clearInterval(typeInterval);
-    };
+    completedSessionKeyRef.current = currentSessionKey;
+    setWelcomeStage('ready');
+    setTypedCharCount(WELCOME_FULL_TEXT.length);
   }, [
     isOpen,
     showHistoryView,
-    isLoading,
     messages.length,
     activeTicket,
     currentSessionKey,
@@ -551,6 +515,11 @@ export default function CGAChatbot() {
   );
   const isTicketResolvedOnly =
     Boolean(activeTicket) && activeTicket?.status === 'resolved' && !isTicketClosed;
+  const isAssignedHumanMode = Boolean(
+    queueStatus.isAssigned ||
+      activeTicket?.handlingMode === 'human' ||
+      (activeTicket?.status === 'assigned' && Boolean(activeTicket?.assignedAgentUid))
+  );
   const isInputLocked = isWaitingForAgent || isTicketClosed || isDeletedTicket;
 
   useEffect(() => {
@@ -624,7 +593,7 @@ export default function CGAChatbot() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isInputLocked || isSending || isUploadingImage || isAiTyping) return;
+    if (isInputLocked || isSending || isUploadingImage) return;
     if (showOnboardingWelcomeBanner) {
       dismissOnboardingWelcomeBanner();
     }
@@ -651,7 +620,6 @@ export default function CGAChatbot() {
   const handleSuggestedClick = async (q: string) => {
     if (
       isSending ||
-      isAiTyping ||
       isInputLocked ||
       suggestionSubmittedForKey === currentSessionKey
     ) {
@@ -667,6 +635,10 @@ export default function CGAChatbot() {
     setFreshWelcomeTicketId(null);
     setFreshWelcomeSessionKey(null);
     setSuggestionSubmittedForKey(null);
+    setExtraFollowUpsByMsgId({});
+    setShownFollowUpsHistoryByMsgId({});
+    setExhaustedFollowUpsByMsgId({});
+    setNoneClickedByMsgId({});
     await startNewConversation();
   };
 
@@ -728,6 +700,10 @@ export default function CGAChatbot() {
   );
 
   const handleNoneOfTheAbove = (msg: SupportChatMessage, currentDisplayed: string[]) => {
+    setNoneClickedByMsgId((prev) => ({
+      ...prev,
+      [msg.id]: true,
+    }));
     const historyList = shownFollowUpsHistoryByMsgId[msg.id] || [];
     const seen = Array.from(new Set([...historyList, ...currentDisplayed]));
     const { questions } = getMoreTopicFollowUps({
@@ -974,7 +950,7 @@ export default function CGAChatbot() {
         {showHistoryView ? (
           <div
             data-testid="chat-history-view"
-            className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-3 bg-slate-50/70 dark:bg-[#070a0f]"
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-3 bg-slate-50/70 dark:bg-[#070a0f]"
           >
             <div className="flex items-center justify-between gap-2 pb-1">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -1097,7 +1073,7 @@ export default function CGAChatbot() {
             }}
             data-testid="chat-transcript-container"
             className={cn(
-              'flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-3.5',
+              'flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-6 space-y-3.5',
               isDeletedTicket
                 ? 'bg-slate-200/65 dark:bg-[#05070b] opacity-75 select-none'
                 : 'bg-slate-50/70 dark:bg-[#070a0f]'
@@ -1109,74 +1085,48 @@ export default function CGAChatbot() {
                 className="h-full min-h-[180px] w-full rounded-2xl bg-slate-200/45 dark:bg-white/[0.02] border border-slate-200/60 dark:border-white/5"
                 aria-hidden="true"
               />
-            ) : isLoading && messages.length === 0 ? (
+            ) : isLoading && Boolean(activeTicket) && messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
                 <Loader2 size={24} className="animate-spin text-[#009e42]" />
                 <span className="text-xs font-semibold">Loading conversation...</span>
               </div>
             ) : (
               <>
-                {/* Opening Stage 2 typing dots indicator before welcome message appears */}
-                {messages.length === 0 && !activeTicket && welcomeStage === 'waiting' && (
-                  <div
-                    data-testid="welcome-typing-indicator"
-                    className="flex flex-col items-start space-y-1 mr-auto"
-                  >
-                    <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      <ChatbotIdentityAvatar isDark={isDark} size="sm" />
-                      <span className="text-[#009e42]">{WELCOME_TITLE}</span>
-                    </div>
-                    <div className="px-4 py-3 rounded-2xl rounded-tl-sm bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center gap-1.5 shadow-sm">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#009e42] animate-bounce [animation-delay:-0.2s]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#009e42] animate-bounce [animation-delay:-0.1s]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#009e42] animate-bounce" />
-                    </div>
-                  </div>
-                )}
-
-                {/* Stage 3 & Stage 4: Left-aligned AI Welcome Message & 5 Suggested Questions */}
-                {(messages.length === 0 &&
-                  !activeTicket &&
-                  (welcomeStage === 'typing' || welcomeStage === 'ready')) ||
+                {/* Immediate Left-Aligned AI Welcome Message & Suggested Starter Questions */}
+                {(messages.length === 0 && !activeTicket) ||
                 (messages.length > 0 &&
                   freshWelcomeSessionKey === currentSessionKey &&
                   (!activeTicket || activeTicket.id === freshWelcomeTicketId)) ? (
                   <div
                     data-testid="ai-welcome-container"
-                    className="flex flex-col items-start max-w-[90%] sm:max-w-[80%] mr-auto space-y-2.5"
+                    className="flex flex-col items-start min-w-0 max-w-[92%] sm:max-w-[80%] mr-auto space-y-2.5"
                   >
-                    <div className="p-4 rounded-2xl rounded-tl-sm bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 text-sm leading-relaxed text-slate-700 dark:text-slate-200 shadow-sm whitespace-pre-wrap w-full">
+                    <div className="p-4 rounded-2xl rounded-tl-sm bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 text-sm leading-relaxed text-slate-700 dark:text-slate-200 shadow-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] w-full min-w-0">
                       <div className="flex items-center gap-2 mb-1.5 font-bold text-[#009e42]">
                         <ChatbotIdentityAvatar isDark={isDark} size="sm" />
                         <span>{WELCOME_TITLE}</span>
                       </div>
-                      {messages.length === 0 && !activeTicket
-                        ? WELCOME_FULL_TEXT.slice(0, typedCharCount)
-                        : WELCOME_FULL_TEXT}
-                      {messages.length === 0 && !activeTicket && welcomeStage === 'typing' && (
-                        <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#009e42] animate-pulse" />
-                      )}
+                      {WELCOME_FULL_TEXT}
                     </div>
 
                     {messages.length === 0 &&
                       !activeTicket &&
-                      welcomeStage === 'ready' &&
                       welcomeQuestions.length > 0 &&
                       suggestionSubmittedForKey !== currentSessionKey && (
                         <motion.div
                           data-testid="ai-suggested-questions"
-                          initial={{ opacity: 0, y: 6 }}
+                          initial={{ opacity: 0, y: 4 }}
                           animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.25 }}
-                          className="flex flex-wrap justify-start gap-2 w-full pl-0.5"
+                          transition={{ duration: 0.16 }}
+                          className="flex flex-wrap justify-start gap-2 w-full min-w-0 pl-0.5"
                         >
                           {welcomeQuestions.map((q, idx) => (
                             <button
                               key={`${idx}_${q}`}
                               type="button"
-                              disabled={isSending || isAiTyping || isInputLocked}
+                              disabled={isSending || isInputLocked}
                               onClick={() => handleSuggestedClick(q)}
-                              className="text-xs font-semibold px-3.5 py-2 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50"
+                              className="max-w-full whitespace-normal [overflow-wrap:anywhere] text-xs font-semibold px-3.5 py-2 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50"
                             >
                               {q}
                             </button>
@@ -1296,7 +1246,7 @@ export default function CGAChatbot() {
                     <div
                       key={msg.id}
                       className={cn(
-                        'flex flex-col max-w-[88%] sm:max-w-[78%] space-y-1',
+                        'flex flex-col min-w-0 max-w-[88%] sm:max-w-[78%] space-y-1',
                         isCustomer ? 'ml-auto items-end' : 'mr-auto items-start'
                       )}
                     >
@@ -1339,7 +1289,7 @@ export default function CGAChatbot() {
 
                       <div
                         className={cn(
-                          'px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words shadow-sm space-y-2',
+                          'px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] min-w-0 max-w-full shadow-sm space-y-2',
                           isCustomer
                             ? 'bg-[#009e42] text-[#ffffff] rounded-2xl rounded-tr-sm'
                             : isAdmin
@@ -1357,7 +1307,7 @@ export default function CGAChatbot() {
                                   fileName: msg.attachment!.fileName,
                                 })
                               }
-                              className="group relative block rounded-xl overflow-hidden border border-black/10 dark:border-white/15 bg-black/20 cursor-pointer max-w-[260px]"
+                              className="group relative block rounded-xl overflow-hidden border border-black/10 dark:border-white/15 bg-black/20 cursor-pointer max-w-full sm:max-w-[260px]"
                               title="Open full-size image"
                             >
                               <img
@@ -1378,7 +1328,7 @@ export default function CGAChatbot() {
                               rel="noopener noreferrer"
                               download={msg.attachment.fileName}
                               className={cn(
-                                'flex items-center gap-2.5 p-2.5 rounded-xl border max-w-[270px] transition-colors',
+                                'flex items-center gap-2.5 p-2.5 rounded-xl border max-w-full sm:max-w-[270px] transition-colors',
                                 isCustomer
                                   ? 'bg-white/15 border-white/25 text-white hover:bg-white/20'
                                   : 'bg-slate-100 dark:bg-white/[0.06] border-slate-200 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-[#009e42]/50'
@@ -1401,7 +1351,7 @@ export default function CGAChatbot() {
                             !msg.text.startsWith('Sent image attachment:') &&
                             !msg.text.startsWith('Sent document attachment:') &&
                             !msg.text.startsWith('Sent image:'))) && (
-                          <div>
+                          <div className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
                             {isCustomer ? msg.text : renderFormattedChatText(msg.text)}
                           </div>
                         )}
@@ -1409,63 +1359,80 @@ export default function CGAChatbot() {
 
                       {isUnmatchedFallbackReply &&
                         !isWaitingForAgent &&
-                        !queueStatus.isAssigned &&
+                        !isAssignedHumanMode &&
                         !isTicketClosed && (
                           <button
                             type="button"
                             onClick={() => requestLiveAgent()}
                             disabled={isSending || isInputLocked}
                             data-testid="unmatched-request-live-agent-btn"
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]"
                           >
-                            <Headset size={13} className="text-[#009e42]" />
-                            <span>Request Live Support Agent</span>
+                            <Headset size={13} className="text-[#009e42] shrink-0" />
+                            <span>Talk to Live Support</span>
                           </button>
                         )}
 
                       {isLatestAiAndShowFollowUps &&
-                        (contextualFollowUps.length > 0 || exhaustedFollowUpsByMsgId[msg.id]) && (
+                        (contextualFollowUps.length > 0 ||
+                          exhaustedFollowUpsByMsgId[msg.id] ||
+                          noneClickedByMsgId[msg.id]) && (
                           <motion.div
                             data-testid="ai-contextual-followups"
                             initial={{ opacity: 0, y: 4 }}
                             animate={{ opacity: 1, y: 0 }}
-                            transition={{ duration: 0.2 }}
-                            className="flex flex-wrap justify-start gap-1.5 pt-1 w-full"
+                            transition={{ duration: 0.16 }}
+                            className="flex flex-wrap justify-start gap-1.5 pt-1 w-full min-w-0 max-w-full"
                           >
                             {contextualFollowUps.map((q) => (
                               <button
                                 key={q}
                                 type="button"
-                                disabled={isSending || isAiTyping || isInputLocked}
+                                disabled={isSending || isInputLocked}
                                 onClick={() => sendMessage(q)}
-                                className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50 shadow-2xs"
+                                className="inline-flex items-start gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50 shadow-2xs"
                               >
-                                <Sparkles size={11} className="text-[#009e42] shrink-0" />
+                                <Sparkles size={11} className="text-[#009e42] shrink-0 mt-0.5" />
                                 <span>{q}</span>
                               </button>
                             ))}
 
-                            {contextualFollowUps.length > 0 && !exhaustedFollowUpsByMsgId[msg.id] ? (
+                            {contextualFollowUps.length > 0 && !exhaustedFollowUpsByMsgId[msg.id] && (
                               <button
                                 type="button"
                                 data-testid="followups-none-of-the-above-btn"
-                                disabled={isSending || isAiTyping || isInputLocked}
+                                disabled={isSending || isInputLocked}
                                 onClick={() => handleNoneOfTheAbove(msg, contextualFollowUps)}
-                                className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-300/80 dark:border-white/15 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer text-left disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-300/80 dark:border-white/15 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer text-left disabled:opacity-50"
                               >
                                 <span>None of the above</span>
                               </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isSending || isInputLocked}
-                                onClick={() => requestLiveAgent()}
-                                className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
-                              >
-                                <Headset size={12} className="text-[#009e42]" />
-                                <span>Speak to a Live Support Agent</span>
-                              </button>
                             )}
+
+                            {!isAssignedHumanMode &&
+                              !isUnmatchedFallbackReply &&
+                              (noneClickedByMsgId[msg.id] || exhaustedFollowUpsByMsgId[msg.id]) && (
+                                <button
+                                  type="button"
+                                  data-testid="talk-to-live-support-btn"
+                                  disabled={isSending || isInputLocked}
+                                  onClick={() => requestLiveAgent()}
+                                  className="inline-flex items-center gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50"
+                                >
+                                  <Headset size={12} className="text-[#009e42] shrink-0" />
+                                  <span>Talk to Live Support</span>
+                                </button>
+                              )}
+
+                            {isAssignedHumanMode &&
+                              (noneClickedByMsgId[msg.id] || exhaustedFollowUpsByMsgId[msg.id]) && (
+                                <div
+                                  data-testid="assigned-human-describe-issue-hint"
+                                  className="w-full p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25 text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 leading-relaxed [overflow-wrap:anywhere]"
+                                >
+                                  You are already connected with a live support agent in this conversation. Please describe your issue in your own words below and attach a screenshot or file if helpful.
+                                </div>
+                              )}
                           </motion.div>
                         )}
                     </div>
@@ -1499,7 +1466,7 @@ export default function CGAChatbot() {
                 ) : activeStreamingText ? (
                   <div
                     data-testid="ai-streaming-message"
-                    className="flex flex-col max-w-[88%] sm:max-w-[78%] space-y-1 mr-auto items-start"
+                    className="flex flex-col min-w-0 max-w-[88%] sm:max-w-[78%] space-y-1 mr-auto items-start"
                   >
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                       <ChatbotIdentityAvatar
@@ -1513,7 +1480,7 @@ export default function CGAChatbot() {
                         {virtualAssistantTyping?.displayName || 'CGA AI Support'}
                       </span>
                     </div>
-                    <div className="px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words shadow-sm bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-100 rounded-2xl rounded-tl-sm">
+                    <div className="px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] min-w-0 max-w-full shadow-sm bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-100 rounded-2xl rounded-tl-sm">
                       {renderFormattedChatText(activeStreamingText)}
                       <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#009e42] animate-pulse" />
                     </div>
@@ -1856,8 +1823,7 @@ export default function CGAChatbot() {
                       isInputLocked ||
                       (!input.trim() && !selectedImageFile) ||
                       isSending ||
-                      isUploadingImage ||
-                      isAiTyping
+                      isUploadingImage
                     }
                     className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-[#009e42] hover:bg-[#02b54d] disabled:opacity-35 disabled:cursor-not-allowed text-[#ffffff] flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md shadow-[#009e42]/20"
                     aria-label={selectedImageFile ? 'Send image attachment' : 'Send message'}

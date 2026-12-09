@@ -4,6 +4,7 @@ import {
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword, 
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithPopup,
   updatePassword,
   updateProfile,
@@ -25,7 +26,7 @@ import {
   addDoc,
   limit
 } from 'firebase/firestore';
-import { auth, db, googleProvider, queryEmailsByPhonesRest, fetchUserDocRest, fetchUserDocStatusRest, upsertUserDocRest } from '../lib/firebase';
+import { auth, db, googleProvider, fetchUserDocRest, fetchUserDocStatusRest, upsertUserDocRest } from '../lib/firebase';
 import { 
   getDeviceFingerprint, 
   checkDeviceStatus, 
@@ -78,6 +79,7 @@ import {
   ensureUserProfileInFirestore,
   readConfirmedSignupCountry,
   cachePhoneEmailPair,
+  generateUniqueCanonicalPublicId,
   EnsureProfileResult,
 } from '../utils/userProfileSync';
 import ChatbotLauncher from './Chatbot/ChatbotLauncher';
@@ -90,10 +92,6 @@ const generateReferralCode = () => {
     result += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return result;
-};
-
-const generatePublicId = () => {
-  return Math.floor(10000000 + Math.random() * 90000000).toString();
 };
 
 const profileCreationInFlight = new Map<string, Promise<void>>();
@@ -606,8 +604,8 @@ export default function LandingPage() {
     return null;
   });
 
-  // Signin Fields - Normal signin uses Phone Number + Password
-  const [signinPhone, setSigninPhone] = useState('');
+  // Signin Fields - Supports Email or Username + Password
+  const [signinIdentifier, setSigninIdentifier] = useState('');
   const [signinPassword, setSigninPassword] = useState('');
   const [showSigninPassword, setShowSigninPassword] = useState(false);
 
@@ -822,7 +820,7 @@ export default function LandingPage() {
         fullName,
         username,
         email,
-        phone: phone || signinPhone,
+        phone,
         referralCode,
         broadcastSignup: true,
       });
@@ -1004,6 +1002,14 @@ export default function LandingPage() {
       toast.error("Username is required.");
       return;
     }
+    if (cleanUsername.length < 3) {
+      toast.error("Username must be at least 3 characters.");
+      return;
+    }
+    if (cleanUsername.includes('@') || /\s/.test(cleanUsername)) {
+      toast.error("Username cannot contain spaces or '@'.");
+      return;
+    }
     if (username !== cleanUsername) {
       setUsername(cleanUsername);
     }
@@ -1053,6 +1059,41 @@ export default function LandingPage() {
     setVerificationError(null);
 
     try {
+      // 0. Ensure username is unique (case-insensitive) before creating Auth account
+      try {
+        const checkResp = await withOperationTimeout(
+          fetch('/api/auth/check-username', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: cleanUsername }),
+          }),
+          6000,
+          "Username check timeout"
+        );
+        const checkJson = await checkResp.json().catch(() => ({}));
+        if (checkResp.status === 400 && checkJson?.error) {
+          toast.error(checkJson.error);
+          return;
+        }
+        if (checkResp.ok && checkJson?.available === false) {
+          toast.error("This username is already taken. Please choose a different username.");
+          return;
+        }
+      } catch {
+        // Proceed with Firestore /usernames index check fallback if API temporarily unreachable
+        try {
+          const unameSnap = await withOperationTimeout(
+            getDoc(doc(db, 'usernames', cleanUsername)),
+            3000,
+            "Username index check timeout"
+          );
+          if (unameSnap.exists()) {
+            toast.error("This username is already taken. Please choose a different username.");
+            return;
+          }
+        } catch {}
+      }
+
       // 1. Create Firebase Auth Account immediately on the critical path
       const userCredential = await withOperationTimeout(
         createUserWithEmailAndPassword(auth, cleanEmail, password),
@@ -1066,7 +1107,7 @@ export default function LandingPage() {
 
       pendingVerificationUserRef.current = firebaseUser;
       setPendingVerificationUser(firebaseUser);
-      setSigninPhone(phone);
+      setSigninIdentifier(cleanEmail);
       setSigninPassword(password);
 
       // 2. Cache signup data synchronously for resilience and phone-to-email lookup
@@ -1125,7 +1166,7 @@ export default function LandingPage() {
       }
     } catch (error: any) {
       if (error?.code === 'auth/email-already-in-use') {
-        setSigninPhone(phone || cleanEmail);
+        setSigninIdentifier(cleanEmail);
         setSigninPassword(password);
 
         // Attempt seamless recovery if the user is retrying signup with their same password
@@ -1216,13 +1257,38 @@ export default function LandingPage() {
     }
   };
 
+  const handleForgotPassword = async () => {
+    const trimmed = signinIdentifier.trim();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!trimmed || !trimmed.includes('@')) {
+      toast.info("Enter your registered email address above, then click Forgot Password.");
+      return;
+    }
+    if (!emailRegex.test(trimmed)) {
+      toast.error("Please enter a valid email address.");
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, trimmed.toLowerCase());
+      toast.success("Password reset link sent to your email address.");
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        toast.error("No account found with this email address.");
+      } else if (err?.code === 'auth/too-many-requests') {
+        toast.error("Too many requests. Please wait a moment and try again.");
+      } else {
+        toast.error("Unable to send password reset email right now.");
+      }
+    }
+  };
+
   const handleSignin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading || isSubmittingAuthRef.current) return;
 
-    const trimmedInput = signinPhone.trim();
+    const trimmedInput = signinIdentifier.trim();
     if (!trimmedInput) {
-      toast.error("Please enter your phone number.");
+      toast.error("Please enter your email or username.");
       return;
     }
     if (!signinPassword) {
@@ -1230,187 +1296,78 @@ export default function LandingPage() {
       return;
     }
 
+    const isEmailInput = trimmedInput.includes('@');
+    if (isEmailInput) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(trimmedInput)) {
+        toast.error("Please enter a valid email address.");
+        return;
+      }
+    } else if (/\s/.test(trimmedInput)) {
+      toast.error("Please enter a valid username without spaces.");
+      return;
+    }
+
     isSubmittingAuthRef.current = true;
     setLoading(true);
     try {
       let resolvedEmail = '';
-      let candidateEmails: string[] = [];
       let userCredential = null;
-      let lastAuthErr: any = null;
 
-      if (trimmedInput.includes('@')) {
+      if (isEmailInput) {
         resolvedEmail = trimmedInput.toLowerCase();
-        candidateEmails = [resolvedEmail];
       } else {
-        const countryCode = (selectedCountry?.countryCode || detectedCountry || 'NG').toUpperCase();
-        const prioritySet = new Set<string>();
-        prioritySet.add(trimmedInput);
-        const digitsOnly = trimmedInput.replace(/\D/g, '');
-        if (digitsOnly) {
-          prioritySet.add(`+${digitsOnly}`);
-          prioritySet.add(digitsOnly);
-          const withoutZero = digitsOnly.replace(/^0+/, '');
-          if (withoutZero) {
-            prioritySet.add(`0${withoutZero}`);
-            prioritySet.add(withoutZero);
-          }
-        }
+        // Resolve username case-insensitively and verify credentials via secure backend process
+        const resolveResp = await withOperationTimeout(
+          fetch('/api/auth/username-signin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username: trimmedInput,
+              password: signinPassword,
+            }),
+          }),
+          12000,
+          "Network timeout while verifying username credentials. Please try again."
+        );
 
-        for (const cc of [countryCode, 'NG', 'US', 'GB', 'CA', 'GH', 'KE', 'ZA', 'IN']) {
-          const norm = normalizePhoneNumber(trimmedInput, cc);
-          if (norm) {
-            prioritySet.add(norm);
-            prioritySet.add(norm.replace(/^\+/, ''));
-          }
-        }
-
-        for (const cand of getPhoneLookupCandidates(trimmedInput, countryCode)) {
-          prioritySet.add(cand);
-        }
-
-        const allCandidates = Array.from(prioritySet).filter(Boolean);
-
-        // 1. Check fast local cache first (0ms) and attempt immediate sign-in before any network lookup
-        const cachedEmail = lookupCachedEmailByPhone(allCandidates);
-        let sessionPendingEmail: string | null = null;
-        try {
-          if (auth.currentUser?.uid) {
-            const pendingRaw = localStorage.getItem(`pending_signup_${auth.currentUser.uid}`);
-            if (pendingRaw) {
-              const parsed = JSON.parse(pendingRaw);
-              if (parsed?.phone && allCandidates.includes(parsed.phone) && parsed?.email) {
-                sessionPendingEmail = String(parsed.email).trim().toLowerCase();
-              }
-            }
-          }
-        } catch (e) {}
-
-        const fastCachedEmails = Array.from(new Set([sessionPendingEmail, cachedEmail].filter(Boolean) as string[]));
-        for (const fastEmail of fastCachedEmails) {
-          try {
-            userCredential = await withOperationTimeout(
-              signInWithEmailAndPassword(auth, fastEmail, signinPassword),
-              8000,
-              "Network timeout while signing in."
-            );
-            resolvedEmail = fastEmail;
-            break;
-          } catch (fastAuthErr: any) {
-            lastAuthErr = fastAuthErr;
-          }
-        }
-
-        // 2. If not resolved via instant cache, race Stateless Firestore REST API against Client SDK getDocs
-        if (!userCredential) {
-          const sdkLookupPromise = (async (): Promise<string[]> => {
-            try {
-              const usersRef = collection(db, 'users');
-              const chunks: string[][] = [];
-              for (let i = 0; i < allCandidates.length; i += 30) {
-                chunks.push(allCandidates.slice(i, i + 30));
-              }
-              const snaps = await withOperationTimeout(
-                Promise.all(chunks.map((chunk) => getDocs(query(usersRef, where('phone', 'in', chunk))))),
-                4000,
-                "SDK phone lookup timeout"
-              );
-              const matchedDocs = snaps.flatMap((s) => s.docs);
-              if (matchedDocs.length === 0) return [];
-              const sortedDocs = [...matchedDocs].sort((a, b) => {
-                const aData = a.data();
-                const bData = b.data();
-                const aVerified = aData.email_verified === true ? 1 : 0;
-                const bVerified = bData.email_verified === true ? 1 : 0;
-                if (aVerified !== bVerified) return bVerified - aVerified;
-                const aTime = aData.created_at ? new Date(aData.created_at).getTime() : 0;
-                const bTime = bData.created_at ? new Date(bData.created_at).getTime() : 0;
-                return bTime - aTime;
-              });
-              return Array.from(
-                new Set(sortedDocs.map((d) => String(d.data().email || '').trim().toLowerCase()).filter(Boolean))
-              );
-            } catch {
-              return [];
-            }
-          })();
-
-          const restLookupPromise = queryEmailsByPhonesRest(allCandidates, 4500);
-
-          const lookedUpEmails = await new Promise<string[]>((resolve) => {
-            let pending = 2;
-            let settled = false;
-            const handleResult = (emails: string[]) => {
-              if (!settled && emails.length > 0) {
-                settled = true;
-                resolve(emails);
-              } else {
-                pending -= 1;
-                if (!settled && pending <= 0) {
-                  settled = true;
-                  resolve([]);
-                }
-              }
-            };
-            restLookupPromise.then(handleResult).catch(() => handleResult([]));
-            sdkLookupPromise.then(handleResult).catch(() => handleResult([]));
-          });
-
-          candidateEmails = lookedUpEmails.filter((em) => !fastCachedEmails.includes(em));
-          resolvedEmail = candidateEmails[0] || fastCachedEmails[0] || '';
-
-          if (!resolvedEmail) {
-            toast.error("No account found with this phone number. Please check your phone number or sign up.");
+        const resolveData = await resolveResp.json().catch(() => ({}));
+        if (!resolveResp.ok || !resolveData?.email) {
+          const errCode = String(resolveData?.code || '');
+          if (errCode === 'auth/user-not-found' || resolveResp.status === 404) {
+            toast.error("No account found with this username.");
             return;
           }
-        }
-      }
-
-      // STEP 1: Authenticate user in Firebase Auth if not already authenticated via fast-path
-      if (!userCredential) {
-        const emailsToTry = (candidateEmails.length > 0 ? candidateEmails : [resolvedEmail]).slice(0, 3);
-        for (const emailCandidate of emailsToTry) {
-          if (!emailCandidate) continue;
-          try {
-            userCredential = await withOperationTimeout(
-              signInWithEmailAndPassword(auth, emailCandidate, signinPassword),
-              10000,
-              "Network timeout while signing in. Please check your connection and try again."
-            );
-            resolvedEmail = emailCandidate;
-            break;
-          } catch (authErr: any) {
-            lastAuthErr = authErr;
-            if (
-              authErr?.code !== 'auth/invalid-credential' &&
-              authErr?.code !== 'auth/wrong-password' &&
-              authErr?.code !== 'auth/user-not-found' &&
-              authErr?.code !== 'auth/invalid-email'
-            ) {
-              throw authErr;
-            }
+          if (errCode === 'auth/ambiguous-username' || resolveResp.status === 409) {
+            toast.error(resolveData?.error || "Multiple accounts share this username. Please sign in with your email address.");
+            return;
           }
+          if (errCode === 'auth/too-many-requests' || resolveResp.status === 429) {
+            toast.error("Too many sign-in attempts. Please wait a moment and try again.");
+            return;
+          }
+          if (errCode === 'auth/user-disabled' || resolveResp.status === 403) {
+            toast.error("This account has been disabled.");
+            return;
+          }
+          toast.error(resolveData?.error || "Invalid login credentials.");
+          return;
         }
+
+        resolvedEmail = String(resolveData.email).trim().toLowerCase();
       }
 
-      if (!userCredential) {
-        throw lastAuthErr || { code: 'auth/invalid-credential' };
-      }
+      // STEP 1: Complete Firebase Auth Client SDK session using resolved verified email + password
+      userCredential = await withOperationTimeout(
+        signInWithEmailAndPassword(auth, resolvedEmail, signinPassword),
+        10000,
+        "Network timeout while signing in. Please check your connection and try again."
+      );
 
       let firebaseUser = userCredential.user;
-
-      // Cache phone -> email mapping for instant future sign-ins
-      if (!trimmedInput.includes('@') && resolvedEmail) {
-        const countryCode = (selectedCountry?.countryCode || detectedCountry || 'NG').toUpperCase();
-        const canonicalInputPhone = normalizePhoneNumber(trimmedInput, countryCode);
-        if (canonicalInputPhone) {
-          cachePhoneEmailMapping(canonicalInputPhone, resolvedEmail);
-        }
-        cachePhoneEmailMapping(trimmedInput, resolvedEmail);
-      }
-
       const isCipherUser = await verifyCipherRole(firebaseUser);
 
-      // STEP 2: Only reload if emailVerified is currently false (in case user just verified in another tab)
+      // STEP 2: Reload if emailVerified is currently false (in case user just verified in another tab)
       if (!firebaseUser.emailVerified && !isCipherUser) {
         try {
           await withOperationTimeout(firebaseUser.reload(), 2500, "Reload timeout");
@@ -1444,7 +1401,6 @@ export default function LandingPage() {
       const syncTask = ensureUserProfileInFirestore(firebaseUser, {
         selectedCountry: selectedCountry || readConfirmedSignupCountry(),
         email: resolvedEmail || firebaseUser.email || '',
-        phone: !trimmedInput.includes('@') ? trimmedInput : '',
       }).then((res) => {
         const syncedPhone = res.profile?.phone;
         if (syncedPhone) {
@@ -1573,7 +1529,7 @@ export default function LandingPage() {
       if (referralCode.trim()) {
         const cleanRef = referralCode.trim().toUpperCase();
         try {
-          const q = query(collection(db, 'users'), where('referral_code', '==', cleanRef));
+          const q = query(collection(db, 'users'), where('referral_code', '==', cleanRef), limit(1));
           const snap = await withOperationTimeout(getDocs(q), 4000, "Referral check timeout");
           if (snap.empty) {
             toast.error("The referral code you entered does not exist.");
@@ -1686,14 +1642,14 @@ export default function LandingPage() {
             randCode += chars.charAt(Math.floor(Math.random() * chars.length));
           }
           const userRefCode = isCipher ? 'CIPHER' : randCode;
-          const publicId = `CGA${Math.floor(100000 + Math.random() * 900000)}`;
+          const publicId = await generateUniqueCanonicalPublicId(user.uid);
 
           let referrerId: string | null = null;
           let referrerCodeValue: string | null = null;
           if (referralCode?.trim()) {
             const cleanRef = referralCode.trim().toUpperCase();
             try {
-              const snap = await getDocs(query(collection(db, 'users'), where('referral_code', '==', cleanRef)));
+              const snap = await getDocs(query(collection(db, 'users'), where('referral_code', '==', cleanRef), limit(1)));
               if (!snap.empty) {
                 referrerId = snap.docs[0].id;
                 referrerCodeValue = cleanRef;
@@ -1704,10 +1660,24 @@ export default function LandingPage() {
             } catch (e) {}
           }
 
+          const baseGoogleUsername = isCipher
+            ? 'cipher_root'
+            : (user.email?.split('@')[0] || 'user').toLowerCase().replace(/[^a-z0-9_]/g, '') || `user_${user.uid.substring(0, 6).toLowerCase()}`;
+          let resolvedGoogleUsername = baseGoogleUsername;
+          if (!isCipher) {
+            try {
+              const unameSnap = await withOperationTimeout(getDoc(doc(db, 'usernames', baseGoogleUsername)), 2500, "Username check timeout");
+              if (unameSnap.exists() && String(unameSnap.data()?.uid || '') !== user.uid) {
+                resolvedGoogleUsername = `${baseGoogleUsername}_${user.uid.substring(0, 4).toLowerCase()}`;
+              }
+            } catch {}
+          }
+
           const initialGoogleProfile = {
             uid: user.uid,
             name: isCipher ? 'Cipher' : (user.displayName || user.email?.split('@')[0] || 'Nexus User'),
-            username: isCipher ? 'cipher_root' : (user.email?.split('@')[0] || 'user').toLowerCase().replace(/[^a-z0-9_]/g, ''),
+            username: resolvedGoogleUsername,
+            username_lower: resolvedGoogleUsername,
             email: (user.email || '').trim().toLowerCase(),
             phone: user.phoneNumber || '',
             country: confirmedCountry?.countryName || '',
@@ -1717,6 +1687,8 @@ export default function LandingPage() {
             country_flag: confirmedCountry?.countryFlag || '',
             countryFlag: confirmedCountry?.countryFlag || '',
             public_id: publicId,
+            public_id_lower: publicId.toLowerCase(),
+            legacy_public_ids: [],
             referral_code: userRefCode,
             referral_link: `${window.location.origin}/signup?ref=${userRefCode}`,
             referred_by: referrerId,
@@ -1749,6 +1721,13 @@ export default function LandingPage() {
           } catch {
             const token = idToken || await user.getIdToken(true).catch(() => undefined);
             await upsertUserDocRest(user.uid, initialGoogleProfile, token, 6000);
+          }
+          if (resolvedGoogleUsername) {
+            setDoc(doc(db, 'usernames', resolvedGoogleUsername), {
+              uid: user.uid,
+              username: resolvedGoogleUsername,
+              createdAt: nowIso,
+            }).catch(() => {});
           }
         }
       }
@@ -1824,7 +1803,7 @@ export default function LandingPage() {
       if (referralCode?.trim()) {
         const cleanRef = referralCode.trim().toUpperCase();
         try {
-          const snap = await getDocs(query(collection(db, 'users'), where('referral_code', '==', cleanRef)));
+          const snap = await getDocs(query(collection(db, 'users'), where('referral_code', '==', cleanRef), limit(1)));
           if (!snap.empty) {
             referrerId = snap.docs[0].id;
             referrerCodeValue = cleanRef;
@@ -2312,7 +2291,7 @@ export default function LandingPage() {
                           <AuthInput icon={<UserPlus size={16} />} label="Username" placeholder="Username" value={username} onChange={handleUsernameChange} required compact={true} />
                         )}
 
-                        {/* 3. Email Address (or Phone Number on signin) */}
+                        {/* 3. Email Address (or Email / Username on signin) */}
                         {authMode === 'signup' ? (
                           <AuthInput 
                             icon={<Mail size={16} />} 
@@ -2326,12 +2305,12 @@ export default function LandingPage() {
                           />
                         ) : (
                           <AuthInput 
-                            icon={<Phone size={18} />} 
-                            label="Phone Number" 
-                            placeholder="Enter your phone number" 
+                            icon={<User size={18} />} 
+                            label="Email or Username" 
+                            placeholder="Enter your email or username" 
                             type="text" 
-                            value={signinPhone} 
-                            onChange={setSigninPhone} 
+                            value={signinIdentifier} 
+                            onChange={setSigninIdentifier} 
                             required 
                             compact={false}
                           />
@@ -2397,7 +2376,7 @@ export default function LandingPage() {
                         {/* Forgot Password (Sign In only) */}
                         {authMode === 'signin' && (
                           <div className="flex justify-end">
-                             <button type="button" className="text-xs font-bold text-primary hover:underline transition-colors">Forgot Password?</button>
+                             <button type="button" onClick={handleForgotPassword} className="text-xs font-bold text-primary hover:underline transition-colors">Forgot Password?</button>
                           </div>
                         )}
 
@@ -3457,12 +3436,12 @@ export default function LandingPage() {
                       ) : (
                         <div className="space-y-4">
                           <AuthInput 
-                            icon={<Phone size={18} />} 
-                            label="Phone Number" 
-                            placeholder="Enter your phone number" 
+                            icon={<User size={18} />} 
+                            label="Email or Username" 
+                            placeholder="Enter your email or username" 
                             type="text" 
-                            value={signinPhone} 
-                            onChange={setSigninPhone} 
+                            value={signinIdentifier} 
+                            onChange={setSigninIdentifier} 
                             required 
                             compact={false}
                           />
@@ -3480,7 +3459,7 @@ export default function LandingPage() {
                             compact={false}
                           />
                           <div className="flex justify-end">
-                             <button type="button" className="text-xs font-bold text-primary hover:underline transition-colors">Forgot Password?</button>
+                             <button type="button" onClick={handleForgotPassword} className="text-xs font-bold text-primary hover:underline transition-colors">Forgot Password?</button>
                           </div>
                         </div>
                       )}

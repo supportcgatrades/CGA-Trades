@@ -1,4 +1,5 @@
-import { auth } from '../lib/firebase';
+import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
+import { auth, storage } from '../lib/firebase';
 
 export const ALLOWED_SUPPORT_IMAGE_MIMES = new Set([
   'image/jpeg',
@@ -310,9 +311,9 @@ export async function prepareReadableSupportImage(file: File): Promise<PreparedS
 }
 
 /**
- * Uploads binary attachment to the authenticated server endpoint (`/api/support/attachments/upload`)
- * and returns structured metadata for persistence in `support_tickets/{ticketId}/messages/{messageId}`
- * (never storing raw base64 strings inside Firestore messages).
+ * Uploads binary attachment directly to Firebase Storage (`support_attachments/{ticketId}/{fileName}`)
+ * with live progress callbacks and returns structured metadata for persistence in
+ * `support_tickets/{ticketId}/messages/{messageId}` (never storing large Base64 strings in Firestore).
  */
 export async function uploadSupportAttachmentToStorage(params: {
   ticketId: string;
@@ -324,110 +325,211 @@ export async function uploadSupportAttachmentToStorage(params: {
   idToken?: string;
 }): Promise<SupportImageAttachmentMetadata> {
   const { ticketId, messageId, senderId, senderRole, prepared, onProgress } = params;
-  const resolvedToken = params.idToken || (await auth.currentUser?.getIdToken());
-  if (!resolvedToken) {
+  if (auth.authStateReady) {
+    await auth.authStateReady();
+  }
+  const currentUser = auth.currentUser;
+  const resolvedToken = params.idToken || (await currentUser?.getIdToken());
+  if (!resolvedToken || !currentUser) {
     throw new Error('Authentication session expired. Please sign in again to upload attachments.');
   }
 
-  if (onProgress) onProgress(12);
+  const safeTicketId = ticketId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeMsgId = messageId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const rawName = `${safeMsgId}_${prepared.fileName}`.replace(/[/\\]/g, '_');
+  const safeObjectName = rawName.length > 150 ? `${safeMsgId}_${rawName.slice(-110)}` : rawName;
+  const storagePath = `support_attachments/${safeTicketId}/${safeObjectName}`;
 
-  const uploadResponse = await new Promise<{
-    attachmentId: string;
-    ticketId: string;
-    senderId: string;
-    storagePath: string;
-    url: string;
-    fileName: string;
-    mimeType: string;
-    fileSize: number;
-    uploadedAtMs: number;
-    uploadStatus: 'uploaded';
-  }>((resolve, reject) => {
-    if (typeof XMLHttpRequest === 'undefined') {
-      fetch('/api/support/attachments/upload', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resolvedToken}`,
-          'Content-Type': prepared.mimeType,
-          'X-Ticket-Id': ticketId,
-          'X-Message-Id': messageId,
-          'X-Sender-Role': senderRole,
-          'X-File-Name': encodeURIComponent(prepared.fileName),
-          'X-Mime-Type': prepared.mimeType,
+  if (onProgress) onProgress(10);
+
+  try {
+    const fileRef = ref(storage, storagePath);
+    const downloadUrl = await new Promise<string>((resolve, reject) => {
+      const uploadTask = uploadBytesResumable(fileRef, prepared.blob, {
+        contentType: prepared.mimeType,
+        cacheControl: 'public, max-age=31536000',
+        customMetadata: {
+          ticketId: safeTicketId,
+          messageId: safeMsgId,
+          senderId: String(senderId || currentUser.uid),
+          senderRole,
         },
-        body: prepared.blob,
-      })
-        .then(async (res) => {
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || data?.message || 'Attachment upload failed.');
+      });
+
+      uploadTask.on(
+        'state_changed',
+        (snapshot) => {
+          if (onProgress && snapshot.totalBytes > 0) {
+            const pct = Math.min(
+              95,
+              Math.max(12, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100))
+            );
+            onProgress(pct);
           }
-          if (onProgress) onProgress(100);
-          resolve(data);
-        })
-        .catch(reject);
-      return;
+        },
+        (error) => {
+          reject(error);
+        },
+        async () => {
+          try {
+            const url = await getDownloadURL(uploadTask.snapshot.ref);
+            resolve(url);
+          } catch (urlErr) {
+            reject(urlErr);
+          }
+        }
+      );
+    });
+
+    if (onProgress) onProgress(100);
+
+    return {
+      attachmentId: safeMsgId,
+      messageId,
+      ticketId,
+      senderId: senderId || currentUser.uid,
+      senderRole,
+      messageType:
+        prepared.messageType === 'file' || !isImageMimeType(prepared.mimeType)
+          ? 'file'
+          : 'image',
+      storagePath,
+      url: downloadUrl,
+      fileName: prepared.fileName,
+      mimeType: prepared.mimeType,
+      fileSize: prepared.fileSize,
+      width: prepared.width,
+      height: prepared.height,
+      uploadedAtMs: Date.now(),
+      uploadStatus: 'uploaded',
+    };
+  } catch (storageErr: any) {
+    const code = String(storageErr?.code || '').toLowerCase();
+    const message = String(storageErr?.message || '').toLowerCase();
+    const shouldFallbackToServer =
+      code.includes('storage/unauthorized') ||
+      code.includes('storage/unknown') ||
+      code.includes('storage/retry-limit-exceeded') ||
+      code.includes('storage/bucket-not-found') ||
+      code.includes('storage/project-not-found') ||
+      message.includes('cors') ||
+      message.includes('network');
+
+    if (!shouldFallbackToServer) {
+      throw new Error(storageErr?.message || 'Failed to upload support attachment to Firebase Storage.');
     }
 
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/support/attachments/upload', true);
-    xhr.setRequestHeader('Authorization', `Bearer ${resolvedToken}`);
-    xhr.setRequestHeader('Content-Type', prepared.mimeType);
-    xhr.setRequestHeader('X-Ticket-Id', ticketId);
-    xhr.setRequestHeader('X-Message-Id', messageId);
-    xhr.setRequestHeader('X-Sender-Role', senderRole);
-    xhr.setRequestHeader('X-File-Name', encodeURIComponent(prepared.fileName));
-    xhr.setRequestHeader('X-Mime-Type', prepared.mimeType);
-
-    xhr.upload.onprogress = (evt) => {
-      if (onProgress && evt.lengthComputable && evt.total > 0) {
-        const pct = Math.min(95, Math.max(15, Math.round((evt.loaded / evt.total) * 100)));
-        onProgress(pct);
+    // Fallback to authenticated server storage endpoint only if bucket rules/CORS are unavailable
+    const uploadResponse = await new Promise<{
+      attachmentId: string;
+      ticketId: string;
+      senderId: string;
+      storagePath: string;
+      url: string;
+      fileName: string;
+      mimeType: string;
+      fileSize: number;
+      uploadedAtMs: number;
+      uploadStatus: 'uploaded';
+    }>((resolve, reject) => {
+      if (typeof XMLHttpRequest === 'undefined') {
+        fetch('/api/support/attachments/upload', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resolvedToken}`,
+            'Content-Type': prepared.mimeType,
+            'X-Ticket-Id': ticketId,
+            'X-Message-Id': messageId,
+            'X-Sender-Role': senderRole,
+            'X-File-Name': encodeURIComponent(prepared.fileName),
+            'X-Mime-Type': prepared.mimeType,
+          },
+          body: prepared.blob,
+        })
+          .then(async (res) => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              throw new Error(data?.error || data?.message || 'Attachment upload failed.');
+            }
+            if (onProgress) onProgress(100);
+            resolve(data);
+          })
+          .catch(reject);
+        return;
       }
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/support/attachments/upload', true);
+      xhr.setRequestHeader('Authorization', `Bearer ${resolvedToken}`);
+      xhr.setRequestHeader('Content-Type', prepared.mimeType);
+      xhr.setRequestHeader('X-Ticket-Id', ticketId);
+      xhr.setRequestHeader('X-Message-Id', messageId);
+      xhr.setRequestHeader('X-Sender-Role', senderRole);
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(prepared.fileName));
+      xhr.setRequestHeader('X-Mime-Type', prepared.mimeType);
+
+      xhr.upload.onprogress = (evt) => {
+        if (onProgress && evt.lengthComputable && evt.total > 0) {
+          const pct = Math.min(95, Math.max(15, Math.round((evt.loaded / evt.total) * 100)));
+          onProgress(pct);
+        }
+      };
+
+      xhr.onload = () => {
+        let parsed: any = null;
+        try {
+          parsed = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          parsed = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && parsed?.url) {
+          if (onProgress) onProgress(100);
+          resolve(parsed);
+        } else {
+          reject(
+            new Error(
+              parsed?.error ||
+                parsed?.message ||
+                storageErr?.message ||
+                `Upload failed (HTTP ${xhr.status}).`
+            )
+          );
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(
+          new Error(
+            storageErr?.message ||
+              'Network error while uploading attachment. Please check your connection and try again.'
+          )
+        );
+      };
+
+      xhr.send(prepared.blob);
+    });
+
+    return {
+      attachmentId: uploadResponse.attachmentId,
+      messageId,
+      ticketId: uploadResponse.ticketId || ticketId,
+      senderId: uploadResponse.senderId || senderId,
+      senderRole,
+      messageType:
+        prepared.messageType === 'file' || !isImageMimeType(uploadResponse.mimeType || prepared.mimeType)
+          ? 'file'
+          : 'image',
+      storagePath: uploadResponse.storagePath,
+      url: uploadResponse.url,
+      fileName: uploadResponse.fileName || prepared.fileName,
+      mimeType: uploadResponse.mimeType || prepared.mimeType,
+      fileSize: uploadResponse.fileSize || prepared.fileSize,
+      width: prepared.width,
+      height: prepared.height,
+      uploadedAtMs: uploadResponse.uploadedAtMs || Date.now(),
+      uploadStatus: 'uploaded',
     };
-
-    xhr.onload = () => {
-      let parsed: any = null;
-      try {
-        parsed = JSON.parse(xhr.responseText || '{}');
-      } catch {
-        parsed = {};
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && parsed?.url) {
-        if (onProgress) onProgress(100);
-        resolve(parsed);
-      } else {
-        reject(new Error(parsed?.error || parsed?.message || `Upload failed (HTTP ${xhr.status}).`));
-      }
-    };
-
-    xhr.onerror = () => {
-      reject(new Error('Network error while uploading attachment. Please check your connection and try again.'));
-    };
-
-    xhr.send(prepared.blob);
-  });
-
-  return {
-    attachmentId: uploadResponse.attachmentId,
-    messageId,
-    ticketId: uploadResponse.ticketId || ticketId,
-    senderId: uploadResponse.senderId || senderId,
-    senderRole,
-    messageType:
-      prepared.messageType === 'file' || !isImageMimeType(uploadResponse.mimeType || prepared.mimeType)
-        ? 'file'
-        : 'image',
-    storagePath: uploadResponse.storagePath,
-    url: uploadResponse.url,
-    fileName: uploadResponse.fileName || prepared.fileName,
-    mimeType: uploadResponse.mimeType || prepared.mimeType,
-    fileSize: uploadResponse.fileSize || prepared.fileSize,
-    width: prepared.width,
-    height: prepared.height,
-    uploadedAtMs: uploadResponse.uploadedAtMs || Date.now(),
-    uploadStatus: 'uploaded',
-  };
+  }
 }
 
 export const AGENT_AVATAR_TARGET_MAX_CHARS = 180_000;

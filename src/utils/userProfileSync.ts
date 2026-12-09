@@ -16,6 +16,12 @@ import { db, fetchUserDocStatusRest, upsertUserDocRest } from '../lib/firebase';
 import { broadcastActivity } from '../lib/activity_logger';
 import { normalizePhoneNumber } from './phone';
 import { resolveUserProfilePhoto } from './profilePhoto';
+import {
+  buildUserIdMigrationPatch,
+  collectUserLegacyIds,
+  generateCanonicalPublicId,
+  isCanonicalPublicId,
+} from './userId';
 
 export interface ConfirmedCountryInfo {
   countryName: string;
@@ -177,8 +183,64 @@ function generateReferralCode(): string {
   return result;
 }
 
-function generatePublicId(): string {
-  return Math.floor(10000000 + Math.random() * 90000000).toString();
+async function isCanonicalPublicIdTaken(candidateUpper: string, excludeUid?: string): Promise<boolean> {
+  const cleanUpper = candidateUpper.trim().toUpperCase();
+  const cleanLower = cleanUpper.toLowerCase();
+  if (!cleanUpper) return true;
+
+  try {
+    const usersRef = collection(db, 'users');
+    const checks = await Promise.all([
+      withTimeout(getDocs(query(usersRef, where('public_id', '==', cleanUpper), limit(2))), 2500, 'ID check timeout').catch(() => null),
+      withTimeout(getDocs(query(usersRef, where('public_id_lower', '==', cleanLower), limit(2))), 2500, 'ID lower check timeout').catch(() => null),
+      withTimeout(getDocs(query(usersRef, where('legacy_public_ids', 'array-contains', cleanUpper), limit(2))), 2500, 'Legacy ID check timeout').catch(() => null),
+    ]);
+
+    for (const snap of checks) {
+      if (!snap || snap.empty) continue;
+      if (snap.docs.some((d) => !excludeUid || d.id !== excludeUid)) {
+        return true;
+      }
+    }
+  } catch {
+    // Allow generated high-entropy ID if uniqueness check fails offline
+  }
+  return false;
+}
+
+export async function generateUniqueCanonicalPublicId(excludeUid?: string): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateCanonicalPublicId();
+    const taken = await isCanonicalPublicIdTaken(candidate, excludeUid);
+    if (!taken) return candidate;
+  }
+  return generateCanonicalPublicId();
+}
+
+export async function ensureCanonicalPublicIdForProfile(
+  firebaseUser: FirebaseUser,
+  profileData: Record<string, any> | null | undefined
+): Promise<Record<string, any> | null> {
+  const uid = firebaseUser?.uid;
+  if (!uid || !profileData) return null;
+
+  const existingRaw = String(profileData.public_id ?? '').trim().toUpperCase();
+  let freshId: string | undefined;
+  if (!isCanonicalPublicId(existingRaw)) {
+    freshId = await generateUniqueCanonicalPublicId(uid);
+  }
+
+  const patch = buildUserIdMigrationPatch(profileData, () => freshId || generateCanonicalPublicId());
+  if (!patch) return null;
+
+  const userDocRef = doc(db, 'users', uid);
+  const idToken = await firebaseUser.getIdToken().catch(() => undefined);
+  try {
+    await withTimeout(updateDoc(userDocRef, patch), 5000, 'Canonical ID update timeout');
+  } catch {
+    await upsertUserDocRest(uid, patch, idToken, 5000);
+  }
+  return patch;
 }
 
 export interface EnsureProfileOptions {
@@ -316,6 +378,10 @@ export async function ensureUserProfileInFirestore(
         if (!existingData.auth_provider) {
           safeUpdates.auth_provider = authProvider;
         }
+        const existingUsernameLower = String(existingData.username || '').trim().toLowerCase();
+        if (existingUsernameLower && existingData.username_lower !== existingUsernameLower) {
+          safeUpdates.username_lower = existingUsernameLower;
+        }
         const existingPhoto = resolveUserProfilePhoto(existingData, null);
         if (
           !existingPhoto &&
@@ -326,6 +392,19 @@ export async function ensureUserProfileInFirestore(
           safeUpdates.photoURL = firebaseUser.photoURL.trim();
         }
 
+        const existingPublicUpper = String(existingData.public_id ?? '').trim().toUpperCase();
+        let nextGeneratedId: string | undefined;
+        if (!isCanonicalPublicId(existingPublicUpper)) {
+          nextGeneratedId = await generateUniqueCanonicalPublicId(uid);
+        }
+        const idPatch = buildUserIdMigrationPatch(
+          existingData,
+          () => nextGeneratedId || generateCanonicalPublicId()
+        );
+        if (idPatch) {
+          Object.assign(safeUpdates, idPatch);
+        }
+
         if (Object.keys(safeUpdates).length > 0) {
           safeUpdates.updated_at = new Date().toISOString();
           try {
@@ -333,6 +412,21 @@ export async function ensureUserProfileInFirestore(
           } catch {
             await upsertUserDocRest(uid, safeUpdates, idToken, 5000);
           }
+        }
+
+        if (existingUsernameLower) {
+          const unameRef = doc(db, 'usernames', existingUsernameLower);
+          getDoc(unameRef)
+            .then((uSnap) => {
+              if (!uSnap.exists()) {
+                return setDoc(unameRef, {
+                  uid,
+                  username: existingUsernameLower,
+                  createdAt: new Date().toISOString(),
+                });
+              }
+            })
+            .catch(() => {});
         }
 
         if (typeof window !== 'undefined') {
@@ -387,7 +481,7 @@ export async function ensureUserProfileInFirestore(
       if (rawRefCode) {
         try {
           const snap = await withTimeout(
-            getDocs(query(collection(db, 'users'), where('referral_code', '==', rawRefCode))),
+            getDocs(query(collection(db, 'users'), where('referral_code', '==', rawRefCode), limit(1))),
             4000,
             'Referral lookup timeout'
           );
@@ -440,7 +534,7 @@ export async function ensureUserProfileInFirestore(
               'CGA Partner'
           ).trim();
 
-      const resolvedUsername = isCipher
+      const baseUsername = isCipher
         ? 'cipher_root'
         : String(
             pendingData?.username ||
@@ -451,8 +545,29 @@ export async function ensureUserProfileInFirestore(
             .trim()
             .toLowerCase();
 
+      let resolvedUsername = baseUsername;
+      if (!isCipher && resolvedUsername) {
+        try {
+          const idxSnap = await withTimeout(
+            getDoc(doc(db, 'usernames', resolvedUsername)),
+            3000,
+            'Username index check timeout'
+          );
+          if (idxSnap.exists() && String(idxSnap.data()?.uid || '') !== uid) {
+            resolvedUsername = `${baseUsername}_${uid.substring(0, 4).toLowerCase()}`;
+          }
+        } catch {}
+      }
+
       const userRefCode = isCipher ? 'CIPHER' : pendingData?.userRefCode || generateReferralCode();
-      const publicId = pendingData?.public_id || generatePublicId();
+      const pendingPublicUpper = String(pendingData?.public_id || '').trim().toUpperCase();
+      const publicId = isCanonicalPublicId(pendingPublicUpper)
+        ? pendingPublicUpper
+        : await generateUniqueCanonicalPublicId(uid);
+      const preservedLegacyIds = collectUserLegacyIds({
+        public_id: pendingData?.public_id && !isCanonicalPublicId(pendingPublicUpper) ? pendingData.public_id : undefined,
+        legacy_public_ids: pendingData?.legacy_public_ids,
+      }).filter((id) => id !== publicId);
       const authCreationIso = firebaseUser.metadata?.creationTime
         ? new Date(firebaseUser.metadata.creationTime).toISOString()
         : null;
@@ -481,6 +596,7 @@ export async function ensureUserProfileInFirestore(
         uid,
         name: resolvedName,
         username: resolvedUsername,
+        username_lower: resolvedUsername,
         email: resolvedEmail,
         phone: resolvedPhone,
         ...(firebaseUser.photoURL && firebaseUser.photoURL.trim()
@@ -493,6 +609,9 @@ export async function ensureUserProfileInFirestore(
         country_flag: countryFlag,
         countryFlag,
         public_id: publicId,
+        public_id_lower: publicId.toLowerCase(),
+        legacy_public_ids: preservedLegacyIds,
+        ...(preservedLegacyIds.length > 0 ? { legacy_public_id: preservedLegacyIds[0] } : {}),
         referral_code: userRefCode,
         referral_link:
           typeof window !== 'undefined' ? `${window.location.origin}/signup?ref=${userRefCode}` : `/signup?ref=${userRefCode}`,
@@ -553,6 +672,21 @@ export async function ensureUserProfileInFirestore(
 
       if (!persisted) {
         return { status: 'deferred' };
+      }
+
+      if (resolvedUsername) {
+        const unameRef = doc(db, 'usernames', resolvedUsername);
+        getDoc(unameRef)
+          .then((uSnap) => {
+            if (!uSnap.exists()) {
+              return setDoc(unameRef, {
+                uid,
+                username: resolvedUsername,
+                createdAt: nowIso,
+              });
+            }
+          })
+          .catch(() => {});
       }
 
       if (options.broadcastSignup) {

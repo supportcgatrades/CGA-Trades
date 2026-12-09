@@ -33,6 +33,14 @@ import type {
   AdminAssignmentRecord,
   AdminModuleKey,
 } from "./src/types/adminAccess.js";
+import {
+  buildUserIdMigrationPatch,
+  collectUserLegacyIds,
+  doesUserRecordMatchIdExact,
+  generateCanonicalPublicId,
+  isCanonicalPublicId,
+  parseUserIdLookupInput,
+} from "./src/utils/userId.js";
 
 // --- VALIDATION SCHEMAS ---
 const SignupSchema = z.object({
@@ -206,6 +214,74 @@ async function startServer() {
       throw new Error("Invalid profile photo target path.");
     }
     return { userDir, filePath, metaPath, safeUid, safeFile };
+  };
+
+  // --- PERSISTENT ADVERT MEDIA STORAGE (.data/adverts) ---
+  const ADVERTS_MEDIA_BASE_DIR = path.resolve(process.cwd(), ".data", "adverts");
+  fs.mkdirSync(ADVERTS_MEDIA_BASE_DIR, { recursive: true });
+  const resolveAdvertMediaPaths = (advertId: string, fileName: string) => {
+    const safeAdvertId = advertId.replace(/[^a-zA-Z0-9_-]/g, "");
+    const safeFile = fileName.replace(/[^a-zA-Z0-9._-]/g, "");
+    if (!safeAdvertId || safeAdvertId.length < 3 || !safeFile) {
+      throw new Error("Invalid advert media path.");
+    }
+    const advertDir = path.resolve(ADVERTS_MEDIA_BASE_DIR, safeAdvertId);
+    if (!advertDir.startsWith(ADVERTS_MEDIA_BASE_DIR + path.sep)) {
+      throw new Error("Invalid advert media directory.");
+    }
+    const filePath = path.resolve(advertDir, safeFile);
+    const metaPath = path.resolve(advertDir, `${safeFile}.meta.json`);
+    if (
+      !filePath.startsWith(advertDir + path.sep) ||
+      !metaPath.startsWith(advertDir + path.sep)
+    ) {
+      throw new Error("Invalid advert media target path.");
+    }
+    return { advertDir, filePath, metaPath, safeAdvertId, safeFile };
+  };
+
+  const canActorManageAdverts = (actor: {
+    isPrimaryCipher: boolean;
+    hasAdminAccess: boolean;
+    delegatedAdmin: AdminAssignmentRecord | null;
+  }): boolean => {
+    if (actor.isPrimaryCipher) return true;
+    if (!actor.hasAdminAccess || !actor.delegatedAdmin) return false;
+    if (actor.delegatedAdmin.fullAccess) return true;
+    const modPerms = (actor.delegatedAdmin as any)?.permissions?.cadverts;
+    if (!modPerms) return false;
+    if (Array.isArray(modPerms)) {
+      return modPerms.some((a) => ["create", "edit", "manage", "delete"].includes(String(a)));
+    }
+    return Boolean(modPerms.create || modPerms.edit || modPerms.manage || modPerms.delete);
+  };
+
+  const isPrivateOrLocalHostname = (hostname: string): boolean => {
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      h === "localhost" ||
+      h === "127.0.0.1" ||
+      h === "::1" ||
+      h === "0.0.0.0" ||
+      h.endsWith(".local") ||
+      h.endsWith(".internal")
+    ) {
+      return true;
+    }
+    const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (a === 10 || a === 127 || a === 0) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a >= 224) return true;
+    }
+    if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:")) {
+      return true;
+    }
+    return false;
   };
 
   // --- PUBLIC AUTH ROUTES ---
@@ -521,8 +597,8 @@ async function startServer() {
   const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
   let adminApp: admin.app.App | null = null;
   let adminDb: admin.firestore.Firestore | null = null;
-  let firebaseProjectId = "gen-lang-client-0324660521";
-  let firebaseDatabaseId = "ai-studio-cgawaveus-67fa75e1-f3e9-4cdd-aad9-79b6395dcfdb";
+  let firebaseProjectId = "gen-lang-client-0709058371";
+  let firebaseDatabaseId = "ai-studio-remixcgatrades10-664b2773-bd6e-4c5e-8c2d-97b016496323";
   let firebaseApiKey = "";
 
   try {
@@ -853,6 +929,660 @@ async function startServer() {
         : actor.delegatedAdmin?.supportScope || "none",
       serverTimeMs: nowMs,
     });
+  });
+
+  const usernameCheckLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 40,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    validate: { trustProxy: false },
+    message: { error: "Too many username availability checks. Please try again shortly." },
+  });
+
+  const usernameSigninLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    validate: { trustProxy: false },
+    message: { error: "Too many sign-in attempts. Please wait a moment and try again." },
+  });
+
+  const runUsersStructuredQuery = async (
+    fieldPath: string,
+    op: "EQUAL" | "ARRAY_CONTAINS",
+    restValue: Record<string, any>,
+    idToken?: string,
+    maxResults = 10
+  ): Promise<Array<Record<string, any>>> => {
+    if (!firebaseProjectId) return [];
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firebaseDatabaseId)}/documents:runQuery${firebaseApiKey ? `?key=${encodeURIComponent(firebaseApiKey)}` : ""}`;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: "users" }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath },
+                op,
+                value: restValue,
+              },
+            },
+            limit: maxResults,
+          },
+        }),
+      });
+      if (!res.ok) return [];
+      const rows: any = await res.json();
+      if (!Array.isArray(rows)) return [];
+      const out: Array<Record<string, any>> = [];
+      for (const row of rows) {
+        if (!row?.document?.fields) continue;
+        const nameParts = String(row.document.name || "").split("/");
+        const docId = nameParts[nameParts.length - 1] || "";
+        const parsed = fromFirestoreRestDoc(row.document);
+        out.push({
+          ...parsed,
+          id: docId,
+          uid: String(parsed.uid || docId).trim(),
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  };
+
+  const scanUsersCollectionRest = async (
+    predicate: (u: Record<string, any>) => boolean,
+    idToken?: string,
+    stopOnFirstMatch = false
+  ): Promise<Array<Record<string, any>>> => {
+    if (!firebaseProjectId) return [];
+    const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firebaseDatabaseId)}/documents/users`;
+    const headers: Record<string, string> = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const matches: Array<Record<string, any>> = [];
+    let pageToken: string | undefined;
+
+    for (let page = 0; page < 25; page++) {
+      const params = new URLSearchParams({ pageSize: "200" });
+      if (firebaseApiKey) params.set("key", firebaseApiKey);
+      if (pageToken) params.set("pageToken", pageToken);
+      try {
+        const res = await fetch(`${baseUrl}?${params.toString()}`, { headers });
+        if (!res.ok) break;
+        const data: any = await res.json();
+        const docs = Array.isArray(data.documents) ? data.documents : [];
+        for (const d of docs) {
+          const nameParts = String(d.name || "").split("/");
+          const docId = nameParts[nameParts.length - 1] || "";
+          const parsed = fromFirestoreRestDoc(d);
+          const record = {
+            ...parsed,
+            id: docId,
+            uid: String(parsed.uid || docId).trim(),
+          };
+          if (predicate(record)) {
+            matches.push(record);
+            if (stopOnFirstMatch) return matches;
+          }
+        }
+        if (!data.nextPageToken) break;
+        pageToken = data.nextPageToken;
+      } catch {
+        break;
+      }
+    }
+    return matches;
+  };
+
+  const resolveExactUserRecordById = async (
+    rawInput: string,
+    idToken: string
+  ): Promise<Record<string, any> | null> => {
+    const parsedInput = parseUserIdLookupInput(rawInput);
+    if (!parsedInput.valid) return null;
+    const cleanInput = parsedInput.trimmed;
+    const cleanLower = parsedInput.lower;
+    const cleanUpper = parsedInput.upper;
+    const isNumeric = /^\d+$/.test(cleanInput);
+    const numericVal = isNumeric ? Number(cleanInput) : null;
+
+    // 1. Direct document ID / Firebase Auth UID lookup
+    const directDoc = await fetchDocAdminOrRest("users", cleanInput, idToken);
+    if (directDoc) {
+      return {
+        ...directDoc,
+        id: cleanInput,
+        uid: String(directDoc.uid || cleanInput).trim(),
+      };
+    }
+
+    // 2. Try Admin SDK exact field queries if available (canonical + legacy IDs)
+    if (adminDb) {
+      try {
+        const sdkCandidates: Array<Promise<admin.firestore.QuerySnapshot>> = [
+          adminDb.collection("users").where("uid", "==", cleanInput).limit(2).get(),
+          adminDb.collection("users").where("public_id", "==", cleanUpper).limit(2).get(),
+          adminDb.collection("users").where("public_id_lower", "==", cleanLower).limit(2).get(),
+          adminDb.collection("users").where("legacy_public_ids", "array-contains", cleanUpper).limit(2).get(),
+          adminDb.collection("users").where("legacy_public_id", "==", cleanUpper).limit(2).get(),
+          adminDb.collection("users").where("publicId", "==", cleanInput).limit(2).get(),
+          adminDb.collection("users").where("user_id", "==", cleanInput).limit(2).get(),
+          adminDb.collection("users").where("userId", "==", cleanInput).limit(2).get(),
+        ];
+        if (cleanUpper !== cleanInput) {
+          sdkCandidates.push(
+            adminDb.collection("users").where("public_id", "==", cleanInput).limit(2).get(),
+            adminDb.collection("users").where("legacy_public_ids", "array-contains", cleanInput).limit(2).get(),
+            adminDb.collection("users").where("publicId", "==", cleanUpper).limit(2).get()
+          );
+        }
+        if (numericVal !== null && Number.isSafeInteger(numericVal)) {
+          sdkCandidates.push(
+            adminDb.collection("users").where("public_id", "==", numericVal).limit(2).get(),
+            adminDb.collection("users").where("publicId", "==", numericVal).limit(2).get()
+          );
+        }
+        const snaps = await Promise.all(sdkCandidates);
+        for (const snap of snaps) {
+          if (!snap.empty) {
+            const docSnap = snap.docs[0];
+            const data = docSnap.data();
+            return {
+              ...data,
+              id: docSnap.id,
+              uid: String(data.uid || docSnap.id).trim(),
+            };
+          }
+        }
+      } catch {
+        // Fallback to token-authenticated Firestore REST below
+      }
+    }
+
+    // 3. Token-authenticated Firestore REST exact field queries (canonical + legacy IDs)
+    const restLookups: Array<Promise<Array<Record<string, any>>>> = [
+      runUsersStructuredQuery("uid", "EQUAL", { stringValue: cleanInput }, idToken, 2),
+      runUsersStructuredQuery("public_id", "EQUAL", { stringValue: cleanUpper }, idToken, 2),
+      runUsersStructuredQuery("public_id_lower", "EQUAL", { stringValue: cleanLower }, idToken, 2),
+      runUsersStructuredQuery("legacy_public_ids", "ARRAY_CONTAINS", { stringValue: cleanUpper }, idToken, 2),
+      runUsersStructuredQuery("legacy_public_id", "EQUAL", { stringValue: cleanUpper }, idToken, 2),
+      runUsersStructuredQuery("publicId", "EQUAL", { stringValue: cleanInput }, idToken, 2),
+      runUsersStructuredQuery("user_id", "EQUAL", { stringValue: cleanInput }, idToken, 2),
+      runUsersStructuredQuery("userId", "EQUAL", { stringValue: cleanInput }, idToken, 2),
+    ];
+    if (cleanUpper !== cleanInput) {
+      restLookups.push(
+        runUsersStructuredQuery("public_id", "EQUAL", { stringValue: cleanInput }, idToken, 2),
+        runUsersStructuredQuery("legacy_public_ids", "ARRAY_CONTAINS", { stringValue: cleanInput }, idToken, 2),
+        runUsersStructuredQuery("publicId", "EQUAL", { stringValue: cleanUpper }, idToken, 2),
+        runUsersStructuredQuery("user_id", "EQUAL", { stringValue: cleanUpper }, idToken, 2)
+      );
+    }
+    if (numericVal !== null && Number.isSafeInteger(numericVal)) {
+      restLookups.push(
+        runUsersStructuredQuery("public_id", "EQUAL", { integerValue: String(numericVal) }, idToken, 2),
+        runUsersStructuredQuery("publicId", "EQUAL", { integerValue: String(numericVal) }, idToken, 2)
+      );
+    }
+    const restResults = await Promise.all(restLookups);
+    for (const rows of restResults) {
+      if (rows.length > 0) return rows[0];
+    }
+
+    // 4. Exhaustive exact-equality scan for legacy casing / missing indexes (Primary Cipher token only)
+    const scanned = await scanUsersCollectionRest(
+      (u) => doesUserRecordMatchIdExact(u, cleanInput),
+      idToken,
+      true
+    );
+
+    return scanned[0] || null;
+  };
+
+  const patchUserIdDocRest = async (
+    docId: string,
+    patch: Record<string, any>,
+    idToken: string
+  ): Promise<boolean> => {
+    if (!firebaseProjectId || !idToken) return false;
+    const params = new URLSearchParams();
+    if (firebaseApiKey) params.set("key", firebaseApiKey);
+    const fields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(patch)) {
+      params.append("updateMask.fieldPaths", k);
+      if (Array.isArray(v)) {
+        fields[k] =
+          v.length > 0
+            ? { arrayValue: { values: v.map((item) => ({ stringValue: String(item) })) } }
+            : { arrayValue: {} };
+      } else {
+        fields[k] = { stringValue: String(v ?? "") };
+      }
+    }
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firebaseDatabaseId)}/documents/users/${encodeURIComponent(docId)}?${params.toString()}`;
+    try {
+      const res = await fetch(url, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ fields }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const runCanonicalUserIdMigration = async (idToken?: string): Promise<{
+    total: number;
+    migrated: number;
+    alreadyCanonical: number;
+  }> => {
+    let allRecords: Array<Record<string, any>> = [];
+    let useAdminSdkWrites = false;
+
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection("users").get();
+        allRecords = snap.docs.map((d) => ({
+          ...d.data(),
+          id: d.id,
+          uid: String(d.data()?.uid || d.id).trim(),
+        }));
+        useAdminSdkWrites = true;
+      } catch {
+        allRecords = [];
+      }
+    }
+
+    if (allRecords.length === 0 && idToken) {
+      allRecords = await scanUsersCollectionRest(() => true, idToken, false);
+    }
+
+    if (allRecords.length === 0) {
+      return { total: 0, migrated: 0, alreadyCanonical: 0 };
+    }
+
+    const usedIds = new Set<string>();
+    for (const rec of allRecords) {
+      const pub = String(rec.public_id ?? "").trim().toUpperCase();
+      if (isCanonicalPublicId(pub)) usedIds.add(pub);
+      for (const leg of collectUserLegacyIds(rec)) {
+        usedIds.add(leg);
+      }
+    }
+
+    const allocateUniqueCanonical = (): string => {
+      for (let i = 0; i < 20; i++) {
+        const candidate = generateCanonicalPublicId();
+        if (!usedIds.has(candidate)) {
+          usedIds.add(candidate);
+          return candidate;
+        }
+      }
+      const fallback = generateCanonicalPublicId();
+      usedIds.add(fallback);
+      return fallback;
+    };
+
+    let migrated = 0;
+    let alreadyCanonical = 0;
+
+    for (const rec of allRecords) {
+      const patch = buildUserIdMigrationPatch(rec, allocateUniqueCanonical);
+      if (!patch) {
+        alreadyCanonical += 1;
+        continue;
+      }
+      if (patch.public_id) {
+        usedIds.add(String(patch.public_id).toUpperCase());
+      }
+
+      const docId = String(rec.id || rec.uid || "").trim();
+      if (!docId) continue;
+
+      let written = false;
+      if (useAdminSdkWrites && adminDb) {
+        try {
+          await adminDb.collection("users").doc(docId).update(patch);
+          written = true;
+        } catch {
+          written = false;
+        }
+      }
+      if (!written && idToken) {
+        written = await patchUserIdDocRest(docId, patch, idToken);
+      }
+      if (written) {
+        migrated += 1;
+      }
+    }
+
+    return {
+      total: allRecords.length,
+      migrated,
+      alreadyCanonical,
+    };
+  };
+
+  const findUsersByUsernameCaseInsensitive = async (
+    rawUsername: string
+  ): Promise<Array<Record<string, any>>> => {
+    const trimmed = rawUsername.trim();
+    const cleanLower = trimmed.toLowerCase();
+    if (!cleanLower) return [];
+
+    const byUid = new Map<string, Record<string, any>>();
+    const addCandidate = (u: Record<string, any>) => {
+      const uid = String(u.uid || u.id || "").trim();
+      if (!uid) return;
+      const storedLower = String(u.username_lower || u.username || "").trim().toLowerCase();
+      if (storedLower === cleanLower && !byUid.has(uid)) {
+        byUid.set(uid, { ...u, uid });
+      }
+    };
+
+    // 1. Try Admin SDK first (User-Owned / IAM-enabled environments)
+    if (adminDb) {
+      try {
+        const queries = [
+          adminDb.collection("users").where("username_lower", "==", cleanLower).limit(5).get(),
+          adminDb.collection("users").where("username", "==", cleanLower).limit(5).get(),
+        ];
+        if (trimmed !== cleanLower) {
+          queries.push(adminDb.collection("users").where("username", "==", trimmed).limit(5).get());
+        }
+        const snaps = await Promise.all(queries);
+        for (const snap of snaps) {
+          for (const d of snap.docs) {
+            addCandidate({ ...d.data(), id: d.id, uid: String(d.data()?.uid || d.id).trim() });
+          }
+        }
+        if (byUid.size === 0) {
+          const allSnap = await adminDb.collection("users").limit(2000).get();
+          for (const d of allSnap.docs) {
+            addCandidate({ ...d.data(), id: d.id, uid: String(d.data()?.uid || d.id).trim() });
+          }
+        }
+        return Array.from(byUid.values());
+      } catch {
+        // Fallback to REST queries below
+      }
+    }
+
+    // 2. Check /usernames/{cleanLower} direct index doc if present
+    if (firebaseProjectId) {
+      try {
+        const idxUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firebaseDatabaseId)}/documents/usernames/${encodeURIComponent(cleanLower)}${firebaseApiKey ? `?key=${encodeURIComponent(firebaseApiKey)}` : ""}`;
+        const idxRes = await fetch(idxUrl);
+        if (idxRes.ok) {
+          const idxJson: any = await idxRes.json();
+          const idxData = fromFirestoreRestDoc(idxJson);
+          if (idxData?.uid) {
+            const matchedByUid = await runUsersStructuredQuery(
+              "uid",
+              "EQUAL",
+              { stringValue: String(idxData.uid).trim() },
+              undefined,
+              2
+            );
+            matchedByUid.forEach(addCandidate);
+          }
+        }
+      } catch {
+        // Ignore index miss
+      }
+    }
+
+    // 3. Targeted REST field queries (limit <= 5 for tightened /users rules)
+    const titleCase = cleanLower.charAt(0).toUpperCase() + cleanLower.slice(1);
+    const segmentTitleCase = cleanLower.replace(/(^|[._-])([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
+    const upperCase = cleanLower.toUpperCase();
+    const usernameVariants = Array.from(new Set([cleanLower, trimmed, titleCase, segmentTitleCase, upperCase]));
+    const queryCalls: Array<Promise<Array<Record<string, any>>>> = [
+      runUsersStructuredQuery("username_lower", "EQUAL", { stringValue: cleanLower }, undefined, 5),
+      ...usernameVariants.map((variant) =>
+        runUsersStructuredQuery("username", "EQUAL", { stringValue: variant }, undefined, 5)
+      ),
+    ];
+    const queryResults = await Promise.all(queryCalls);
+    queryResults.forEach((rows) => rows.forEach(addCandidate));
+
+    // 4. Case-insensitive scan fallback (succeeds when adminDb is available or caller has token)
+    if (byUid.size === 0 && adminDb) {
+      const legacyMatches = await scanUsersCollectionRest((u) => {
+        const storedLower = String(u.username_lower || u.username || "").trim().toLowerCase();
+        return storedLower === cleanLower;
+      });
+      legacyMatches.forEach(addCandidate);
+    }
+
+    return Array.from(byUid.values());
+  };
+
+  app.post("/api/admin/delegated/verify-user", async (req, res) => {
+    try {
+      const token = req.headers.authorization?.split(" ")[1]?.trim();
+      if (!token) {
+        return res.status(401).json({ error: "Unauthorized: Missing authentication token." });
+      }
+      const actor = await resolveFirebaseAdminActor(token);
+      if (!("uid" in actor)) {
+        return res.status(actor.status).json({ error: actor.error });
+      }
+      if (!actor.isPrimaryCipher) {
+        return res.status(403).json({
+          error: "Forbidden: Only Primary Cipher Administrators can verify users for admin access.",
+        });
+      }
+
+      const parsedId = parseUserIdLookupInput(req.body?.userId);
+      if (!parsedId.trimmed) {
+        return res.status(400).json({ error: "Please enter a User ID." });
+      }
+      if (!parsedId.valid) {
+        return res.status(400).json({ error: "Invalid User ID format." });
+      }
+
+      const rawUser = await resolveExactUserRecordById(parsedId.trimmed, token);
+      if (!rawUser) {
+        return res.status(404).json({ error: "No registered user found with this User ID." });
+      }
+
+      const canonicalUid = String(rawUser.uid || rawUser.id || "").trim();
+      const emailLower = String(rawUser.email || "").toLowerCase().trim();
+      const isTargetPrimary =
+        canonicalUid === CIPHER_ADMIN_UID ||
+        CIPHER_ADMIN_EMAILS_SET.has(emailLower) ||
+        String(rawUser.role || "").toLowerCase() === "cipher";
+
+      if (isTargetPrimary) {
+        return res.status(400).json({
+          error: "Primary Cipher Administrators cannot be assigned or modified here.",
+        });
+      }
+
+      const resolvedPublicId = String(
+        rawUser.public_id ?? rawUser.publicId ?? rawUser.user_id ?? rawUser.userId ?? ""
+      ).trim();
+
+      return res.json({
+        user: {
+          uid: canonicalUid,
+          publicId: resolvedPublicId || undefined,
+          legacyPublicIds: collectUserLegacyIds(rawUser),
+          name: rawUser.name || rawUser.displayName || "CGA User",
+          username: rawUser.username || "member",
+          email: rawUser.email || "",
+          photoURL: rawUser.photoURL || "",
+          countryName: rawUser.countryName || rawUser.country || "Global",
+          suspended: Boolean(rawUser.suspended),
+          banned: Boolean(rawUser.banned),
+          role: rawUser.role || "user",
+        },
+      });
+    } catch (err: any) {
+      console.error("[Admin Verify User Error]:", err?.message || err);
+      return res.status(500).json({ error: "Unable to verify user ID right now." });
+    }
+  });
+
+  app.post("/api/admin/delegated/migrate-user-ids", async (req, res) => {
+    try {
+      const token = req.headers.authorization?.split(" ")[1]?.trim();
+      if (!token) {
+        return res.status(401).json({ error: "Unauthorized: Missing authentication token." });
+      }
+      const actor = await resolveFirebaseAdminActor(token);
+      if (!("uid" in actor)) {
+        return res.status(actor.status).json({ error: actor.error });
+      }
+      if (!actor.isPrimaryCipher) {
+        return res.status(403).json({
+          error: "Forbidden: Only Primary Cipher Administrators can run User ID migration.",
+        });
+      }
+
+      const summary = await runCanonicalUserIdMigration(token);
+      return res.json({ ok: true, ...summary });
+    } catch (err: any) {
+      console.error("[Admin User ID Migration Error]:", err?.message || err);
+      return res.status(500).json({ error: "Unable to migrate user IDs right now." });
+    }
+  });
+
+  app.post("/api/auth/check-username", usernameCheckLimiter, async (req, res) => {
+    try {
+      const rawUsername = String(req.body?.username || "").trim();
+      const cleanLower = rawUsername.toLowerCase();
+      if (!cleanLower || cleanLower.length < 3 || cleanLower.length > 40 || cleanLower.includes("@") || /\s/.test(cleanLower)) {
+        return res.status(400).json({
+          available: false,
+          error: "Username must be at least 3 characters with no spaces or '@'.",
+        });
+      }
+
+      const matches = await findUsersByUsernameCaseInsensitive(cleanLower);
+      let indexExists = false;
+      if (firebaseProjectId) {
+        try {
+          const idxUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firebaseDatabaseId)}/documents/usernames/${encodeURIComponent(cleanLower)}${firebaseApiKey ? `?key=${encodeURIComponent(firebaseApiKey)}` : ""}`;
+          const idxRes = await fetch(idxUrl);
+          if (idxRes.ok) {
+            indexExists = true;
+          }
+        } catch {}
+      }
+
+      return res.json({
+        available: matches.length === 0 && !indexExists,
+      });
+    } catch (err: any) {
+      console.warn("[Check Username Notice]:", err?.message || err);
+      return res.json({ available: true });
+    }
+  });
+
+  app.post("/api/auth/username-signin", usernameSigninLimiter, async (req, res) => {
+    try {
+      const rawUsername = String(req.body?.username || "").trim();
+      const password = typeof req.body?.password === "string" ? req.body.password : "";
+      if (!rawUsername || !password) {
+        return res.status(400).json({
+          error: "Username and password are required.",
+          code: "auth/missing-credentials",
+        });
+      }
+      if (rawUsername.includes("@")) {
+        return res.status(400).json({
+          error: "Use standard email sign-in for email addresses.",
+          code: "auth/invalid-username",
+        });
+      }
+      if (!firebaseApiKey) {
+        return res.status(500).json({ error: "Authentication service configuration unavailable." });
+      }
+
+      const matches = await findUsersByUsernameCaseInsensitive(rawUsername);
+      if (matches.length === 0) {
+        return res.status(404).json({
+          error: "No account found with this username.",
+          code: "auth/user-not-found",
+        });
+      }
+      if (matches.length > 1) {
+        return res.status(409).json({
+          error: "Multiple legacy accounts share this username. Please sign in using your registered email address.",
+          code: "auth/ambiguous-username",
+        });
+      }
+
+      const account = matches[0];
+      const resolvedEmail = String(account.email || "").trim().toLowerCase();
+      if (!resolvedEmail || !resolvedEmail.includes("@")) {
+        return res.status(400).json({
+          error: "This username does not have a valid registered email. Please sign in with email.",
+          code: "auth/invalid-email",
+        });
+      }
+
+      // Authenticate credentials directly with Firebase Auth Identity Toolkit (never expose email before password check)
+      const authRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(firebaseApiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: resolvedEmail,
+            password,
+            returnSecureToken: true,
+          }),
+        }
+      );
+
+      const authJson: any = await authRes.json().catch(() => ({}));
+      if (!authRes.ok || !authJson?.idToken) {
+        const fbErr = String(authJson?.error?.message || "");
+        if (fbErr.includes("TOO_MANY_ATTEMPTS_TRY_LATER")) {
+          return res.status(429).json({
+            error: "Too many sign-in attempts. Please wait a moment and try again.",
+            code: "auth/too-many-requests",
+          });
+        }
+        if (fbErr.includes("USER_DISABLED")) {
+          return res.status(403).json({
+            error: "This account has been disabled.",
+            code: "auth/user-disabled",
+          });
+        }
+        return res.status(401).json({
+          error: "Invalid login credentials.",
+          code: "auth/invalid-credential",
+        });
+      }
+
+      return res.json({
+        ok: true,
+        email: String(authJson.email || resolvedEmail).trim().toLowerCase(),
+        uid: String(authJson.localId || account.uid || "").trim(),
+      });
+    } catch (err: any) {
+      console.error("[Username Signin Error]:", err?.message || err);
+      return res.status(500).json({
+        error: "Unable to sign in right now. Please try again.",
+      });
+    }
   });
 
   app.get("/api/admin/newsletter-subscribers", verifyAdminPermission("cnewsletter", "view"), async (req, res) => {
@@ -1351,6 +2081,203 @@ async function startServer() {
     }
   });
 
+  // --- ADVERT MEDIA BINARY STORAGE & URL RESOLVER ROUTES ---
+  app.post(
+    "/api/adverts/upload-image",
+    express.raw({ type: "*/*", limit: "6mb" }),
+    async (req, res) => {
+      try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith("Bearer ")) {
+          return res.status(401).json({ error: "Unauthorized: Missing authentication token." });
+        }
+        const actor = await resolveFirebaseAdminActor(authHeader.slice(7).trim());
+        if (!("uid" in actor)) {
+          return res.status(actor.status).json({ error: actor.error });
+        }
+        if (!canActorManageAdverts(actor)) {
+          return res.status(403).json({ error: "Permission denied for managing advert media." });
+        }
+
+        const rawMime = String(req.headers["x-mime-type"] || req.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+        if (!ALLOWED_PROFILE_PHOTO_MIMES.has(mimeType)) {
+          return res.status(415).json({
+            error: "Unsupported image format. Please upload JPG, JPEG, PNG, or WEBP.",
+          });
+        }
+
+        const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (bodyBuf.length === 0) {
+          return res.status(400).json({ error: "Uploaded advert image is empty." });
+        }
+        if (bodyBuf.length > 5 * 1024 * 1024) {
+          return res.status(413).json({ error: "Processed advert image exceeds 5 MB limit." });
+        }
+        if (!validateAttachmentBinarySignature(mimeType, bodyBuf)) {
+          return res.status(415).json({
+            error: "Uploaded file content does not match the declared image format.",
+          });
+        }
+
+        const rawAdvertId = String(req.headers["x-advert-id"] || `adv_${Date.now().toString(36)}`).trim();
+        const ext = ALLOWED_PROFILE_PHOTO_MIMES.get(mimeType) || "webp";
+        const fileName = `adv_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${ext}`;
+        const { advertDir, filePath, metaPath, safeAdvertId, safeFile } = resolveAdvertMediaPaths(
+          rawAdvertId,
+          fileName
+        );
+        fs.mkdirSync(advertDir, { recursive: true });
+        fs.writeFileSync(filePath, bodyBuf);
+        fs.writeFileSync(
+          metaPath,
+          JSON.stringify({ mimeType, fileSize: bodyBuf.length, uploadedBy: actor.uid, uploadedAtMs: Date.now() }),
+          "utf8"
+        );
+
+        const url = `/api/adverts/image/${encodeURIComponent(safeAdvertId)}/${encodeURIComponent(safeFile)}`;
+        return res.json({
+          url,
+          storagePath: `server_adverts/${safeAdvertId}/${safeFile}`,
+          mimeType,
+          fileSize: bodyBuf.length,
+        });
+      } catch (err: any) {
+        console.error("[Advert Media Upload Error]:", err?.message || err);
+        return res.status(500).json({ error: "Failed to store advert image." });
+      }
+    }
+  );
+
+  app.get("/api/adverts/image/:advertId/:fileName", (req, res) => {
+    try {
+      const { filePath, metaPath } = resolveAdvertMediaPaths(
+        String(req.params.advertId || ""),
+        String(req.params.fileName || "")
+      );
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: "Advert image not found." });
+      }
+      let mimeType = "image/jpeg";
+      if (fs.existsSync(metaPath)) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+          if (typeof meta?.mimeType === "string") mimeType = meta.mimeType;
+        } catch {}
+      }
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "public, max-age=31536000");
+      return fs.createReadStream(filePath).pipe(res);
+    } catch {
+      return res.status(404).json({ error: "Advert image not found." });
+    }
+  });
+
+  app.delete("/api/adverts/image", async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized." });
+      }
+      const actor = await resolveFirebaseAdminActor(authHeader.slice(7).trim());
+      if (!("uid" in actor)) {
+        return res.status(actor.status).json({ error: actor.error });
+      }
+      if (!canActorManageAdverts(actor)) {
+        return res.status(403).json({ error: "Permission denied." });
+      }
+      const rawPath = String(req.body?.storagePath || req.body?.url || "").trim();
+      const match = rawPath.match(/\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9._-]+)$/);
+      if (match) {
+        const { filePath, metaPath } = resolveAdvertMediaPaths(match[1], match[2]);
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+      }
+      return res.json({ deleted: true });
+    } catch {
+      return res.json({ deleted: false });
+    }
+  });
+
+  app.post("/api/adverts/resolve-image-url", async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized." });
+      }
+      const actor = await resolveFirebaseAdminActor(authHeader.slice(7).trim());
+      if (!("uid" in actor)) {
+        return res.status(actor.status).json({ error: actor.error });
+      }
+      if (!canActorManageAdverts(actor)) {
+        return res.status(403).json({ error: "Permission denied." });
+      }
+
+      const rawUrl = String(req.body?.url || "").trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return res.status(400).json({ error: "Invalid image URL format." });
+      }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        return res.status(400).json({ error: "Only http(s) URLs are supported." });
+      }
+      if (isPrivateOrLocalHostname(parsed.hostname)) {
+        return res.status(400).json({ error: "Private or local network URLs are not allowed." });
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      try {
+        const response = await fetch(parsed.toString(), {
+          method: "GET",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "CGATrades-MediaCheck/1.0",
+            Accept: "image/*,text/html;q=0.8",
+          },
+        });
+        clearTimeout(timeout);
+        if (!response.ok) {
+          return res.status(422).json({ error: `Remote host returned status ${response.status}.` });
+        }
+        const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+        if (contentType.startsWith("image/")) {
+          return res.json({ resolvedUrl: response.url || parsed.toString(), contentType });
+        }
+        if (contentType.includes("text/html")) {
+          const html = (await response.text()).slice(0, 65536);
+          const ogMatch =
+            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+          if (ogMatch?.[1]) {
+            const resolved = new URL(ogMatch[1], response.url || parsed.toString()).toString();
+            return res.json({ resolvedUrl: resolved, contentType: "image/resolved" });
+          }
+          return res.status(422).json({
+            error: "That link points to a webpage instead of a direct image file. Paste a direct PNG/JPG/WebP image URL or upload the image file.",
+          });
+        }
+        return res.status(422).json({
+          error: `URL returned unsupported content type (${contentType || "unknown"}).`,
+        });
+      } catch (fetchErr: any) {
+        clearTimeout(timeout);
+        return res.status(422).json({
+          error: "Could not reach the remote image URL. Check the link or upload the image directly.",
+        });
+      }
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "URL resolution failed." });
+    }
+  });
+
   // API health
   app.get("/api/health", (req, res) => {
     res.json({ status: "Aura Wealth API Core is live", timestamp: new Date().toISOString() });
@@ -1442,6 +2369,7 @@ async function startServer() {
 
   if (adminDb) {
     let adminDbClosureSupported = true;
+    runCanonicalUserIdMigration().catch(() => {});
     setInterval(() => {
       if (!adminDbClosureSupported || !adminDb) return;
       reconcileResolvedSupportTicketsViaAdminDb(adminDb).catch((err: any) => {

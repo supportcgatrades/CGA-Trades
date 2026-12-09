@@ -53,7 +53,7 @@ export function useLiveRoiCycleState(
   } = useAuth();
 
   const [progress, setProgress] = useState(0);
-  const [timeLeft, setTimeLeft] = useState('24:00:00');
+  const [timeLeft, setTimeLeft] = useState('00:00:00');
   const [liveEarnings, setLiveEarnings] = useState(0);
 
   const activeInvestmentsList = useMemo(() => {
@@ -78,7 +78,7 @@ export function useLiveRoiCycleState(
     activeInvestmentsLoaded ||
     isConfirmedActive;
   const isPaused = Boolean(profile?.roi_disabled);
-  const yieldSum = expectedDailyRoi;
+  const yieldSum = isConfirmedActive ? expectedDailyRoi : 0;
 
   const activePlanType = useMemo((): 'regular' | 'premium' | 'elite' => {
     if (activeInvestmentsList && activeInvestmentsList.length > 0) {
@@ -216,7 +216,7 @@ export function useLiveRoiCycleState(
   useEffect(() => {
     if (!user || !profile || !isConfirmedActive || !profile.roi_cycle_start) {
       setProgress(0);
-      setTimeLeft('24:00:00');
+      setTimeLeft('00:00:00');
       setLiveEarnings(0);
       return;
     }

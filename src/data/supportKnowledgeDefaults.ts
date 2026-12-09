@@ -9,7 +9,7 @@ import {
   TRANSFERS_AUTHORITATIVE,
 } from './authoritativeAppContent';
 
-export const AUTHORITATIVE_KB_VERSION = '2026.12.06.1';
+export const AUTHORITATIVE_KB_VERSION = '2026.12.09.1';
 
 export const SUPPORT_KB_CATEGORIES = [
   'General Information',
@@ -328,11 +328,11 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How do I begin?',
     ],
     answer:
-      'Getting started with your investment on CGA Trades takes four clear steps:\n\n' +
-      '1. **Click Invest on the Dashboard:** Open the **Invest** option from your main dashboard.\n' +
-      '2. **Select Your Investment Amount:** Choose the amount you want to invest based on your preferred plan and its applicable minimum.\n' +
-      '3. **Proceed with the Investment:** Review your selection and proceed with the investment.\n' +
-      '4. **Complete Payment:** Finish payment using the payment method available for your registered country.',
+      'Getting started with your investment on CGA Trades takes these clear in-app steps:\n\n' +
+      '1. **Open Invest (`/invest`):** Select **Invest** from your main dashboard.\n' +
+      '2. **Choose Your Plan & Amount:** Pick **Regular** (`$100–$90,000`, or `$10–$90,000` in Nigeria CGA Lite), **Premium** (`$100,000–$900,000`), or **Elite** (`$1,000,000–$50,000,000`), enter your amount, and click **Confirm**.\n' +
+      '3. **Review Summary & Accept Terms:** Check the **Investment Summary**, tick the **CGA Trades Investment Terms** checkbox, and click **Proceed to Payment**.\n' +
+      '4. **Complete Payment & Submit Proof:** Pay via an eligible method shown inside the official payment screen, submit your **Transaction ID / Hash** (or sender details), and tap **"I\'ve paid"**. Verification typically takes **15–45 minutes**.',
     category: 'Getting Started',
     keywords: [
       'getting started',
@@ -538,9 +538,9 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       'CGA Trades offers three 24-hour investment plans:\n\n' +
-      '• **Regular Plan:** `$100–$90,000` (Base ROI **2.0% daily Weekday** / **1.0% Weekend**)\n' +
+      '• **Regular Plan:** `$100–$90,000` (Base ROI **2.0% daily Weekday** / **1.0% Weekend**; `$10` minimum for Nigeria accounts on CGA Lite)\n' +
       '• **Premium Plan:** `$100,000–$900,000` (Base ROI **2.5% daily Weekday** / **1.5% Weekend**)\n' +
-      '• **Elite Plan:** `$1,000,000–$15,000,000` (Base ROI **3.0% daily Weekday** / **1.5% Weekend**)\n\n' +
+      '• **Elite Plan:** `$1,000,000–$50,000,000` (Base ROI **3.0% daily Weekday** / **1.5% Weekend**)\n\n' +
       'Each plan runs on a **24-hour harvest cycle**. Select **Invest** on your dashboard to choose a plan and enter your investment amount.',
     category: 'Investment plans',
     keywords: ['investment plans', 'plans', 'regular plan', 'premium plan', 'elite plan', 'roi', 'daily roi', 'limits and returns', 'tiers', 'packages'],
@@ -577,9 +577,9 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       'Here are the current investment plan ranges on CGA Trades:\n\n' +
-      '• **Regular Plan:** `$100–$90,000`\n' +
+      '• **Regular Plan:** `$100–$90,000` (`$10` minimum for Nigeria users in **CGA Lite** mode; `$100` in **CGA Beta** and International accounts)\n' +
       '• **Premium Plan:** `$100,000–$900,000`\n' +
-      '• **Elite Plan:** `$1,000,000–$15,000,000`',
+      '• **Elite Plan:** `$1,000,000–$50,000,000`',
     category: 'Investment limits',
     keywords: ['limit', 'limits', 'minimum investment', 'maximum investment', 'minimum', 'maximum', 'threshold'],
     followUpEntryIds: [
@@ -600,6 +600,7 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     title: 'How do I invest on CGA Trades?',
     alternativeQuestions: [
       'How do I invest?',
+      'How can I invest?',
       'How do I invest on CGA?',
       'How do I invest with CGA?',
       'How to invest',
@@ -612,11 +613,14 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How do I activate an investment plan?',
     ],
     answer:
-      'Follow these four steps to invest on CGA Trades:\n\n' +
-      '1. **Click Invest on the Dashboard:** Select the **Invest** option from your main dashboard.\n' +
-      '2. **Select Your Investment Amount:** Enter an amount matching your chosen plan and applicable minimum.\n' +
-      '3. **Proceed with the Investment:** Confirm your selected plan and proceed.\n' +
-      '4. **Complete Payment:** Complete payment using the eligible payment method for your registered country.',
+      'Follow these exact steps to invest on CGA Trades:\n\n' +
+      '1. **Open Invest (`/invest`):** Click **Invest** from your dashboard.\n' +
+      '2. **Select Plan & Enter Amount:** Choose **Regular** (`$100–$90,000`, or `$10–$90,000` in Nigeria CGA Lite), **Premium** (`$100,000–$900,000`), or **Elite** (`$1,000,000–$50,000,000`), enter your amount, and click **Confirm**.\n' +
+      '3. **Review Investment Summary:** Check your plan, daily yield rate, and trading engine details.\n' +
+      '4. **Agree to Terms:** Tick the **CGA Trades Investment Terms** checkbox and click **Proceed to Payment**.\n' +
+      '5. **Select Payment Method:** Choose an eligible method for your registered country (**Nigeria**: OPay Bank Transfer or Crypto [`BTC Native` / `USDT TRC20`]; **International**: Crypto [`BTC Native` / `USDT TRC20`] or **Request Bank Transfer Details**; or your eligible Wallet Balance).\n' +
+      '6. **Complete Payment:** Use ONLY the verified payment details shown inside the official app payment screen (never send money to unverified personal accounts).\n' +
+      '7. **Submit Proof:** Enter your **Transaction ID / Hash** (and sender details if paying by bank) and tap **"I\'ve paid"**. Verification typically takes **15–45 minutes**.',
     category: 'How to invest',
     keywords: ['how to invest', 'invest', 'start investing', 'activate investment', 'activate plan', 'investment process', 'first investment'],
     followUpEntryIds: [
@@ -654,7 +658,7 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'Your returns follow the live CGA ROI engine (which truncates yields downward to 2 decimals, never rounding upward):\n\n' +
       '• **Regular (`$100–$90,000`):** **2.0%** per weekday (`$2.00` per `$100`) and **1.0%** per weekend day (`$1.00` per `$100`). Across 5 weekdays + 2 weekend days = **12.0% weekly** (`$12.00` per `$100`).\n' +
       '• **Premium (`$100,000–$900,000`):** **2.5%** per weekday / **1.5%** per weekend day (**15.5% weekly**).\n' +
-      '• **Elite (`$1,000,000–$15,000,000`):** **3.0%** per weekday / **1.5%** per weekend day (**18.0% weekly**).\n\n' +
+      '• **Elite (`$1,000,000–$50,000,000`):** **3.0%** per weekday / **1.5%** per weekend day (**18.0% weekly**).\n\n' +
       '**Important Engine Rules:** Active AI Bots (**AI 1.8 / Free Bot = 0.5%**, **AI 2.0 = 2.0%**, **AI 2.5 = 2.5%**, **AI 3.0 = 3.0%**) or admin rate overrides determine your exact live rate. When an investment is approved with the **300% (3x) Investment Bonus**, your earning **Total Assets** base multiplies by 3x. Ask me with any specific dollar amount (e.g., `"How much will I earn if I invest $500?"`) for an exact calculation!',
     category: 'Investment',
     keywords: ['earn', 'daily return', 'weekly return', 'total return', 'roi work', 'calculate', 'profit', '300%'],
@@ -745,9 +749,14 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     id: 'kb_how_to_deposit',
     title: 'How do I deposit?',
     alternativeQuestions: [
+      'How can I deposit?',
       'How do I make a deposit?',
+      'How do deposits work?',
       'Deposit',
       'How to make deposits',
+      'What is the minimum deposit?',
+      'Minimum deposit',
+      'Minimum deposit limit',
       'How can I fund my account?',
       'I want to add money',
       'How do I fund my wallet?',
@@ -755,15 +764,15 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How do I add funds?',
     ],
     answer:
-      'Follow these steps to deposit funds into your CGA Trades account:\n\n' +
-      '1. Open **Fund / Deposit (`/fund/deposit`)** and enter the USD amount you want to fund.\n' +
-      '2. Choose an eligible method based strictly on your **registered account country**:\n' +
-      '   • **Nigeria:** OPay Bank Transfer or Crypto (**USDT TRC20** / **BTC Native**).\n' +
-      '   • **International:** Crypto (**USDT TRC20** / **BTC Native**) or **Request Bank Transfer Details** via Support Chat / Email (`support.cgatrades@gmail.com`).\n' +
-      '3. Transfer the exact amount to the displayed destination.\n' +
-      '4. Enter your **Transaction ID / Hash** and click **"I\'ve paid"** so administration can verify and credit your **Funding Balance**.',
+      'Follow these steps to deposit funds into your CGA Trades **Funding Balance**:\n\n' +
+      '1. Open **Fund / Deposit (`/fund/deposit`)**, enter your USD amount (**`$10` minimum** in Nigeria **CGA Lite** mode; **`$100` minimum** in Nigeria **CGA Beta** mode and all International accounts), and tap **Proceed to fund**.\n' +
+      '2. Choose a payment method eligible for your **registered account country**:\n' +
+      '   • **Nigeria:** **OPay Bank Transfer ONLY** or **Crypto (`USDT TRC20` / `BTC Native`)**. Always pay strictly using the official details shown inside the deposit screen — never send funds to any unverified or personal bank account.\n' +
+      '   • **International:** **Crypto (`USDT TRC20` / `BTC Native`)** or **Request Bank Transfer Details** via CGA Support Chat / Email (`support.cgatrades@gmail.com`).\n' +
+      '3. Complete the transfer using the official details shown on the deposit payment screen.\n' +
+      '4. Submit your **Transaction ID / Hash** and tap **"I\'ve paid"**. Verified deposits credit your **Funding Balance** (open **Invest (`/invest`)** afterward to activate a plan and start earning ROI).',
     category: 'How to make deposits',
-    keywords: ['deposit', 'deposits', 'fund account', 'fund wallet', 'add funds', 'add money', 'put money'],
+    keywords: ['deposit', 'deposits', 'minimum deposit', 'min deposit', 'fund account', 'fund wallet', 'add funds', 'add money', 'put money'],
     followUpEntryIds: [
       'kb_post_deposit_status',
       'kb_deposit_payment_methods',
@@ -857,13 +866,15 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How do international users request bank transfer details?',
     ],
     answer:
-      'Official CGA Trades deposit destinations:\n\n' +
-      '• **Bitcoin (BTC Native):** `bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`\n' +
-      '• **USDT (TRON TRC20 ONLY):** `TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG` *(Do NOT send USDT on ERC20 or BEP20.)*\n' +
-      '• **Nigeria OPay Bank Transfer:** Bank: **OPay** | Account Number: **`6550002094`** | Account Name: **TAVARI WAVE NETWORK/CGA TRADES**\n' +
-      '• **International Bank Transfers:** Tap **Request Bank Transfer Details** inside `/fund/deposit` to open a priority ticket in CGA Support Chat (or email `support.cgatrades@gmail.com`). After paying, return and submit your Transaction ID.',
+      'To view official, up-to-date CGA Trades payment details safely:\n\n' +
+      '1. Open **Fund / Deposit (`/fund/deposit`)** (for wallet funding) or **Invest (`/invest`) -> Proceed to Payment** (for direct plan activation).\n' +
+      '2. Select your preferred supported option based on your registered country:\n' +
+      '   • **Crypto (`Bitcoin BTC Native` or `USDT TRON TRC20 ONLY`):** Copy the live wallet address directly from the official in-app payment screen. *(Never send USDT on ERC20 or BEP20.)*\n' +
+      '   • **Nigeria Bank Transfer (`OPay ONLY`):** View the official OPay transfer details inside the payment screen — **never** send funds to unverified personal accounts.\n' +
+      '   • **International Bank Transfers:** Tap **Request Bank Transfer Details** inside the payment screen to open a priority ticket in CGA Support Chat (or email `support.cgatrades@gmail.com`).\n\n' +
+      'After completing your transfer, return to the payment screen, submit your **Transaction ID / Hash**, and tap **"I\'ve paid"**. For account safety, raw wallet addresses and bank account numbers are never sent directly in chatbot replies.',
     category: 'Payment instructions',
-    keywords: ['wallet address', 'deposit address', 'account number', '6550002094', 'opay details', 'btc address', 'usdt address'],
+    keywords: ['wallet address', 'deposit address', 'account number', 'opay details', 'btc address', 'usdt address', 'payment details'],
     followUpEntryIds: [
       'kb_post_deposit_status',
       'kb_how_to_deposit',

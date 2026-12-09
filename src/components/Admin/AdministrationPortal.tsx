@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -12,6 +13,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   CheckCircle2,
@@ -38,6 +40,11 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { CIPHER_ADMIN_EMAILS, CIPHER_ADMIN_UID, useAuth } from '../../contexts/AuthContext';
 import { resolveUserProfilePhoto } from '../../utils/profilePhoto';
 import { formatSupportChatId } from '../../utils/supportChatId';
+import {
+  doesUserRecordMatchIdExact,
+  isCanonicalPublicId,
+  parseUserIdLookupInput,
+} from '../../utils/userId';
 import type {
   AdminAccessAuditLog,
   AdminAction,
@@ -72,6 +79,7 @@ type DirectoryStatusFilter = 'all' | AdminAssignmentStatus;
 
 interface VerifiedTargetUser {
   uid: string;
+  publicId?: string;
   name: string;
   username: string;
   email: string;
@@ -141,17 +149,45 @@ export default function AdministrationPortal({
   const [modalNotes, setModalNotes] = useState('');
   const [isSavingModal, setIsSavingModal] = useState(false);
 
-  // Guard: Administration Portal is strictly Primary Cipher Admin only
-  if (!isPrimaryCipher) {
-    return null;
-  }
+  const migrationTriggeredRef = React.useRef(false);
 
   useEffect(() => {
+    if (!isPrimaryCipher) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [isPrimaryCipher]);
 
   useEffect(() => {
+    if (!isPrimaryCipher || migrationTriggeredRef.current || !Array.isArray(users) || users.length === 0) {
+      return;
+    }
+    const needsMigration = users.some(
+      (u) => !isCanonicalPublicId(u?.public_id) || !u?.public_id_lower || !Array.isArray(u?.legacy_public_ids)
+    );
+    if (!needsMigration) {
+      migrationTriggeredRef.current = true;
+      return;
+    }
+    migrationTriggeredRef.current = true;
+    (async () => {
+      try {
+        const idToken = await user?.getIdToken().catch(() => null);
+        if (!idToken) return;
+        await fetch('/api/admin/delegated/migrate-user-ids', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+        });
+      } catch {
+        // Non-blocking background sync
+      }
+    })();
+  }, [isPrimaryCipher, users, user]);
+
+  useEffect(() => {
+    if (!isPrimaryCipher) return;
     const unsubAssignments = onSnapshot(
       collection(db, 'admin_assignments'),
       (snap) => {
@@ -208,7 +244,7 @@ export default function AdministrationPortal({
       unsubSessions();
       unsubLogs();
     };
-  }, []);
+  }, [isPrimaryCipher]);
 
   const writeAdminAccessLog = async (
     targetUid: string,
@@ -239,27 +275,111 @@ export default function AdministrationPortal({
   };
 
   const handleVerifyUser = async () => {
-    const cleanUid = userIdInput.trim();
+    if (!isPrimaryCipher) {
+      setVerifyError('Only Primary Cipher Administrators can verify user IDs.');
+      return;
+    }
+
+    const parsedInput = parseUserIdLookupInput(userIdInput);
+    const cleanInput = parsedInput.trimmed;
+    const cleanLower = parsedInput.lower;
+    const cleanUpper = parsedInput.upper;
     setVerifyError(null);
     setVerifiedUser(null);
 
-    if (!cleanUid) {
+    if (!cleanInput) {
       setVerifyError('Please enter a User ID.');
       return;
     }
 
-    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(cleanUid)) {
+    if (!parsedInput.valid) {
       setVerifyError('Invalid User ID format.');
       return;
     }
 
     setIsVerifyingUser(true);
     try {
-      const snap = await getDoc(doc(db, 'users', cleanUid));
-      let rawUser: any = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+      let rawUser: any = null;
+      let explicitServerError: string | null = null;
+
+      // 1. Primary-Cipher authenticated server lookup across uid, doc id, canonical public_id, public_id_lower, and legacy_public_ids
+      try {
+        const idToken = await user?.getIdToken().catch(() => null);
+        if (idToken) {
+          const resp = await fetch('/api/admin/delegated/verify-user', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ userId: cleanInput }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok && data?.user) {
+            rawUser = data.user;
+          } else if (resp.status === 400 || resp.status === 403) {
+            explicitServerError = data?.error || null;
+          }
+        }
+      } catch {
+        // Proceed to authenticated Firestore client fallback
+      }
+
+      if (explicitServerError) {
+        setVerifyError(explicitServerError);
+        return;
+      }
+
+      // 2. Fallback: exact match in already-synced CipherAdmin users list (canonical + legacy + uid)
+      if (!rawUser && Array.isArray(users) && users.length > 0) {
+        rawUser = users.find((u) => doesUserRecordMatchIdExact(u, cleanInput)) || null;
+      }
+
+      // 3. Fallback: direct Firestore SDK queries (exact doc ID + canonical + legacy User ID fields)
+      if (!rawUser) {
+        const directSnap = await getDoc(doc(db, 'users', cleanInput)).catch(() => null);
+        if (directSnap?.exists()) {
+          rawUser = { id: directSnap.id, ...directSnap.data() };
+        }
+      }
 
       if (!rawUser) {
-        rawUser = users.find((u) => u?.id === cleanUid || u?.uid === cleanUid) || null;
+        const usersRef = collection(db, 'users');
+        const queries = [
+          getDocs(query(usersRef, where('uid', '==', cleanInput), limit(2))),
+          getDocs(query(usersRef, where('public_id', '==', cleanUpper), limit(2))),
+          getDocs(query(usersRef, where('public_id_lower', '==', cleanLower), limit(2))),
+          getDocs(query(usersRef, where('legacy_public_ids', 'array-contains', cleanUpper), limit(2))),
+          getDocs(query(usersRef, where('legacy_public_id', '==', cleanUpper), limit(2))),
+          getDocs(query(usersRef, where('publicId', '==', cleanInput), limit(2))),
+          getDocs(query(usersRef, where('user_id', '==', cleanInput), limit(2))),
+          getDocs(query(usersRef, where('userId', '==', cleanInput), limit(2))),
+        ];
+        if (cleanUpper !== cleanInput) {
+          queries.push(
+            getDocs(query(usersRef, where('public_id', '==', cleanInput), limit(2))),
+            getDocs(query(usersRef, where('legacy_public_ids', 'array-contains', cleanInput), limit(2))),
+            getDocs(query(usersRef, where('publicId', '==', cleanUpper), limit(2))),
+            getDocs(query(usersRef, where('user_id', '==', cleanUpper), limit(2)))
+          );
+        }
+        if (/^\d+$/.test(cleanInput)) {
+          const numericVal = Number(cleanInput);
+          if (Number.isSafeInteger(numericVal)) {
+            queries.push(
+              getDocs(query(usersRef, where('public_id', '==', numericVal), limit(2))),
+              getDocs(query(usersRef, where('publicId', '==', numericVal), limit(2)))
+            );
+          }
+        }
+        const snaps = await Promise.all(queries.map((p) => p.catch(() => null)));
+        for (const s of snaps) {
+          if (s && !s.empty) {
+            const matchedDoc = s.docs[0];
+            rawUser = { id: matchedDoc.id, ...matchedDoc.data() };
+            break;
+          }
+        }
       }
 
       if (!rawUser) {
@@ -267,19 +387,30 @@ export default function AdministrationPortal({
         return;
       }
 
+      const canonicalUid = String(rawUser.uid || rawUser.id || '').trim();
+      if (!canonicalUid) {
+        setVerifyError('No registered user found with this User ID.');
+        return;
+      }
+
       const emailLower = String(rawUser.email || '').toLowerCase().trim();
       const isTargetPrimary =
-        cleanUid === CIPHER_ADMIN_UID ||
+        canonicalUid === CIPHER_ADMIN_UID ||
         CIPHER_ADMIN_EMAILS.includes(emailLower) ||
-        rawUser.role === 'cipher';
+        String(rawUser.role || '').toLowerCase() === 'cipher';
 
       if (isTargetPrimary) {
         setVerifyError('Primary Cipher Administrators cannot be assigned or modified here.');
         return;
       }
 
+      const resolvedPublicId = String(
+        rawUser.publicId ?? rawUser.public_id ?? rawUser.user_id ?? rawUser.userId ?? ''
+      ).trim();
+
       setVerifiedUser({
-        uid: cleanUid,
+        uid: canonicalUid,
+        publicId: resolvedPublicId || undefined,
         name: rawUser.name || rawUser.displayName || 'CGA User',
         username: rawUser.username || 'member',
         email: rawUser.email || '',
@@ -414,6 +545,7 @@ export default function AdministrationPortal({
     try {
       const payload: AdminAssignmentRecord = {
         uid: verifiedUser.uid,
+        ...(verifiedUser.publicId ? { userPublicId: verifiedUser.publicId } : {}),
         userEmail: verifiedUser.email,
         userName: verifiedUser.name,
         username: verifiedUser.username,
@@ -776,6 +908,7 @@ export default function AdministrationPortal({
       return (
         (record.userName || '').toLowerCase().includes(q) ||
         (record.username || '').toLowerCase().includes(q) ||
+        (record.userPublicId || '').toLowerCase().includes(q) ||
         (record.uid || '').toLowerCase().includes(q) ||
         (record.userEmail || '').toLowerCase().includes(q)
       );
@@ -1177,6 +1310,11 @@ export default function AdministrationPortal({
       : 'bg-red-500/15 text-red-400 border-red-500/30';
   };
 
+  // Guard: Administration Portal is strictly Primary Cipher Admin only (placed after all hooks)
+  if (!isPrimaryCipher) {
+    return null;
+  }
+
   return (
     <section
       data-testid="administration-portal"
@@ -1299,7 +1437,7 @@ export default function AdministrationPortal({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleVerifyUser();
                 }}
-                placeholder="Enter registered User ID (UID)..."
+                placeholder="Enter registered User ID (e.g. CGA123456 or UID)..."
                 className={cn(
                   'flex-1 px-4 py-3 rounded-2xl border text-xs font-mono outline-none',
                   isLight
@@ -1393,7 +1531,9 @@ export default function AdministrationPortal({
                       {verifiedUser.email} • {verifiedUser.countryName}
                     </p>
                     <p className={cn('text-[10px] font-mono truncate', isLight ? 'text-slate-500' : 'text-aura-muted')}>
-                      UID: {verifiedUser.uid}
+                      {verifiedUser.publicId && verifiedUser.publicId !== verifiedUser.uid
+                        ? `User ID: ${verifiedUser.publicId} • UID: ${verifiedUser.uid}`
+                        : `UID: ${verifiedUser.uid}`}
                     </p>
                   </div>
                 </div>
@@ -1416,6 +1556,21 @@ export default function AdministrationPortal({
                   </button>
                 )}
               </div>
+
+              {existingAssignmentForVerified && (
+                <div
+                  className={cn(
+                    'p-3.5 rounded-2xl border text-xs font-semibold flex items-center justify-between gap-3',
+                    isLight
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                  )}
+                >
+                  <span>
+                    This user already has an administrative record ({computeEffectiveAdminStatus(existingAssignmentForVerified, nowMs)}). Edit, extend, or reactivate it in the Admins directory.
+                  </span>
+                </div>
+              )}
 
               {!existingAssignmentForVerified && (
                 <>

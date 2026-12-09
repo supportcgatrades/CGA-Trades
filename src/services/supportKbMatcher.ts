@@ -387,6 +387,18 @@ export function normalizeQueryText(raw: string): string {
     .replace(/\b(?:make|place|do)\s+(?:my\s+)?first\s+invest(?:ment|ing)?\b/g, 'how to invest')
     .replace(/\bwhat\s+steps\s+(?:do\s+i\s+|should\s+i\s+)?follow\s+to\s+invest\b/g, 'how to invest')
     .replace(/\bstart\s+investing\b/g, 'how to invest')
+    .replace(/\b(?:take|pull|get)\s+(?:my\s+|the\s+)?(?:money|funds|cash)\s+out\b/g, 'withdraw')
+    .replace(/\b(?:(?:how\s+(?:do|can)\s+i|ways?\s+to)\s+)?(?:make\s+a\s+)?deposit(?:\s+(?:money|funds?))?(?:\s+(?:in|into)\s+(?:my\s+|the\s+)?(?:cga\s+)?(?:account|wallet))?\b/g, 'how do i deposit')
+    .replace(/\b(?:(?:how\s+(?:do|can)\s+i|ways?\s+to)\s+)?(?:top\s*up|load|recharge|add\s+money\s+to|put\s+money\s+(?:in|into))\s+(?:my\s+|the\s+)?(?:cga\s+)?(?:account|wallet)?\b/g, 'how do i deposit')
+    .replace(/\b(?:deposit|funding|payment)\s+(?:hasnt|has\s+not|didnt|did\s+not|not)\s+(?:arrived|reflected|showing|credited)\b/g, 'deposit reflect')
+    .replace(/\bmissing\s+(?:deposit|funding|payment)\b/g, 'deposit reflect')
+    .replace(/\b(?:min|minimum|smallest|least)\s+deposit(?:\s+(?:amount|limit))?\b/g, 'minimum deposit limit')
+    .replace(/\b(?:min|minimum|smallest|least)\s+(?:investment|amount(?:\s+(?:to\s+(?:invest|deposit)|i\s+can\s+(?:put\s+in|deposit|invest|start\s+with)))?)\b/g, 'minimum investment limit')
+    .replace(/\b(?:how\s+much\s+(?:can|will)\s+i|daily|weekly)\s+(?:make|earn|profit|get)\b/g, 'earn daily weekly')
+    .replace(/\b(?:cant|cannot|unable\s+to)\s+(?:log\s*in(?:to)?|sign\s*in(?:to)?|access)(?:\s+(?:my\s+)?account)?\b/g, 'protect my account transaction pin password')
+    .replace(/\blocked\s+out(?:\s+of\s+(?:my\s+)?account)?\b/g, 'protect my account transaction pin password')
+    .replace(/\bforgot\s+(?:my\s+)?(?:password|pin)\b/g, 'protect my account transaction pin password')
+    .replace(/\b(?:safe\s+and\s+)?(?:legit|legitimate|trustworthy)\b/g, 'regulated')
     .replace(/\bcash\s+out\b/g, 'withdraw')
     .replace(/\breal\s+person\b/g, 'live agent')
     .replace(/\bhuman\s+assistant\b/g, 'live agent')
@@ -729,28 +741,31 @@ function buildStep4PaymentGuidance(
 ): string {
   if (!safeContext || !safeContext.isCountryKnown) {
     return (
-      '\n\n**Country Confirmation Required for Payment Options:** Payment methods depend strictly on your registered country. Please let me know your country (for example, **Nigeria** or another country), or sign in so I can confirm the exact payment methods available to you.'
+      '\n\n**Country Confirmation Required for Payment Options:** Payment methods depend strictly on your registered country ' +
+      '(Nigeria accounts see **OPay Bank Transfer** + **Crypto [BTC Native / USDT TRC20]**, starting from **$10** in CGA Lite or **$100** in CGA Beta; ' +
+      'International accounts see **Crypto [BTC Native / USDT TRC20]** + **Request Bank Transfer Details**, starting from **$100**). ' +
+      'Please tell me your country or sign in so I can confirm the exact options shown on your payment screen.'
     );
   }
 
   if (safeContext.isNigeria) {
     const liteLine =
       safeContext.interfaceMode === 'lite'
-        ? '\n• **Minimum Note:** Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
-        : '\n• **Minimum Note:** Regular Plan minimum is **$100** (`$100–$90,000`).';
+        ? '\n• **Minimum Note:** Regular Plan starts from **$10** on **CGA Lite** (`$10–$90,000`) and **$100** on **CGA Beta** (`$100–$90,000`).'
+        : '\n• **Minimum Note:** Regular Plan minimum in **CGA Beta** is **$100** (`$100–$90,000`; Nigerian users on **CGA Lite** start from **$10**).';
     return (
-      '\n\n**Payment Methods Available for Nigeria:**\n' +
-      '• **OPay Nigerian Bank Transfer:** Bank: **OPay** | Account Number: **`6550002094`** | Account Name: **TAVARI WAVE NETWORK/CGA TRADES**.\n' +
-      '• **Crypto:** **Bitcoin (BTC Native Network)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) or **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`).' +
+      '\n\n**Payment Methods Available for Nigeria (View Details Strictly Inside the Official Payment Screen):**\n' +
+      '• **OPay Nigerian Bank Transfer:** Only **OPay** is supported for Nigerian bank transfers. Copy the verified OPay account details directly on your in-app payment screen — **never** send funds to any unverified or personal third-party bank account.\n' +
+      '• **Crypto:** **Bitcoin (BTC Native Network)** or **USDT (TRON TRC20 ONLY)** — copy the live wallet address directly from the payment screen *(never send USDT on ERC20 or BEP20)*.' +
       liteLine
     );
   }
 
   return (
     `\n\n**Payment Methods Available for International Accounts (${safeContext.country}):**\n` +
-    '• **Crypto:** **Bitcoin (BTC Native Network)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) or **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`).\n' +
-    '• **Dedicated Bank Account Request:** Click **Request Account** on the deposit screen to request dedicated bank transfer details from support.\n' +
-    '• **Minimum Note:** Regular Plan: $100–$90,000.'
+    '• **Crypto:** **Bitcoin (BTC Native Network)** or **USDT (TRON TRC20 ONLY)** — copy the live wallet address directly inside the official in-app payment screen *(never send USDT on ERC20 or BEP20)*.\n' +
+    '• **Dedicated Bank Transfer Request:** Tap **Request Bank Transfer Details** on the payment screen to open a priority ticket in CGA Support Chat (or email `support.cgatrades@gmail.com`).\n' +
+    '• **Minimum Note:** Regular Plan: **`$100–$90,000`**.'
   );
 }
 
@@ -798,36 +813,83 @@ function resolveEntryAnswerText(
   if (!entry.adminManualEdit) {
     if (entry.id === 'kb_getting_started' || entry.id === 'kb_how_to_invest') {
       const stepsBody =
-        'Follow these four steps to get started and invest on CGA Trades:\n\n' +
-        '1. **Click Invest on the Dashboard:** Select **Invest** directly from your main dashboard.\n' +
-        '2. **Select Your Investment Amount:** Choose the amount you wish to invest based on your preferred plan and its minimum limit.\n' +
-        '3. **Proceed with the Investment:** Review your details and proceed with the investment.\n' +
-        '4. **Complete Payment:** Finish payment using the payment method eligible for your registered country.';
+        'Follow these exact steps to invest on CGA Trades:\n\n' +
+        '1. **Open Invest (`/invest`):** Select **Invest** directly from your dashboard.\n' +
+        '2. **Choose Plan & Enter Amount:** Select **Regular** (`$100–$90,000`, or `$10–$90,000` in Nigeria CGA Lite), **Premium** (`$100,000–$900,000`), or **Elite** (`$1,000,000–$50,000,000`), enter your amount, and click **Confirm**.\n' +
+        '3. **Review Investment Summary:** Confirm your selected plan, daily yield rate, and trading engine details.\n' +
+        '4. **Agree to Terms:** Tick the **CGA Trades Investment Terms** checkbox and click **Proceed to Payment**.\n' +
+        '5. **Select Payment Method:** Pick an eligible method for your registered country (**OPay Bank Transfer** or **Crypto** in Nigeria; **Crypto** or **Request Bank Transfer Details** internationally; or an eligible **Wallet Balance**).\n' +
+        '6. **Complete Payment:** Transfer using ONLY the official payment details displayed inside the payment screen.\n' +
+        '7. **Submit Proof:** Enter your **Transaction ID / Hash** (and sender details if paying via bank) and tap **"I\'ve paid"**. Verification typically takes **15–45 minutes**, then 24-hour ROI cycles begin.';
       return `${stepsBody}${buildStep4PaymentGuidance(safeContext)}`;
     }
 
-    if (entry.id === 'kb_how_to_deposit' || entry.id === 'kb_deposit_payment_methods' || entry.id === 'kb_payment_instructions') {
+    if (entry.id === 'kb_how_to_deposit') {
       if (safeContext?.isCountryKnown && safeContext.isNigeria) {
+        const minText =
+          safeContext.interfaceMode === 'lite'
+            ? '**`$10` minimum** (Nigeria **CGA Lite** mode; `$100` in CGA Beta mode)'
+            : '**`$100` minimum** (Nigeria **CGA Beta** mode; `$10` in CGA Lite mode)';
         return (
-          'Deposit options for your **Nigeria** account:\n\n' +
-          '• **OPay Nigerian Bank Transfer:** Bank: **OPay** | Account Number: **`6550002094`** | Account Name: **TAVARI WAVE NETWORK/CGA TRADES**.\n' +
-          '• **Crypto:** **Bitcoin (BTC Native)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) and **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`). *(Do NOT send USDT on ERC20 or BEP20.)*\n\n' +
-          (safeContext.interfaceMode === 'lite'
-            ? 'Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
-            : 'Regular Plan: $100–$90,000.')
+          `How to deposit funds into your **Nigeria** CGA Trades account:\n\n` +
+          `1. Open **Fund / Deposit (\`/fund/deposit\`)**, enter your USD amount (${minText}), and click **Proceed to fund**.\n` +
+          '2. Choose an eligible Nigeria payment method:\n' +
+          '   • **OPay Nigerian Bank Transfer ONLY:** Use ONLY the official OPay account details displayed on your deposit payment screen *(never pay unverified personal or third-party bank accounts)*.\n' +
+          '   • **Crypto Payments:** Select **USDT (TRON TRC20 ONLY)** or **Bitcoin (BTC Native)** and copy the live address directly from the payment screen *(never send USDT on ERC20 or BEP20)*.\n' +
+          '3. Complete the transfer, enter your **Transaction ID / Hash** (and sender details for bank transfer), and tap **"I\'ve paid"**.\n\n' +
+          'Verified deposits usually process within **15–45 minutes** and credit your **Funding Balance**. Remember to open **Invest (`/invest`)** afterward to activate a plan and earn ROI.'
         );
       }
       if (safeContext?.isCountryKnown && !safeContext.isNigeria) {
         return (
-          `Deposit options for your **${safeContext.country}** account:\n\n` +
-          '• **Crypto:** **Bitcoin (BTC Native)** (`bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t`) and **USDT (TRON TRC20 ONLY)** (`TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG`). *(Do NOT send USDT on ERC20 or BEP20.)*\n' +
-          '• **Dedicated Bank Account Request:** Click **Request Account** on the deposit screen to request dedicated bank transfer details.\n\n' +
-          'Regular Plan: $100–$90,000.'
+          `How to deposit funds into your **${safeContext.country}** CGA Trades account:\n\n` +
+          '1. Open **Fund / Deposit (`/fund/deposit`)**, enter your USD amount (**`$100` minimum**), and click **Proceed to fund**.\n' +
+          '2. Choose an eligible International payment method:\n' +
+          '   • **Pay with Crypto:** Select **Bitcoin (BTC Native)** or **USDT (TRON TRC20 ONLY)** and copy the live wallet address directly on the deposit payment screen *(never send USDT on ERC20 or BEP20)*.\n' +
+          '   • **Request Bank Transfer Details:** Tap **Request Bank Transfer Details** to open a priority request in CGA Support Chat (or email `support.cgatrades@gmail.com`).\n' +
+          '3. Complete your payment, enter your **Transaction ID / Hash**, and tap **"I\'ve paid"**.\n\n' +
+          'Verified deposits credit your **Funding Balance** (typically within **15–45 minutes**). To start earning ROI, open **Invest (`/invest`)** and activate a plan.'
         );
       }
       return (
-        'To deposit on CGA Trades, choose **Invest** on your dashboard, enter your amount, and proceed to payment.\n\n' +
-        '**Country Confirmation Needed:** Available deposit payment methods depend strictly on your registered country. Please share your country (e.g., **Nigeria** or an **international country**), or sign in so I can display the exact payment options available for you.'
+        'Follow these steps to deposit funds into your CGA Trades **Funding Balance**:\n\n' +
+        '1. Open **Fund / Deposit (`/fund/deposit`)**, enter your deposit amount (**`$10` minimum** for Nigeria users in **CGA Lite**; **`$100` minimum** for Nigeria **CGA Beta** and International users), and click **Proceed to fund**.\n' +
+        '2. Select an eligible method for your registered country (**Nigeria**: **OPay Bank Transfer** or **Crypto [`BTC Native` / `USDT TRC20`]**; **International**: **Crypto [`BTC Native` / `USDT TRC20`]** or **Request Bank Transfer Details** via Support Chat / Email).\n' +
+        '3. Complete the payment using ONLY the official details displayed inside the deposit payment screen *(for safety, wallet addresses and bank account numbers are never sent directly in chat)*.\n' +
+        '4. Submit your **Transaction ID / Hash** and tap **"I\'ve paid"**. Approved deposits credit your **Funding Balance** — visit **Invest (`/invest`)** afterward to activate a plan.\n\n' +
+        '**Country Confirmation:** Let me know your country (for example, **Nigeria** or another country), or sign in so I can confirm the exact options for your account.'
+      );
+    }
+
+    if (entry.id === 'kb_deposit_payment_methods' || entry.id === 'kb_payment_instructions') {
+      if (safeContext?.isCountryKnown && safeContext.isNigeria) {
+        const minLine =
+          safeContext.interfaceMode === 'lite'
+            ? 'Minimum deposit is **`$10`** on **CGA Lite** (`$100` on **CGA Beta**).'
+            : 'Minimum deposit is **`$100`** on **CGA Beta** (`$10` on **CGA Lite**).';
+        return (
+          'Payment methods and instructions for your **Nigeria** account:\n\n' +
+          '• **OPay Nigerian Bank Transfer ONLY:** Open **Fund / Deposit (`/fund/deposit`)** or **Invest (`/invest`) -> Proceed to Payment**, choose **Bank Transfer**, and transfer strictly to the official **OPay** account shown on screen *(never send funds to unverified personal or third-party accounts)*.\n' +
+          '• **Crypto:** Choose **Bitcoin (BTC Native)** or **USDT (TRON TRC20 ONLY)** inside the payment screen to view and copy the live deposit address *(do NOT send USDT on ERC20 or BEP20)*.\n' +
+          '• **Submit Proof:** Enter your **Transaction ID / Hash** and tap **"I\'ve paid"**.\n\n' +
+          `${minLine} For account protection, raw bank numbers and wallet addresses are displayed only inside the official payment screen.`
+        );
+      }
+      if (safeContext?.isCountryKnown && !safeContext.isNigeria) {
+        return (
+          `Payment methods and instructions for your **${safeContext.country}** account:\n\n` +
+          '• **Crypto:** Open **Fund / Deposit (`/fund/deposit`)** or **Invest (`/invest`) -> Proceed to Payment**, select **Bitcoin (BTC Native)** or **USDT (TRON TRC20 ONLY)**, and copy the live wallet address directly from the payment screen *(do NOT send USDT on ERC20 or BEP20)*.\n' +
+          '• **Request Bank Transfer Details:** Tap **Request Bank Transfer Details** on the payment screen to open a priority ticket in CGA Support Chat (or email `support.cgatrades@gmail.com`).\n' +
+          '• **Submit Proof:** After paying, return and submit your **Transaction ID / Hash** and tap **"I\'ve paid"**.\n\n' +
+          'Minimum deposit is **`$100`**. For security, raw wallet addresses and bank details are shown strictly inside the official payment flow.'
+        );
+      }
+      return (
+        'To view supported payment methods and live deposit details safely:\n\n' +
+        '1. Open **Fund / Deposit (`/fund/deposit`)** (or **Invest (`/invest`) -> Proceed to Payment**).\n' +
+        '2. **Nigeria Accounts:** **OPay Bank Transfer ONLY** or **Crypto (`Bitcoin BTC Native` / `USDT TRON TRC20`)** (`$10` min on CGA Lite; `$100` min on CGA Beta).\n' +
+        '3. **International Accounts:** **Crypto (`Bitcoin BTC Native` / `USDT TRON TRC20`)** or **Request Bank Transfer Details** (`$100` min).\n\n' +
+        'For security, raw wallet addresses and bank account numbers are displayed only inside the official in-app payment screen. Share your country (or sign in) to view exact eligibility.'
       );
     }
 
@@ -841,10 +903,10 @@ function resolveEntryAnswerText(
         const elite = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('elite'));
 
         const regularLine = isNgLite
-          ? '• Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
+          ? '• **Regular Plan:** `$10–$90,000` in **CGA Lite** (`$100` min in **CGA Beta**; Base ROI **2.0% daily Weekday** / **1.0% Weekend**)'
           : `• **Regular Plan:** \`$100–$${(reg?.max ?? 90000).toLocaleString()}\` (Base ROI **${((reg?.weekdayRoi ?? 0.02) * 100).toFixed(1)}% daily Weekday** / **${((reg?.weekendRoi ?? 0.01) * 100).toFixed(1)}% Weekend**)`;
         const premiumLine = `• **Premium Plan:** \`$${(prem?.min ?? 100000).toLocaleString()}–$${(prem?.max ?? 900000).toLocaleString()}\` (Base ROI **${((prem?.weekdayRoi ?? 0.025) * 100).toFixed(1)}% daily Weekday** / **${((prem?.weekendRoi ?? 0.015) * 100).toFixed(1)}% Weekend**)`;
-        const eliteMaxCapped = Math.min(elite?.max ?? 15000000, 15000000);
+        const eliteMaxCapped = Math.min(elite?.max ?? 50000000, 50000000);
         const eliteLine = `• **Elite Plan:** \`$${(elite?.min ?? 1000000).toLocaleString()}–$${eliteMaxCapped.toLocaleString()}\` (Base ROI **${((elite?.weekdayRoi ?? 0.03) * 100).toFixed(1)}% daily Weekday** / **${((elite?.weekendRoi ?? 0.015) * 100).toFixed(1)}% Weekend**)`;
 
         return (
@@ -860,9 +922,9 @@ function resolveEntryAnswerText(
         );
         const prem = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('premium'));
         const elite = safeContext.livePlans.find((p) => p.id.toLowerCase().includes('elite'));
-        const eliteMaxCapped = Math.min(elite?.max ?? 15000000, 15000000);
+        const eliteMaxCapped = Math.min(elite?.max ?? 50000000, 50000000);
         const regularLine = isNgLite
-          ? '• Regular Plan: $100–$90,000 (Nigerian users on CGA Lite can deposit from $10).'
+          ? '• **Regular Plan:** `$10–$90,000` in **CGA Lite** (`$100` minimum in **CGA Beta**)'
           : '• **Regular Plan:** `$100–$90,000`';
         return (
           'Here are the current investment plan ranges on CGA Trades:\n\n' +
@@ -950,7 +1012,7 @@ function tryEvaluateInvestmentCalculation(
             id: 'elite',
             name: 'Elite Plan',
             min: 1000000,
-            max: 15000000,
+            max: 50000000,
             weekdayRoi: 0.03,
             weekendRoi: 0.015,
             cycleDurationHours: 24,
@@ -962,7 +1024,7 @@ function tryEvaluateInvestmentCalculation(
     .filter((p) => p.activeStatus !== false)
     .map((p) =>
       p.id.toLowerCase().includes('elite')
-        ? { ...p, max: Math.min(p.max, 15000000) }
+        ? { ...p, max: Math.min(p.max, 50000000) }
         : p
     )
     .slice()
@@ -1187,7 +1249,13 @@ function resolveContextualFollowUpQuery(
         rewrittenQuery: 'What are the withdrawal schedule, fees, and limits?',
       };
     }
-    if (isInInvestContext || isInDepositContext) {
+    if (isInDepositContext && !isInInvestContext) {
+      return {
+        forcedEntryId: 'kb_how_to_deposit',
+        rewrittenQuery: 'What is the minimum deposit?',
+      };
+    }
+    if (isInInvestContext) {
       return {
         forcedEntryId: 'kb_investment_limits',
         rewrittenQuery: 'What is the minimum investment?',
@@ -1195,12 +1263,12 @@ function resolveContextualFollowUpQuery(
     }
     return {
       clarificationText:
-        'Are you asking about the minimum **investment** amount (`$10` Nigeria Lite / `$100` standard) or the minimum **withdrawal** amount (`$200`)?',
+        'Are you asking about the minimum **deposit / investment** amount (`$10` Nigeria Lite / `$100` Nigeria Beta & International) or the minimum **withdrawal** amount (`$200`)?',
       clarificationFollowUps: [
+        'How do I deposit?',
         'What are the investment plan limits?',
         'What are the withdrawal schedule, fees, and limits?',
         'How do I invest?',
-        'How do I withdraw my funds?',
       ],
     };
   }
@@ -1216,7 +1284,13 @@ function resolveContextualFollowUpQuery(
         rewrittenQuery: 'What are the withdrawal schedule, fees, and limits?',
       };
     }
-    if (isInInvestContext || isInDepositContext) {
+    if (isInDepositContext && !isInInvestContext) {
+      return {
+        forcedEntryId: 'kb_how_to_deposit',
+        rewrittenQuery: 'How do I deposit?',
+      };
+    }
+    if (isInInvestContext) {
       return {
         forcedEntryId: 'kb_investment_limits',
         rewrittenQuery: 'What is the maximum investment?',
@@ -1654,11 +1728,39 @@ export function getMoreTopicFollowUps(params: {
     topicCategory,
   });
 
-  const remaining = allCandidates.filter((q) => !excludedNorm.has(normalizeQueryText(q)));
-  const batch = remaining.slice(0, 4);
+  const remainingSameTopic = allCandidates.filter((q) => !excludedNorm.has(normalizeQueryText(q)));
+  const seenCandidateNorm = new Set<string>(excludedNorm);
+  const combinedRemaining: string[] = [];
+
+  for (const q of remainingSameTopic) {
+    const norm = normalizeQueryText(q);
+    if (!norm || seenCandidateNorm.has(norm)) continue;
+    seenCandidateNorm.add(norm);
+    combinedRemaining.push(q);
+  }
+
+  if (combinedRemaining.length < 4) {
+    const normUser = normalizeQueryText(userText);
+    const normMatchedTitle = matchedEntry ? normalizeQueryText(matchedEntry.title) : '';
+    const sortedBroad = [...activeEntries]
+      .filter((e) => !e.triggersLiveSupport && (!matchedEntry || e.id !== matchedEntry.id))
+      .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+
+    for (const entry of sortedBroad) {
+      const clean = String(entry.title || '').trim();
+      if (!clean) continue;
+      const norm = normalizeQueryText(clean);
+      if (!norm || norm === normUser || (normMatchedTitle && norm === normMatchedTitle)) continue;
+      if (seenCandidateNorm.has(norm)) continue;
+      seenCandidateNorm.add(norm);
+      combinedRemaining.push(clean);
+    }
+  }
+
+  const batch = combinedRemaining.slice(0, 4);
   return {
     questions: batch,
-    hasMore: remaining.length > batch.length,
+    hasMore: combinedRemaining.length > batch.length,
   };
 }
 

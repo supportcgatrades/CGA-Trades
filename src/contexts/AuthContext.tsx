@@ -22,7 +22,12 @@ import {
 } from 'firebase/firestore';
 import { auth, db, fetchUserDocRest, upsertUserDocRest } from '../lib/firebase';
 import { getRoiByAmount, isWeekendROI } from '../lib/utils';
-import { ensureUserProfileInFirestore, readConfirmedSignupCountry } from '../utils/userProfileSync';
+import {
+  ensureCanonicalPublicIdForProfile,
+  ensureUserProfileInFirestore,
+  readConfirmedSignupCountry,
+} from '../utils/userProfileSync';
+import { buildUserIdMigrationPatch } from '../utils/userId';
 import type {
   AdminAction,
   AdminAssignmentRecord,
@@ -281,6 +286,9 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 interface UserProfile {
   uid: string;
   public_id?: string;
+  public_id_lower?: string;
+  legacy_public_id?: string;
+  legacy_public_ids?: string[];
   name: string;
   username: string;
   email: string;
@@ -1457,6 +1465,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setProfileLoaded(true);
           setLoading(false);
 
+          if (buildUserIdMigrationPatch(profileData) && !publicIdMigrationInFlightRef.current.has(currentCheckUser.uid)) {
+            publicIdMigrationInFlightRef.current.add(currentCheckUser.uid);
+            ensureCanonicalPublicIdForProfile(currentCheckUser, profileData)
+              .catch(() => {})
+              .finally(() => {
+                publicIdMigrationInFlightRef.current.delete(currentCheckUser.uid);
+              });
+          }
+
           // Sync email_verified & any missing country metadata non-destructively
           const metadataPatch: Record<string, any> = {};
           if (currentCheckUser.emailVerified && profileData.email_verified !== true) {
@@ -1789,6 +1806,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   });
 
   const lastValidRoiRef = useRef<number>(0);
+  const publicIdMigrationInFlightRef = useRef<Set<string>>(new Set());
 
   const derivedCompoundedAmounts = React.useMemo(() => {
     const profileCompounds = profile?.withdraw_methods?.compounded_amounts || profile?.compounded_amounts || [];

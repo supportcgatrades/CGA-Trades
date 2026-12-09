@@ -65,6 +65,7 @@ export type AdminPermissionsMap = Partial<Record<AdminModuleKey, AdminModulePerm
 
 export interface AdminAssignmentRecord {
   uid: string;
+  userPublicId?: string;
   userEmail: string;
   userName: string;
   username?: string;

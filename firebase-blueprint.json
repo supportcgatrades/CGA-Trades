@@ -8,6 +8,7 @@
         "uid": { "type": "string" },
         "name": { "type": "string" },
         "username": { "type": "string" },
+        "username_lower": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
         "photoURL": { "type": "string" },
@@ -23,6 +24,9 @@
         "referral_link": { "type": "string" },
         "referred_by": { "type": "string" },
         "public_id": { "type": "string" },
+        "public_id_lower": { "type": "string" },
+        "legacy_public_id": { "type": "string" },
+        "legacy_public_ids": { "type": "array" },
         "role": { "type": "string", "enum": ["user", "cipher"] },
         "funding_balance": { "type": "number" },
         "available_balance": { "type": "number" },
@@ -754,6 +758,7 @@
         "userEmail": { "type": "string" },
         "userName": { "type": "string" },
         "username": { "type": "string" },
+        "userPublicId": { "type": "string" },
         "photoURL": { "type": "string" },
         "status": { "type": "string", "enum": ["active", "expired", "deactivated", "terminated"] },
         "fullAccess": { "type": "boolean" },
@@ -812,6 +817,50 @@
         "claimedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "dateKey", "pointsAwarded", "claimedAt"]
+    },
+    "UsernameReservation": {
+      "title": "Username Reservation",
+      "description": "Unique lowercase username reservation mapping without private email/account fields.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "AdvertDirectory": {
+      "title": "Marketing & Announcement Adverts Directory",
+      "description": "Admin-managed floating advertisements and in-app top carousel banners with responsive positioning and targeting.",
+      "type": "object",
+      "properties": {
+        "adverts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "format": { "type": "string", "enum": ["floating", "carousel"] },
+              "status": { "type": "string", "enum": ["draft", "published", "paused"] },
+              "active": { "type": "boolean" },
+              "title": { "type": "string" },
+              "message": { "type": "string" },
+              "ctaText": { "type": "string" },
+              "redirectLink": { "type": "string" },
+              "styleTemplate": { "type": "string", "enum": ["glass", "neon", "minimal", "brutalist", "warm"] },
+              "displayEffect": { "type": "string", "enum": ["fade", "slide", "scale", "none"] },
+              "imageUrl": { "type": "string" },
+              "imageConfig": { "type": "object" },
+              "desktopPosition": { "type": "object" },
+              "mobilePosition": { "type": "object" },
+              "slides": { "type": "array" },
+              "carousel": { "type": "object" },
+              "scheduling": { "type": "object" },
+              "pageTargeting": { "type": "object" }
+            }
+          }
+        }
+      }
     }
   },
   "firestore": {
@@ -958,6 +1007,14 @@
     "/daily_check_ins/{claimId}": {
       "schema": "DailyCheckIn",
       "description": "Unique daily attendance claims keyed by {uid}_{YYYY-MM-DD}."
+    },
+    "/usernames/{usernameKey}": {
+      "schema": "UsernameReservation",
+      "description": "Unique lowercase username reservation records preventing duplicate usernames."
+    },
+    "/settings/adverts": {
+      "schema": "AdvertDirectory",
+      "description": "Admin-managed floating advertisements and in-app carousel banner configurations."
     }
   }
 }

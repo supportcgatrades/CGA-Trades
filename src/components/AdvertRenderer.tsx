@@ -1,0 +1,932 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Image as ImageIcon,
+  Move,
+  X,
+} from 'lucide-react';
+import { cn } from '../lib/utils';
+import {
+  ADVERT_IMAGE_PRESET_SPECS,
+  AdvertAspectRatio,
+  AdvertDisplayEffect,
+  AdvertImageConfig,
+  AdvertPositionCoords,
+  AdvertRecord,
+  AdvertSlide,
+  AdvertStyleTemplate,
+  clampPositionCoords,
+} from '../types/advert';
+
+function aspectRatioToCss(ratio: AdvertAspectRatio): string | undefined {
+  switch (ratio) {
+    case '21:9':
+      return '21 / 9';
+    case '16:9':
+      return '16 / 9';
+    case '4:3':
+      return '4 / 3';
+    case '1:1':
+      return '1 / 1';
+    default:
+      return undefined;
+  }
+}
+
+function getTemplateCardColors(
+  template: AdvertStyleTemplate,
+  isDark: boolean
+): {
+  containerStyle: React.CSSProperties;
+  titleStyle: React.CSSProperties;
+  messageStyle: React.CSSProperties;
+  ctaStyle: React.CSSProperties;
+  closeStyle: React.CSSProperties;
+  accentBarClass?: string;
+} {
+  if (template === 'neon') {
+    return {
+      containerStyle: {
+        backgroundColor: '#0b031c',
+        borderColor: 'rgba(168, 85, 247, 0.72)',
+        color: '#f3e8ff',
+        boxShadow: '0 22px 48px -12px rgba(88, 28, 135, 0.55)',
+      },
+      titleStyle: {
+        backgroundImage: 'linear-gradient(90deg, #c084fc, #22d3ee)',
+        WebkitBackgroundClip: 'text',
+        color: 'transparent',
+      },
+      messageStyle: { color: '#e9d5ff' },
+      ctaStyle: {
+        backgroundImage: 'linear-gradient(90deg, #9333ea, #06b6d4)',
+        color: '#ffffff',
+        borderColor: 'transparent',
+      },
+      closeStyle: {
+        backgroundColor: 'rgba(255,255,255,0.1)',
+        color: '#f3e8ff',
+        borderColor: 'rgba(255,255,255,0.16)',
+      },
+      accentBarClass: 'bg-gradient-to-r from-transparent via-cyan-400 to-transparent',
+    };
+  }
+
+  if (template === 'brutalist') {
+    return {
+      containerStyle: {
+        backgroundColor: '#050505',
+        borderColor: '#ffffff',
+        borderWidth: '2px',
+        borderRadius: '0px',
+        color: '#ffffff',
+        boxShadow: '6px 6px 0px 0px rgba(0, 158, 66, 0.85)',
+      },
+      titleStyle: { color: '#ffffff' },
+      messageStyle: { color: '#e5e7eb' },
+      ctaStyle: {
+        backgroundColor: '#ffffff',
+        color: '#050505',
+        borderColor: '#ffffff',
+        borderRadius: '0px',
+      },
+      closeStyle: {
+        backgroundColor: '#050505',
+        color: '#ffffff',
+        borderColor: '#ffffff',
+        borderRadius: '0px',
+      },
+    };
+  }
+
+  if (template === 'warm') {
+    return {
+      containerStyle: {
+        backgroundImage: 'linear-gradient(135deg, #160e07 0%, #241409 100%)',
+        borderColor: 'rgba(245, 158, 11, 0.45)',
+        color: '#fffbeb',
+        boxShadow: '0 22px 48px -12px rgba(120, 53, 15, 0.5)',
+      },
+      titleStyle: { color: '#fef3c7' },
+      messageStyle: { color: '#fde68a' },
+      ctaStyle: {
+        backgroundColor: '#d97706',
+        color: '#ffffff',
+        borderColor: 'rgba(251, 191, 36, 0.4)',
+      },
+      closeStyle: {
+        backgroundColor: 'rgba(255,255,255,0.1)',
+        color: '#fef3c7',
+        borderColor: 'rgba(251, 191, 36, 0.25)',
+      },
+    };
+  }
+
+  if (template === 'minimal') {
+    return isDark
+      ? {
+          containerStyle: {
+            backgroundColor: '#11141b',
+            borderColor: 'rgba(255,255,255,0.14)',
+            color: '#f8fafc',
+            boxShadow: '0 20px 50px -12px rgba(0, 0, 0, 0.65)',
+          },
+          titleStyle: { color: '#ffffff' },
+          messageStyle: { color: '#cbd5e1' },
+          ctaStyle: {
+            backgroundColor: '#009e42',
+            color: '#ffffff',
+            borderColor: '#009e42',
+          },
+          closeStyle: {
+            backgroundColor: 'rgba(255,255,255,0.08)',
+            color: '#cbd5e1',
+            borderColor: 'rgba(255,255,255,0.12)',
+          },
+        }
+      : {
+          containerStyle: {
+            backgroundColor: '#ffffff',
+            borderColor: '#cbd5e1',
+            color: '#0f172a',
+            boxShadow: '0 20px 44px -12px rgba(15, 23, 42, 0.18)',
+          },
+          titleStyle: { color: '#0f172a' },
+          messageStyle: { color: '#475569' },
+          ctaStyle: {
+            backgroundColor: '#009e42',
+            color: '#ffffff',
+            borderColor: '#009e42',
+          },
+          closeStyle: {
+            backgroundColor: '#f1f5f9',
+            color: '#475569',
+            borderColor: '#cbd5e1',
+          },
+        };
+  }
+
+  // 'glass' default adapts cleanly to Dark vs Light mode
+  return isDark
+    ? {
+        containerStyle: {
+          backgroundColor: 'rgba(14, 19, 29, 0.88)',
+          backdropFilter: 'blur(20px)',
+          borderColor: 'rgba(255, 255, 255, 0.14)',
+          color: '#f8fafc',
+          boxShadow: '0 24px 55px -14px rgba(0, 0, 0, 0.72)',
+        },
+        titleStyle: { color: '#ffffff' },
+        messageStyle: { color: '#cbd5e1' },
+        ctaStyle: {
+          backgroundColor: '#a8fb3c',
+          color: '#06080c',
+          borderColor: '#a8fb3c',
+        },
+        closeStyle: {
+          backgroundColor: 'rgba(255,255,255,0.09)',
+          color: '#e2e8f0',
+          borderColor: 'rgba(255,255,255,0.14)',
+        },
+      }
+    : {
+        containerStyle: {
+          backgroundColor: 'rgba(255, 255, 255, 0.94)',
+          backdropFilter: 'blur(20px)',
+          borderColor: 'rgba(15, 23, 42, 0.12)',
+          color: '#0f172a',
+          boxShadow: '0 22px 48px -12px rgba(15, 23, 42, 0.2)',
+        },
+        titleStyle: { color: '#0f172a' },
+        messageStyle: { color: '#475569' },
+        ctaStyle: {
+          backgroundColor: '#009e42',
+          color: '#ffffff',
+          borderColor: '#009e42',
+        },
+        closeStyle: {
+          backgroundColor: '#f1f5f9',
+          color: '#334155',
+          borderColor: '#cbd5e1',
+        },
+      };
+}
+
+export function AdvertImageFrame({
+  imageConfig,
+  alt = 'Advertisement banner',
+  className,
+  style,
+  showPlaceholderOnError = false,
+  eager = true,
+  roundedClass = 'rounded-2xl',
+}: {
+  imageConfig?: AdvertImageConfig;
+  alt?: string;
+  className?: string;
+  style?: React.CSSProperties;
+  showPlaceholderOnError?: boolean;
+  eager?: boolean;
+  roundedClass?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const url = String(imageConfig?.url || '').trim();
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+
+  if (!url) {
+    if (!showPlaceholderOnError) return null;
+    return (
+      <div
+        style={style}
+        className={cn(
+          'flex flex-col items-center justify-center border border-dashed border-slate-500/30 bg-slate-500/5 text-center p-3',
+          roundedClass,
+          className
+        )}
+      >
+        <ImageIcon size={20} className="opacity-45 mb-1" />
+        <span className="text-[10px] font-bold uppercase tracking-wider opacity-60">
+          No Banner Image Selected
+        </span>
+      </div>
+    );
+  }
+
+  if (failed) {
+    if (!showPlaceholderOnError) return null;
+    return (
+      <div
+        style={style}
+        className={cn(
+          'flex flex-col items-center justify-center border border-red-500/40 bg-red-500/10 text-red-400 text-center p-3',
+          roundedClass,
+          className
+        )}
+      >
+        <ImageIcon size={20} className="mb-1" />
+        <span className="text-[10px] font-bold uppercase tracking-wider">
+          Image Could Not Load
+        </span>
+      </div>
+    );
+  }
+
+  const crop = imageConfig?.cropRect;
+  const hasCrop =
+    crop &&
+    (crop.x > 0.5 || crop.y > 0.5 || crop.width < 99.5 || crop.height < 99.5);
+  const zoom = typeof imageConfig?.zoom === 'number' ? Math.max(1, imageConfig.zoom) : 1;
+  const focalX = typeof imageConfig?.focalX === 'number' ? imageConfig.focalX : 50;
+  const focalY = typeof imageConfig?.focalY === 'number' ? imageConfig.focalY : 50;
+  const fit = imageConfig?.objectFit === 'contain' ? 'contain' : 'cover';
+
+  const imgStyle: React.CSSProperties = hasCrop
+    ? {
+        position: 'absolute',
+        maxWidth: 'none',
+        width: `${(100 / Math.max(10, crop!.width)) * 100}%`,
+        height: `${(100 / Math.max(10, crop!.height)) * 100}%`,
+        left: `${-(crop!.x / Math.max(10, crop!.width)) * 100}%`,
+        top: `${-(crop!.y / Math.max(10, crop!.height)) * 100}%`,
+        objectFit: fit,
+        objectPosition: `${focalX}% ${focalY}%`,
+        transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+        transformOrigin: `${focalX}% ${focalY}%`,
+      }
+    : {
+        width: '100%',
+        height: '100%',
+        objectFit: fit,
+        objectPosition: `${focalX}% ${focalY}%`,
+        transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+        transformOrigin: `${focalX}% ${focalY}%`,
+      };
+
+  return (
+    <div
+      style={style}
+      className={cn('relative overflow-hidden select-none', roundedClass, className)}
+    >
+      <img
+        src={url}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        loading={eager ? 'eager' : 'lazy'}
+        draggable={false}
+        onError={() => setFailed(true)}
+        style={imgStyle}
+      />
+    </div>
+  );
+}
+
+function getMotionVariants(effect: AdvertDisplayEffect, reducedMotion: boolean) {
+  if (reducedMotion || effect === 'none') {
+    return {
+      initial: { opacity: 1, scale: 1, y: 0 },
+      animate: { opacity: 1, scale: 1, y: 0 },
+      exit: { opacity: 0 },
+      transition: { duration: 0.01 },
+    };
+  }
+  if (effect === 'fade') {
+    return {
+      initial: { opacity: 0 },
+      animate: { opacity: 1 },
+      exit: { opacity: 0 },
+      transition: { duration: 0.24, ease: 'easeOut' as const },
+    };
+  }
+  if (effect === 'slide') {
+    return {
+      initial: { opacity: 0, y: 24 },
+      animate: { opacity: 1, y: 0 },
+      exit: { opacity: 0, y: 18 },
+      transition: { type: 'spring' as const, damping: 24, stiffness: 260 },
+    };
+  }
+  return {
+    initial: { opacity: 0, scale: 0.92, y: 10 },
+    animate: { opacity: 1, scale: 1, y: 0 },
+    exit: { opacity: 0, scale: 0.95, y: 8 },
+    transition: { type: 'spring' as const, damping: 22, stiffness: 230 },
+  };
+}
+
+export interface FloatingAdvertCardProps {
+  advert: AdvertRecord;
+  viewport: 'mobile' | 'desktop';
+  isDark?: boolean;
+  previewMode?: boolean;
+  isEditingPosition?: boolean;
+  stageRef?: React.RefObject<HTMLDivElement | null>;
+  onPositionChange?: (viewport: 'mobile' | 'desktop', coords: AdvertPositionCoords) => void;
+  onDismiss?: () => void;
+  onNavigate?: (url: string) => void;
+}
+
+export function FloatingAdvertCard({
+  advert,
+  viewport,
+  isDark = true,
+  previewMode = false,
+  isEditingPosition = false,
+  stageRef,
+  onPositionChange,
+  onDismiss,
+  onNavigate,
+}: FloatingAdvertCardProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const cardRef = useRef<HTMLDivElement>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startLeftPx: number;
+    startTopPx: number;
+    maxLeftPx: number;
+    maxTopPx: number;
+  } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const rawPos = viewport === 'mobile' ? advert.mobilePosition : advert.desktopPosition;
+  const pos = clampPositionCoords(rawPos, (advert.position as any) || 'bottom-right');
+  const templateColors = getTemplateCardColors(advert.styleTemplate, isDark);
+  const motionSpec = getMotionVariants(advert.displayEffect, prefersReducedMotion);
+
+  const cardWidth = useMemo(() => {
+    if (advert.width && advert.width.trim()) {
+      return advert.width.trim();
+    }
+    if (viewport === 'mobile') {
+      return advert.size === 'small' ? '260px' : advert.size === 'large' ? '332px' : '300px';
+    }
+    return advert.size === 'small' ? '290px' : advert.size === 'large' ? '440px' : '360px';
+  }, [advert.width, advert.size, viewport]);
+
+  const imageHeightPx = useMemo(() => {
+    const cfg = advert.imageConfig;
+    const presetSpec = ADVERT_IMAGE_PRESET_SPECS[cfg?.preset || 'standard-landscape'];
+    if (viewport === 'mobile' && cfg?.mobileHeightPx) return cfg.mobileHeightPx;
+    if (viewport === 'desktop' && cfg?.desktopHeightPx) return cfg.desktopHeightPx;
+    if (cfg?.customHeight && /^\d+px$/i.test(cfg.customHeight.trim())) {
+      return parseInt(cfg.customHeight, 10);
+    }
+    return viewport === 'mobile'
+      ? Math.min(140, Math.round(presetSpec.floatingHeightPx * 0.78))
+      : presetSpec.floatingHeightPx;
+  }, [advert.imageConfig, viewport]);
+
+  const hasImage = Boolean(advert.imageConfig?.url || advert.imageUrl);
+  const imageCfg: AdvertImageConfig = {
+    ...advert.imageConfig,
+    url: advert.imageConfig?.url || advert.imageUrl || '',
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isEditingPosition || !stageRef?.current || !cardRef.current || !onPositionChange) return;
+    if ((e.target as HTMLElement)?.closest('button[data-no-drag="true"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const stageRect = stageRef.current.getBoundingClientRect();
+    const cardRect = cardRef.current.getBoundingClientRect();
+    const maxLeftPx = Math.max(0, stageRect.width - cardRect.width);
+    const maxTopPx = Math.max(0, stageRect.height - cardRect.height);
+
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      startLeftPx: cardRect.left - stageRect.left,
+      startTopPx: cardRect.top - stageRect.top,
+      maxLeftPx,
+      maxTopPx,
+    };
+    setIsDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStateRef.current;
+    if (!st?.active || !onPositionChange) return;
+    e.preventDefault();
+    const nextLeft = Math.min(st.maxLeftPx, Math.max(0, st.startLeftPx + (e.clientX - st.startX)));
+    const nextTop = Math.min(st.maxTopPx, Math.max(0, st.startTopPx + (e.clientY - st.startY)));
+    const xPct = st.maxLeftPx > 4 ? (nextLeft / st.maxLeftPx) * 100 : 50;
+    const yPct = st.maxTopPx > 4 ? (nextTop / st.maxTopPx) * 100 : 50;
+
+    onPositionChange(viewport, clampPositionCoords({ anchor: 'custom', xPct, yPct }));
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStateRef.current?.active) return;
+    dragStateRef.current = null;
+    setIsDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  return (
+    <motion.div
+      ref={cardRef}
+      key={`floating-ad-${advert.id}-${viewport}-${advert.displayEffect}`}
+      initial={motionSpec.initial}
+      animate={motionSpec.animate}
+      exit={motionSpec.exit}
+      transition={motionSpec.transition}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      style={{
+        position: 'absolute',
+        left: `${pos.xPct}%`,
+        top: `${pos.yPct}%`,
+        transform: `translate(-${pos.xPct}%, -${pos.yPct}%)`,
+        width: cardWidth,
+        maxWidth: previewMode ? 'calc(100% - 16px)' : 'calc(100vw - 24px)',
+        height: advert.height && advert.height.trim() ? advert.height.trim() : 'auto',
+        touchAction: isEditingPosition ? 'none' : 'auto',
+        ...templateColors.containerStyle,
+      }}
+      className={cn(
+        'pointer-events-auto relative border p-4 sm:p-5 select-none overflow-hidden font-sans',
+        advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-3xl',
+        isEditingPosition && 'cursor-grab ring-2 ring-[#009e42] ring-offset-1',
+        isDragging && 'cursor-grabbing scale-[1.01]'
+      )}
+    >
+      {templateColors.accentBarClass && (
+        <div className={cn('absolute top-0 inset-x-0 h-[2px]', templateColors.accentBarClass)} />
+      )}
+
+      {isEditingPosition && (
+        <div className="mb-2.5 flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#009e42]/15 border border-[#009e42]/30 text-[9px] font-black uppercase tracking-wider text-emerald-400">
+          <span className="flex items-center gap-1.5">
+            <Move size={11} /> Drag to place ({Math.round(pos.xPct)}%, {Math.round(pos.yPct)}%)
+          </span>
+        </div>
+      )}
+
+      {/* Close Button */}
+      <button
+        type="button"
+        data-no-drag="true"
+        onClick={(e) => {
+          e.stopPropagation();
+          onDismiss?.();
+        }}
+        aria-label="Close advertisement"
+        style={templateColors.closeStyle}
+        className={cn(
+          'absolute top-3 right-3 z-10 p-1.5 border transition-transform hover:scale-105 cursor-pointer',
+          advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-full'
+        )}
+      >
+        <X size={13} />
+      </button>
+
+      <div className="space-y-3 text-center">
+        {hasImage && (
+          <AdvertImageFrame
+            imageConfig={imageCfg}
+            alt={advert.title || 'Advertisement visual'}
+            showPlaceholderOnError={previewMode}
+            roundedClass={advert.styleTemplate === 'brutalist' ? 'rounded-none border border-white' : 'rounded-2xl'}
+            className="w-full mx-auto"
+            style={{
+              height:
+                imageCfg.aspectRatio === 'original' || imageCfg.aspectRatio === 'custom'
+                  ? `${imageHeightPx}px`
+                  : undefined,
+              aspectRatio:
+                imageCfg.aspectRatio !== 'original' && imageCfg.aspectRatio !== 'custom'
+                  ? aspectRatioToCss(imageCfg.aspectRatio)
+                  : undefined,
+              maxHeight: `${Math.max(120, imageHeightPx)}px`,
+            }}
+          />
+        )}
+
+        <div className="space-y-1.5 px-1">
+          <div
+            role="heading"
+            aria-level={4}
+            style={templateColors.titleStyle}
+            className={cn(
+              'font-black uppercase tracking-tight leading-snug',
+              viewport === 'mobile' ? 'text-sm' : advert.size === 'small' ? 'text-sm' : 'text-base',
+              advert.styleTemplate === 'brutalist' && 'font-mono text-left',
+              advert.styleTemplate !== 'neon' && advert.styleTemplate !== 'brutalist' && 'font-serif italic'
+            )}
+          >
+            {advert.title || (previewMode ? 'Floating Campaign Title' : '')}
+          </div>
+
+          {advert.message && (
+            <p
+              style={templateColors.messageStyle}
+              className={cn(
+                'text-xs leading-relaxed opacity-90',
+                advert.styleTemplate === 'brutalist' && 'font-mono text-left'
+              )}
+            >
+              {advert.message}
+            </p>
+          )}
+        </div>
+
+        {(advert.ctaText || previewMode) && (
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={() => {
+              if (previewMode) return;
+              const dest = String(advert.redirectLink || '').trim();
+              onDismiss?.();
+              if (dest) onNavigate?.(dest);
+            }}
+            style={templateColors.ctaStyle}
+            className={cn(
+              'w-full py-2.5 px-4 text-[10px] font-black uppercase tracking-widest border transition-all flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:scale-[0.98]',
+              advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-xl'
+            )}
+          >
+            <span>{advert.ctaText || 'Learn More'}</span>
+            {advert.redirectLink?.startsWith('http') && <ExternalLink size={11} />}
+          </button>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
+export interface InAppCarouselBannerProps {
+  advert: AdvertRecord;
+  viewport: 'mobile' | 'desktop';
+  isDark?: boolean;
+  previewMode?: boolean;
+  onDismiss?: () => void;
+  onNavigate?: (url: string) => void;
+}
+
+export function InAppCarouselBanner({
+  advert,
+  viewport,
+  isDark = true,
+  previewMode = false,
+  onDismiss,
+  onNavigate,
+}: InAppCarouselBannerProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const slides: AdvertSlide[] = useMemo(() => {
+    const validSlides = (advert.slides || []).filter((s) => Boolean(s?.image?.url?.trim()));
+    if (validSlides.length > 0) return validSlides.slice(0, 5);
+    const fallbackUrl = advert.imageConfig?.url || advert.imageUrl;
+    if (fallbackUrl) {
+      return [
+        {
+          id: 'slide_fallback',
+          title: advert.title,
+          message: advert.message,
+          ctaText: advert.ctaText,
+          redirectLink: advert.redirectLink,
+          image: {
+            ...advert.imageConfig,
+            url: fallbackUrl,
+          },
+        },
+      ];
+    }
+    return [];
+  }, [advert]);
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setActiveIndex((prev) => (slides.length > 0 ? Math.min(prev, slides.length - 1) : 0));
+  }, [slides.length]);
+
+  const count = slides.length;
+  const shouldAutoSlide =
+    count > 1 &&
+    advert.carousel.autoSlide &&
+    !isPaused &&
+    !prefersReducedMotion;
+
+  useEffect(() => {
+    if (!shouldAutoSlide) return;
+    const interval = Math.max(1500, advert.carousel.intervalMs || 5000);
+    const timer = window.setInterval(() => {
+      setActiveIndex((prev) => {
+        if (advert.carousel.direction === 'right') {
+          return (prev - 1 + count) % count;
+        }
+        return (prev + 1) % count;
+      });
+    }, interval);
+    return () => window.clearInterval(timer);
+  }, [shouldAutoSlide, advert.carousel.intervalMs, advert.carousel.direction, count]);
+
+  if (count === 0 && !previewMode) {
+    return null;
+  }
+
+  const presetKey = viewport === 'mobile' ? advert.carousel.mobilePreset : advert.carousel.desktopPreset;
+  const presetSpec = ADVERT_IMAGE_PRESET_SPECS[presetKey || 'standard-landscape'];
+  const bannerHeightPx =
+    viewport === 'mobile'
+      ? advert.carousel.mobileHeightPx || presetSpec.carouselMobileHeightPx
+      : advert.carousel.desktopHeightPx || presetSpec.carouselDesktopHeightPx;
+
+  const currentSlide = slides[activeIndex];
+  const slideTitle = currentSlide?.title?.trim() || advert.title?.trim();
+  const slideMessage = currentSlide?.message?.trim() || advert.message?.trim();
+  const slideCta = currentSlide?.ctaText?.trim() || advert.ctaText?.trim();
+  const slideLink = currentSlide?.redirectLink?.trim() || advert.redirectLink?.trim();
+
+  const handleStep = (delta: number) => {
+    if (count <= 1) return;
+    setActiveIndex((prev) => (prev + delta + count) % count);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (count <= 1) return;
+    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+    if (advert.carousel.pauseOnHover) setIsPaused(true);
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (advert.carousel.pauseOnHover) setIsPaused(false);
+    const startX = touchStartXRef.current;
+    touchStartXRef.current = null;
+    if (startX === null || count <= 1) return;
+    const endX = e.changedTouches[0]?.clientX ?? startX;
+    const diff = endX - startX;
+    if (Math.abs(diff) >= 36) {
+      handleStep(diff < 0 ? 1 : -1);
+    }
+  };
+
+  const containerMaxClass = previewMode
+    ? presetKey === 'full-width'
+      ? 'w-full'
+      : 'w-full px-2'
+    : presetKey === 'full-width'
+    ? 'w-full'
+    : cn(presetSpec.maxWidthClass, 'px-3 sm:px-4 lg:px-8');
+
+  return (
+    <div
+      className={cn(
+        'w-full overflow-hidden transition-colors',
+        previewMode ? 'py-1.5' : 'py-2 border-b',
+        isDark ? 'bg-[#06080c]/70 border-white/10' : 'bg-slate-50/90 border-slate-200'
+      )}
+    >
+      <div className={containerMaxClass}>
+        <div
+          role="region"
+          aria-roledescription={count > 1 ? 'carousel' : 'banner'}
+          aria-label={advert.title || 'Featured promotion banner'}
+          onMouseEnter={() => advert.carousel.pauseOnHover && setIsPaused(true)}
+          onMouseLeave={() => advert.carousel.pauseOnHover && setIsPaused(false)}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+          onClick={() => {
+            if (!previewMode && slideLink) {
+              onNavigate?.(slideLink);
+            }
+          }}
+          style={{
+            height: `${bannerHeightPx}px`,
+            maxWidth:
+              presetKey === 'custom' && advert.width?.trim() ? advert.width.trim() : undefined,
+          }}
+          className={cn(
+            'relative w-full mx-auto overflow-hidden border select-none group transition-all',
+            presetKey === 'full-width' && !previewMode ? 'rounded-none border-x-0' : 'rounded-2xl',
+            isDark
+              ? 'bg-[#0c111b] border-white/10 shadow-md'
+              : 'bg-white border-slate-200 shadow-sm',
+            !previewMode && slideLink && 'cursor-pointer'
+          )}
+        >
+          {/* Slide track */}
+          {count > 0 ? (
+            <div className="relative w-full h-full">
+              {slides.map((slide, idx) => {
+                const isActive = idx === activeIndex;
+                const isAdjacent =
+                  idx === (activeIndex + 1) % count ||
+                  idx === (activeIndex - 1 + count) % count;
+                return (
+                  <div
+                    key={slide.id || idx}
+                    aria-hidden={!isActive}
+                    className={cn(
+                      'absolute inset-0 w-full h-full transition-opacity',
+                      prefersReducedMotion ? 'duration-0' : 'duration-500 ease-out',
+                      isActive ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
+                    )}
+                  >
+                    <AdvertImageFrame
+                      imageConfig={slide.image}
+                      alt={slide.title || advert.title || `Slide ${idx + 1}`}
+                      eager={isActive || isAdjacent}
+                      showPlaceholderOnError={previewMode}
+                      roundedClass="rounded-none"
+                      className="w-full h-full"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center text-center px-4">
+              <ImageIcon size={20} className="opacity-45 mb-1" />
+              <p className="text-[11px] font-bold uppercase tracking-wider opacity-70">
+                Add 1 to 5 images to preview In-App Carousel Banner
+              </p>
+            </div>
+          )}
+
+          {/* Subtle gradient scrim + optional title/message overlay only if text exists */}
+          {(slideTitle || slideMessage || slideCta) && count > 0 && (
+            <div
+              className={cn(
+                'absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-3 px-3 sm:px-5 py-2.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent pointer-events-none'
+              )}
+            >
+              <div className="min-w-0 text-left">
+                {slideTitle && (
+                  <p
+                    style={{ color: '#ffffff' }}
+                    className={cn(
+                      'font-black uppercase tracking-tight truncate',
+                      viewport === 'mobile' ? 'text-xs' : 'text-sm sm:text-base'
+                    )}
+                  >
+                    {slideTitle}
+                  </p>
+                )}
+                {slideMessage && (
+                  <p
+                    style={{ color: 'rgba(241, 245, 249, 0.9)' }}
+                    className="text-[10px] sm:text-xs truncate max-w-xl"
+                  >
+                    {slideMessage}
+                  </p>
+                )}
+              </div>
+
+              {slideCta && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!previewMode && slideLink) {
+                      onNavigate?.(slideLink);
+                    }
+                  }}
+                  style={{ backgroundColor: '#009e42', color: '#ffffff' }}
+                  className="pointer-events-auto shrink-0 px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-black uppercase tracking-widest shadow hover:brightness-110 transition-all cursor-pointer"
+                >
+                  {slideCta}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Dismiss Button */}
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismiss();
+              }}
+              aria-label="Dismiss banner"
+              style={{
+                backgroundColor: 'rgba(15, 23, 42, 0.65)',
+                color: '#ffffff',
+              }}
+              className="absolute top-2 right-2 z-30 p-1 rounded-full border border-white/20 hover:bg-black/80 transition-all cursor-pointer"
+            >
+              <X size={12} />
+            </button>
+          )}
+
+          {/* Desktop Prev / Next Controls when multi-slide */}
+          {count > 1 && advert.carousel.showArrows && viewport === 'desktop' && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStep(-1);
+                }}
+                aria-label="Previous slide"
+                style={{
+                  backgroundColor: 'rgba(15, 23, 42, 0.62)',
+                  color: '#ffffff',
+                }}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 z-30 p-1.5 rounded-full border border-white/20 opacity-90 hover:opacity-100 hover:scale-105 transition-all cursor-pointer"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStep(1);
+                }}
+                aria-label="Next slide"
+                style={{
+                  backgroundColor: 'rgba(15, 23, 42, 0.62)',
+                  color: '#ffffff',
+                }}
+                className="absolute right-9 top-1/2 -translate-y-1/2 z-30 p-1.5 rounded-full border border-white/20 opacity-90 hover:opacity-100 hover:scale-105 transition-all cursor-pointer"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </>
+          )}
+
+          {/* Dots / Slide Indicators */}
+          {count > 1 && advert.carousel.showDots && (
+            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm">
+              {slides.map((s, idx) => (
+                <button
+                  key={s.id || idx}
+                  type="button"
+                  aria-label={`Go to slide ${idx + 1}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveIndex(idx);
+                  }}
+                  className={cn(
+                    'h-1.5 rounded-full transition-all cursor-pointer',
+                    idx === activeIndex ? 'w-4 bg-[#a8fb3c]' : 'w-1.5 bg-white/50 hover:bg-white/80'
+                  )}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

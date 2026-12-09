@@ -34,8 +34,8 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
     summary:
       'Three tiered 24-hour investment plans (Regular, Premium, Elite) with region-specific minimums determined strictly by the user’s registered account country.',
     facts: [
-      'Nigeria Registered Accounts — Regular Plan: $100 – $90,000 (Nigerian users on CGA Lite can deposit from $10). Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $15,000,000.',
-      'International (Non-Nigeria) Registered Accounts — Regular Plan: $100 – $90,000. Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $15,000,000.',
+      'Nigeria Registered Accounts — Regular Plan: $100 – $90,000 ($10 minimum in CGA Lite mode, $100 minimum in CGA Beta mode). Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.',
+      'International (Non-Nigeria) Registered Accounts — Regular Plan: $100 – $90,000. Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.',
       'Base Plan ROI Rates (when no bot or admin override supersedes): Regular = 2.0% weekday / 1.0% weekend; Premium = 2.5% weekday / 1.5% weekend; Elite = 3.0% weekday / 1.5% weekend.',
       'Minimum plan withdrawal thresholds: Regular $3, Premium $15,000, Elite $30,000.',
       'Cycle duration is 24 hours per harvest cycle; active AI bots or individual admin ROI overrides can set specific effective daily ROI rates.',
@@ -49,11 +49,12 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
     summary:
       'Payment options depend strictly on the user’s registered account country (never overridden by IP or phone code).',
     facts: [
-      'Nigeria Accounts: OPay Bank Transfer ONLY (Bank: OPay, Account Number: 6550002094, Account Name: TAVARI WAVE NETWORK/CGA TRADES, converted at live platform NGN/USD rate) plus Crypto (Bitcoin Native and USDT TRC20). Nigerian users never need to request a dedicated bank account.',
-      'International (Non-Nigeria) Accounts: Crypto (Bitcoin Native and USDT TRC20) AND requesting a dedicated bank account via the Request Account option or CGA Support.',
-      'Official Crypto Deposit Addresses: Bitcoin (BTC Native Network): bc1p2mw24svf4yg5d6v4lxk5309jlcgcqjdagaefuc0adac9z4ys2p5qfq9t8t | USDT (TRON TRC20 Network): TJTym5Qs77hBEr2kEiJPVEQwR4kM2AosSG.',
-      'USDT ERC20 is strictly NOT supported. Sending crypto on the wrong network results in permanent loss of funds.',
-      'Opening a Request Account / Bank Transfer Account Details chat never marks any payment as paid or approved; the user must receive details from support, complete the transfer, and submit their Transaction ID for admin verification.',
+      'Nigeria Accounts: OPay Bank Transfer ONLY (displayed securely inside the official Fund / Deposit or Invest payment screen, converted at the live platform NGN/USD rate) plus Crypto (Bitcoin BTC Native and USDT TRON TRC20). Nigerian users never need to request a dedicated bank account and must NEVER send money to any unverified or personal third-party bank account.',
+      'International (Non-Nigeria) Accounts: Crypto (Bitcoin BTC Native and USDT TRON TRC20) displayed inside the official app payment screen AND requesting dedicated bank transfer details via the Request Bank Transfer Details option or CGA Support.',
+      'Deposit Minimums: $10 minimum for Nigerian users in CGA Lite mode; $100 minimum for Nigerian users in CGA Beta mode and all International users. Approved deposits credit Funding Balance (users must still activate a plan on /invest to earn ROI).',
+      'Security Policy for Wallet & Bank Details: Never display raw crypto wallet addresses or bank account numbers in chat; direct users to copy verified payment details strictly inside the official /fund/deposit or /invest payment screen.',
+      'USDT ERC20 and BEP20 are strictly NOT supported. Sending crypto on the wrong network results in permanent loss of funds.',
+      'Opening a Request Bank Transfer Details chat never marks any payment as paid or approved; the user must receive details from support, complete the transfer, and submit their Transaction ID and tap "I\'ve paid" for verification (typically 15–45 minutes).',
     ],
   },
   {
@@ -258,7 +259,7 @@ const DEFAULT_PLAN_DEFINITIONS: LivePlanSummary[] = [
     id: 'elite',
     name: 'Elite Plan',
     min: 1000000,
-    max: 15000000,
+    max: 50000000,
     weekdayRoi: 0.03,
     weekendRoi: 0.015,
     cycleDurationHours: 24,
@@ -310,7 +311,7 @@ export function resolveLiveRegionalPlans(
         : rawMin;
 
     const rawMax = Number(raw?.max ?? fallback.max);
-    const cappedMax = id.includes('elite') ? Math.min(rawMax, 15000000) : rawMax;
+    const cappedMax = id.includes('elite') ? Math.min(rawMax, 50000000) : rawMax;
 
     return {
       id: String(raw?.id || fallback.id),
@@ -546,8 +547,8 @@ export function buildSafeUserContext(input: SafeUserContextInput) {
   const paymentMethodsAllowed = !isCountryKnown
     ? []
     : isNigeria
-    ? ['OPay Nigerian Bank Transfer (6550002094 - TAVARI WAVE NETWORK/CGA TRADES)', 'Crypto (Bitcoin BTC Native or USDT TRC20)']
-    : ['Crypto (Bitcoin BTC Native or USDT TRC20)', 'Dedicated Bank Account Request (click Request Account on the deposit screen)'];
+    ? ['OPay Nigerian Bank Transfer (displayed securely inside the official in-app payment screen)', 'Crypto (Bitcoin BTC Native or USDT TRON TRC20)']
+    : ['Crypto (Bitcoin BTC Native or USDT TRON TRC20)', 'Request Bank Transfer Details (available on the official deposit/payment screen)'];
 
   return {
     isAuthenticated: true,
@@ -626,14 +627,18 @@ STRICT GROUNDING & ACCURACY RULES:
    - If visitor is logged out, explain both Nigeria ($10 minimum) and International ($100 minimum) clearly.
 5. Withdrawal Schedule Rule:
    - Always give the withdrawal schedule in the user's LOCAL regional timezone (for Nigeria: WAT / GMT+1 Monday 9:00 AM – Friday 4:00 PM; for international users: use their converted local timezone schedule from the context below) AND state whether the portal is currently OPEN or CLOSED.
-6. Payment Methods Rule:
-   - For Nigeria: ONLY OPay Bank Transfer (6550002094 / TAVARI WAVE NETWORK/CGA TRADES) + Bitcoin Native + USDT TRC20. State that OPay is the sole Nigerian bank-transfer option (do not mention USDT ERC20 or any removed Nigerian bank names).
-   - For International (non-Nigeria): Bitcoin Native + USDT TRC20 + requesting dedicated bank transfer account details via CGA Support Chat or support.cgatrades@gmail.com.
-7. Bonuses Rule:
+6. Payment Methods & Zero-Address Security Rule:
+   - NEVER output raw Bitcoin wallet addresses, USDT wallet addresses, or bank account numbers in your response. Always direct users to view verified payment details inside the official Fund / Deposit (/fund/deposit) or Invest (/invest) payment screen.
+   - For Nigeria: ONLY OPay Bank Transfer + Bitcoin Native + USDT TRC20. State that OPay is the sole Nigerian bank-transfer option and warn never to pay unverified personal or third-party bank accounts.
+   - For International (non-Nigeria): Bitcoin Native + USDT TRC20 + requesting dedicated bank transfer details via the payment screen's Request Bank Transfer Details option or support.cgatrades@gmail.com.
+7. Deposit vs Invest Distinction Rule:
+   - Deposits (/fund/deposit) credit the user's Funding Balance ($10 minimum in Nigeria Lite mode; $100 minimum in Nigeria Beta mode and outside Nigeria) and require opening Invest (/invest) afterward to earn ROI.
+   - Investing (/invest) follows the exact in-app flow: Select plan -> enter amount -> Confirm -> Review Investment Summary & agree to CGA Trades Investment Terms -> Proceed to Payment -> select payment method -> submit Transaction ID / details & tap "I've paid" (typically 15–45 minutes verification).
+8. Bonuses Rule:
    - Clearly explain the 300% Investment Bonus (3x asset multiplier on approval + 2% claimable reward), 5% Referral Bonus (on referred partner's first investment activation), and $10 Welcome Bonus (requires signup + verification; funds the $10 AI Bot Activation fee on first activation). Never claim a bonus is already credited unless the user's verified account data confirms it.
-8. Live Human Agent Handover Detection:
+9. Live Human Agent Handover Detection:
    - Set "requestHumanAgent": true ONLY when the user explicitly or implicitly asks to speak with a human/live support agent, representative, admin, customer service person, or asks to escalate an account/payment/verification issue to a real person (e.g., "talk to a human", "connect me to someone", "real agent please", "can an admin check this?", "speak to customer service", "live agent"). Do NOT set it to true for normal informational questions.
-9. Formatting: Be clear, helpful, concise, empathetic, and structured with clean bullet points where helpful.
+10. Formatting: Be clear, helpful, concise, empathetic, and structured with clean bullet points where helpful.
 
 ${userContextBlock}
 

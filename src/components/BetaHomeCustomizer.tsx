@@ -143,7 +143,7 @@ export const ALL_ACTIONS: Record<ActionButtonId, ActionDefinition> = {
 export const DEFAULT_BETA_CONFIG: BetaHomeConfig = {
   widgetOrder: ['balance', 'actions', 'ai_bot'],
   visibleWidgets: ['balance', 'actions', 'ai_bot'],
-  actionButtons: ['invest', 'fund', 'withdraw', 'transfer'],
+  actionButtons: ['invest', 'fund', 'withdraw', 'transfer', 'history'],
 };
 
 export interface BetaHomeCustomizerProps {
@@ -303,9 +303,21 @@ export default function BetaHomeCustomizer({
           ? parsed.actionButtons.filter((a: any) => validActionKeys.includes(a))
           : DEFAULT_BETA_CONFIG.actionButtons;
 
-        // Strict limit: maximum 4 action buttons
-        if (actionButtons.length > 4) {
-          actionButtons = actionButtons.slice(0, 4);
+        // Upgrade legacy 4-button default preset cleanly to include History as the 5th shortcut
+        if (
+          actionButtons.length === 4 &&
+          actionButtons[0] === 'invest' &&
+          actionButtons[1] === 'fund' &&
+          actionButtons[2] === 'withdraw' &&
+          actionButtons[3] === 'transfer' &&
+          !actionButtons.includes('history')
+        ) {
+          actionButtons = [...actionButtons, 'history'];
+        }
+
+        // Strict limit: maximum 5 action buttons
+        if (actionButtons.length > 5) {
+          actionButtons = actionButtons.slice(0, 5);
         }
         if (actionButtons.length === 0) {
           actionButtons = DEFAULT_BETA_CONFIG.actionButtons;
@@ -503,9 +515,9 @@ export default function BetaHomeCustomizer({
       setShowAddActionModal(false);
       toast.success(`Replaced with ${ALL_ACTIONS[actionId].label}`);
     } else {
-      // Add new button (maximum 4)
-      if (config.actionButtons.length >= 4) {
-        toast.error("Maximum 4 action buttons allowed. Remove one first.");
+      // Add new button (maximum 5)
+      if (config.actionButtons.length >= 5) {
+        toast.error("Maximum 5 action buttons allowed. Remove one first.");
         return;
       }
       const newButtons = [...config.actionButtons, actionId];
@@ -563,11 +575,11 @@ export default function BetaHomeCustomizer({
         return (
           <div className="w-full">
             {/* 
-              FOUR BUTTONS MUST ALWAYS BE ONE ROW
-              Using flex with flex-1 min-w-0 guarantees they stay on a single horizontal line 
+              ACTION BUTTONS MUST STAY ON ONE HORIZONTAL ROW
+              Using flex with flex-1 min-w-0 guarantees all 5 buttons stay on a single horizontal line 
               across all phone viewports, scaling intelligently with clean proportions.
             */}
-            <div className="flex w-full items-stretch justify-between gap-1.5 xs:gap-2 sm:gap-3 max-w-xl mx-auto">
+            <div className="flex w-full items-stretch justify-between gap-1 xs:gap-1.5 sm:gap-2.5 max-w-xl mx-auto">
               {config.actionButtons.map((actionId, index) => {
                 const actionDef = ALL_ACTIONS[actionId];
                 if (!actionDef) return null;
@@ -579,6 +591,7 @@ export default function BetaHomeCustomizer({
                     {/* Normal Action Button */}
                     <button
                       type="button"
+                      data-testid={`beta-action-${actionId}`}
                       onClick={(e) => {
                         if (isEditing || didTriggerLongPressRef.current) {
                           e.preventDefault();
@@ -588,7 +601,7 @@ export default function BetaHomeCustomizer({
                         actionDef.getAction(navigate, openTransferModal)();
                       }}
                       className={cn(
-                        "w-full h-full flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-1 sm:px-2 min-h-[56px] sm:min-h-[66px] rounded-[18px] sm:rounded-[20px] transition-all duration-200 active:scale-95 text-center select-none",
+                        "w-full h-full flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-0.5 sm:px-2 min-h-[54px] sm:min-h-[66px] rounded-[16px] sm:rounded-[20px] transition-all duration-200 active:scale-95 text-center select-none",
                         isEditing ? "cursor-default" : "cursor-pointer",
                         isFund
                           ? "text-[#ffffff] bg-[#009e42] hover:bg-[#02b84d] border border-[#009e42]/20 shadow-[0_8px_22px_rgba(0,158,66,0.28)] hover:shadow-[0_10px_26px_rgba(0,158,66,0.38)]"
@@ -598,13 +611,13 @@ export default function BetaHomeCustomizer({
                       )}
                     >
                       <IconComponent 
-                        size={17} 
+                        size={16} 
                         className={cn(
                           isFund ? "text-[#ffffff]" : actionDef.colorClass(isLight)
                         )} 
                       />
                       <span className={cn(
-                        "text-[9px] xs:text-[9.5px] sm:text-[10.5px] font-black uppercase tracking-wider truncate max-w-full text-center leading-tight font-sans",
+                        "text-[8.5px] xs:text-[9px] sm:text-[10.5px] font-black uppercase tracking-tight sm:tracking-wider truncate max-w-full text-center leading-tight font-sans",
                         isFund && "text-[#ffffff]"
                       )}>
                         {actionDef.label}
@@ -674,8 +687,8 @@ export default function BetaHomeCustomizer({
                 );
               })}
 
-              {/* Add Action Slot if less than 4 */}
-              {isEditing && config.actionButtons.length < 4 && (
+              {/* Add Action Slot if less than 5 */}
+              {isEditing && config.actionButtons.length < 5 && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -696,13 +709,13 @@ export default function BetaHomeCustomizer({
               )}
             </div>
 
-            {/* In Edit mode: Helper & quick Add button if less than 4 */}
+            {/* In Edit mode: Helper & quick Add button if less than 5 */}
             {isEditing && (
               <div className="flex items-center justify-between mt-2 px-1 text-[9px] pointer-events-auto">
                 <span className="text-zinc-500 font-medium">
-                  {config.actionButtons.length} of 4 buttons active
+                  {config.actionButtons.length} of 5 buttons active
                 </span>
-                {config.actionButtons.length < 4 && (
+                {config.actionButtons.length < 5 && (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -908,7 +921,7 @@ export default function BetaHomeCustomizer({
                   <p className="text-[10px] text-zinc-400 mt-0.5">
                     {replacingActionIndex !== null
                       ? `Select replacement for "${ALL_ACTIONS[config.actionButtons[replacingActionIndex]]?.label}"`
-                      : 'Choose an action to add (max 4)'}
+                      : 'Choose an action to add (max 5)'}
                   </p>
                 </div>
                 <button

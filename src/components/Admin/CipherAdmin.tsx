@@ -83,6 +83,7 @@ import CipherSecuritiesReports from './CipherSecuritiesReports';
 import CipherCustomerSupport, { type SupportDeskTab } from './CipherCustomerSupport';
 import MarketHolidayPanel from './MarketHolidayPanel';
 import AdministrationPortal from './AdministrationPortal';
+import AdvertManager from './AdvertManager';
 import {
   formatRemainingTime,
   getFirstAllowedAdminTab,
@@ -290,6 +291,7 @@ interface IndividualRoiOverrideProps {
 }
 
 function IndividualRoiOverride({ userValue, onSaveOverride, canEdit = true }: IndividualRoiOverrideProps) {
+  const { isLight } = useTheme();
   const isEnabled = userValue.roi_override_enabled === true;
   const currentOverrideDecimal = typeof userValue.roi_override === 'number' ? userValue.roi_override : 0.005;
   const currentPercentage = currentOverrideDecimal * 100;
@@ -337,26 +339,36 @@ function IndividualRoiOverride({ userValue, onSaveOverride, canEdit = true }: In
   };
 
   return (
-    <div className="p-6 bg-white/5 border border-white/5 rounded-3xl space-y-4 relative overflow-hidden backdrop-blur-xl">
+    <div
+      className={cn(
+        "p-6 rounded-3xl space-y-4 relative overflow-hidden backdrop-blur-xl border",
+        isLight ? "bg-white border-slate-200 shadow-sm" : "bg-white/5 border-white/5"
+      )}
+    >
       <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 blur-2xl rounded-full pointer-events-none" />
       <div>
-        <h4 className="text-[10px] font-black uppercase tracking-widest text-white flex items-center gap-2">
-          <Zap size={12} className="text-blue-400" /> Individual ROI Override
+        <h4 className={cn("text-[10px] font-black uppercase tracking-widest flex items-center gap-2", isLight ? "text-slate-900" : "text-white")}>
+          <Zap size={12} className="text-blue-500" /> Individual ROI Override
         </h4>
-        <p className="text-[8px] text-aura-muted uppercase tracking-widest mt-1">
+        <p className={cn("text-[8px] uppercase tracking-widest mt-1", isLight ? "text-slate-500" : "text-aura-muted")}>
           Override the global bot ROI for this specific user only
         </p>
       </div>
 
       <div className="space-y-4 pt-2">
-        <div className="flex justify-between items-center bg-white/[0.01] border border-white/5 p-3 rounded-xl">
-          <span className="text-[10px] font-bold text-white/80 uppercase">Enable Override</span>
+        <div
+          className={cn(
+            "flex justify-between items-center p-3 rounded-xl border",
+            isLight ? "bg-slate-50 border-slate-200" : "bg-white/[0.01] border-white/5"
+          )}
+        >
+          <span className={cn("text-[10px] font-bold uppercase", isLight ? "text-slate-800" : "text-white/80")}>Enable Override</span>
           <button
             type="button"
             onClick={() => setEnabled(!enabled)}
             className={cn(
               "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none",
-              enabled ? "bg-blue-500" : "bg-white/10"
+              enabled ? "bg-blue-500" : isLight ? "bg-slate-300" : "bg-white/10"
             )}
           >
             <span
@@ -370,9 +382,14 @@ function IndividualRoiOverride({ userValue, onSaveOverride, canEdit = true }: In
 
         {enabled && (
           <div className="space-y-3">
-            <div className="flex justify-between items-center text-[10px] text-aura-muted">
+            <div className={cn("flex justify-between items-center text-[10px]", isLight ? "text-slate-600" : "text-aura-muted")}>
               <span>Override ROI Value</span>
-              <span className="font-mono text-white font-black bg-white/5 px-2 py-0.5 rounded text-xs">
+              <span
+                className={cn(
+                  "font-mono font-black px-2 py-0.5 rounded text-xs",
+                  isLight ? "text-slate-900 bg-slate-100 border border-slate-200" : "text-white bg-white/5"
+                )}
+              >
                 {numericVal.toFixed(2)}%
               </span>
             </div>
@@ -384,7 +401,7 @@ function IndividualRoiOverride({ userValue, onSaveOverride, canEdit = true }: In
               step="0.01"
               value={numericVal}
               onChange={handleSliderChange}
-              className="w-full accent-blue-500 bg-white/10 h-1 rounded-lg cursor-pointer"
+              className={cn("w-full accent-blue-500 h-1 rounded-lg cursor-pointer", isLight ? "bg-slate-200" : "bg-white/10")}
             />
 
             <div className="relative">
@@ -393,9 +410,12 @@ function IndividualRoiOverride({ userValue, onSaveOverride, canEdit = true }: In
                 value={val}
                 onChange={handleTextChange}
                 onBlur={handleBlur}
-                className="w-full bg-white/[0.02] border border-white/10 rounded-xl py-3 px-3 text-xs font-black transition-all outline-none text-white focus:border-blue-500/50 text-right pr-8"
+                className={cn(
+                  "w-full rounded-xl py-3 px-3 text-xs font-black transition-all outline-none focus:border-blue-500/50 text-right pr-8 border",
+                  isLight ? "bg-white border-slate-300 text-slate-900" : "bg-white/[0.02] border-white/10 text-white"
+                )}
               />
-              <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-black text-aura-muted">%</span>
+              <span className={cn("absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-black", isLight ? "text-slate-500" : "text-aura-muted")}>%</span>
             </div>
           </div>
         )}
@@ -403,7 +423,7 @@ function IndividualRoiOverride({ userValue, onSaveOverride, canEdit = true }: In
         <button
           onClick={handleSaveClick}
           disabled={isSaving || !canEdit}
-          className="w-full py-3 bg-primary hover:bg-primary/90 text-white font-black uppercase tracking-widest text-[9px] rounded-xl disabled:opacity-30 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:shadow-primary/10"
+          className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black uppercase tracking-widest text-[9px] rounded-xl disabled:opacity-40 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:shadow-emerald-500/15"
         >
           {isSaving ? (
             <>
@@ -430,6 +450,7 @@ interface AdminROIEngineCardProps {
 }
 
 function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride, globalRoiConfig, canEdit = true }: AdminROIEngineCardProps) {
+  const { isLight } = useTheme();
   const activeCount = userInvestments.length;
   const lastValidRoiRef = React.useRef<number>(0);
 
@@ -558,7 +579,14 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
   return (
     <>
       {/* Compact Collapsible Card */}
-      <div className="p-5 bg-white/[0.02] border border-white/5 rounded-3xl space-y-4 hover:border-aura-lime/20 hover:bg-white/[0.03] transition-all relative overflow-hidden flex flex-col justify-between">
+      <div
+        className={cn(
+          "p-5 rounded-3xl space-y-4 transition-all relative overflow-hidden flex flex-col justify-between border",
+          isLight
+            ? "bg-white border-slate-200 hover:border-emerald-400/60 shadow-sm"
+            : "bg-white/[0.02] border-white/5 hover:border-aura-lime/20 hover:bg-white/[0.03]"
+        )}
+      >
         <div className="absolute top-0 right-0 w-24 h-24 bg-aura-lime/5 blur-2xl rounded-full pointer-events-none" />
 
         <div className="space-y-3">
@@ -568,22 +596,27 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
                 <Zap size={14} className="animate-pulse" />
               </div>
               <div className="min-w-0">
-                <h4 className="text-xs font-black uppercase text-white truncate max-w-[150px]">{userValue.name}</h4>
-                <span className="text-[8px] text-aura-lime font-black uppercase tracking-wider block">
+                <h4 className={cn("text-xs font-black uppercase truncate max-w-[150px]", isLight ? "text-slate-900" : "text-white")}>{userValue.name}</h4>
+                <span className={cn("text-[8px] font-black uppercase tracking-wider block", isLight ? "text-emerald-600" : "text-aura-lime")}>
                   {activeCount} active node{activeCount > 1 ? 's' : ''} • {userValue.email}
                 </span>
               </div>
             </div>
             <div className="text-left sm:text-right">
-              <p className="text-[8px] text-aura-muted font-bold uppercase tracking-widest">Time Remaining</p>
-              <p className="text-xs font-black font-mono text-white mt-0.5">{timeLeft}</p>
+              <p className={cn("text-[8px] font-bold uppercase tracking-widest", isLight ? "text-slate-500" : "text-aura-muted")}>Time Remaining</p>
+              <p className={cn("text-xs font-black font-mono mt-0.5", isLight ? "text-slate-900" : "text-white")}>{timeLeft}</p>
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[9px] font-bold text-white bg-white/[0.01] px-3 py-1.5 rounded-xl border border-white/5">
+          <div
+            className={cn(
+              "flex items-center justify-between text-[9px] font-bold px-3 py-1.5 rounded-xl border",
+              isLight ? "bg-slate-50 border-slate-200 text-slate-900" : "text-white bg-white/[0.01] border-white/5"
+            )}
+          >
             <div className="flex items-center gap-1">
-              <span className="text-aura-muted uppercase text-[8px] font-black">Bot:</span>
-              <span className="text-white uppercase font-black">
+              <span className={cn("uppercase text-[8px] font-black", isLight ? "text-slate-500" : "text-aura-muted")}>Bot:</span>
+              <span className={cn("uppercase font-black", isLight ? "text-slate-900" : "text-white")}>
                 {(() => {
                   const activeBot = userValue?.active_robot || "Free AI Bot";
                   return activeBot.startsWith('AI ') ? `AI Bot ${activeBot.slice(3)}` : activeBot;
@@ -591,20 +624,25 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
               </span>
             </div>
             <div className="flex items-center gap-1">
-              <span className="text-aura-muted uppercase text-[8px] font-black">Est:</span>
-              <span className="text-emerald-400 font-black">{formatCurrency(yieldSum)} / Day</span>
+              <span className={cn("uppercase text-[8px] font-black", isLight ? "text-slate-500" : "text-aura-muted")}>Est:</span>
+              <span className={cn("font-black", isLight ? "text-emerald-600" : "text-emerald-400")}>{formatCurrency(yieldSum)} / Day</span>
             </div>
           </div>
 
-          <div className="space-y-1.5 bg-white/[0.01] p-3 rounded-xl border border-white/5">
-            <div className="flex justify-between items-center text-[9px] font-bold text-white">
-              <span className="text-emerald-400 font-black">{formatCurrency(liveEarnings)} / {formatCurrency(yieldSum)} Day</span>
-              <span className="font-mono text-aura-muted">({progress.toFixed(1)}%)</span>
+          <div
+            className={cn(
+              "space-y-1.5 p-3 rounded-xl border",
+              isLight ? "bg-slate-50 border-slate-200" : "bg-white/[0.01] border-white/5"
+            )}
+          >
+            <div className={cn("flex justify-between items-center text-[9px] font-bold", isLight ? "text-slate-800" : "text-white")}>
+              <span className={cn("font-black", isLight ? "text-emerald-600" : "text-emerald-400")}>{formatCurrency(liveEarnings)} / {formatCurrency(yieldSum)} Day</span>
+              <span className={cn("font-mono", isLight ? "text-slate-500" : "text-aura-muted")}>({progress.toFixed(1)}%)</span>
             </div>
-            <div className="h-1 bg-white/5 rounded-full overflow-hidden">
+            <div className={cn("h-1.5 rounded-full overflow-hidden", isLight ? "bg-slate-200" : "bg-white/5")}>
               <div 
                 style={{ width: `${progress}%` }}
-                className="h-full bg-gradient-to-r from-emerald-400 to-green-500 rounded-full"
+                className="h-full bg-gradient-to-r from-emerald-500 to-green-600 rounded-full"
               />
             </div>
           </div>
@@ -612,7 +650,12 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
 
         <button
           onClick={() => setIsOpen(true)}
-          className="w-full py-2 bg-white/5 hover:bg-aura-lime hover:text-aura-black border border-white/10 hover:border-aura-lime text-[9px] font-black uppercase tracking-widest text-white transition-all duration-300 rounded-2xl shadow-lg flex items-center justify-center gap-1.5"
+          className={cn(
+            "w-full py-2.5 text-[9px] font-black uppercase tracking-widest transition-all duration-300 rounded-2xl border flex items-center justify-center gap-1.5 cursor-pointer",
+            isLight
+              ? "bg-slate-100 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 border-slate-200 text-slate-800 shadow-sm"
+              : "bg-white/5 hover:bg-aura-lime hover:text-aura-black border-white/10 hover:border-aura-lime text-white shadow-lg"
+          )}
         >
           <Sliders size={12} />
           <span>View Details & Override</span>
@@ -623,7 +666,10 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
       <AnimatePresence>
         {isOpen && (
           <div 
-            className="fixed inset-0 bg-[#020202]/90 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto"
+            className={cn(
+              "fixed inset-0 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto",
+              isLight ? "bg-slate-900/55" : "bg-[#020202]/90"
+            )}
             onClick={() => setIsOpen(false)}
           >
             <motion.div 
@@ -631,92 +677,137 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
               transition={{ type: "spring", duration: 0.5 }}
-              className="bg-[#0c0c0e] border border-white/10 rounded-[40px] w-full max-w-2xl p-6 sm:p-8 space-y-6 relative my-8 overflow-hidden text-left shadow-2xl"
+              style={{
+                backgroundColor: isLight ? '#ffffff' : '#0c0c0e',
+                color: isLight ? '#0f172a' : '#ffffff',
+              }}
+              className={cn(
+                "rounded-[32px] sm:rounded-[40px] w-full max-w-2xl p-6 sm:p-8 space-y-6 relative my-8 overflow-hidden text-left border transition-colors",
+                isLight
+                  ? "border-slate-200 shadow-[0_24px_70px_-15px_rgba(15,23,42,0.28)]"
+                  : "border-white/10 shadow-2xl"
+              )}
               onClick={(e) => e.stopPropagation()}
             >
               {/* Close Button */}
               <button 
                 onClick={() => setIsOpen(false)}
-                className="absolute top-6 right-6 p-2 text-aura-muted hover:text-white hover:bg-white/5 rounded-full transition-all border border-white/5"
+                aria-label="Close ROI details modal"
+                className={cn(
+                  "absolute top-6 right-6 p-2 rounded-full transition-all border cursor-pointer",
+                  isLight
+                    ? "text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border-slate-200"
+                    : "text-aura-muted hover:text-white hover:bg-white/5 border-white/5"
+                )}
               >
                 <X size={20} />
               </button>
 
               {/* Header */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-3">
-                  <span className="text-[10px] font-black uppercase tracking-widest px-3 py-1 bg-aura-lime/10 text-aura-lime rounded-full border border-aura-lime/20">
+              <div className="space-y-2 pr-10">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span
+                    className={cn(
+                      "text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full border",
+                      isLight
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-aura-lime/10 text-aura-lime border-aura-lime/20"
+                    )}
+                  >
                     Individual ROI Override Protocol
                   </span>
-                  <span className="text-[10px] font-mono text-aura-muted">
+                  <span className={cn("text-[10px] font-mono", isLight ? "text-slate-500" : "text-aura-muted")}>
                     ID: {userValue.id?.substring(0, 16)}...
                   </span>
                 </div>
-                <h3 className="text-xl font-black uppercase tracking-tight text-white flex items-center gap-2">
-                  <Sliders className="text-aura-lime" size={20} />
+                <h3 className={cn("text-xl font-black uppercase tracking-tight flex items-center gap-2", isLight ? "text-slate-900" : "text-white")}>
+                  <Sliders className={isLight ? "text-emerald-600" : "text-aura-lime"} size={20} />
                   <span>{userValue.name}</span>
                 </h3>
-                <p className="text-xs text-aura-muted uppercase tracking-wider font-bold">
+                <p className={cn("text-xs uppercase tracking-wider font-bold", isLight ? "text-slate-600" : "text-aura-muted")}>
                   Active node management for {userValue.email}
                 </p>
               </div>
 
               {/* Node Status Summary */}
-              <div className="p-5 bg-white/[0.02] border border-white/5 rounded-3xl space-y-4">
+              <div
+                className={cn(
+                  "p-5 rounded-3xl space-y-4 border",
+                  isLight ? "bg-slate-50 border-slate-200" : "bg-white/[0.02] border-white/5"
+                )}
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <span className="text-[8px] text-aura-lime font-black uppercase tracking-wider block">
+                    <span className={cn("text-[8px] font-black uppercase tracking-wider block", isLight ? "text-emerald-700" : "text-aura-lime")}>
                       Node Network Lifecycle
                     </span>
-                    <span className="text-xs font-black text-white uppercase mt-1 block">
+                    <span className={cn("text-xs font-black uppercase mt-1 block", isLight ? "text-slate-900" : "text-white")}>
                       {activeCount} active node{activeCount > 1 ? 's' : ''} configured
                     </span>
                   </div>
                   <div className="text-left sm:text-right">
-                    <p className="text-[8px] text-aura-muted font-bold uppercase tracking-widest">Time Remaining</p>
-                    <p className="text-xs font-black font-mono text-white mt-0.5">{timeLeft}</p>
+                    <p className={cn("text-[8px] font-bold uppercase tracking-widest", isLight ? "text-slate-500" : "text-aura-muted")}>Time Remaining</p>
+                    <p className={cn("text-xs font-black font-mono mt-0.5", isLight ? "text-slate-900" : "text-white")}>{timeLeft}</p>
                   </div>
                 </div>
 
-                <div className="space-y-2 bg-white/[0.01] p-3 rounded-xl border border-white/5">
-                  <div className="flex justify-between items-center text-[9px] font-bold text-white">
-                    <span className="text-emerald-400 font-black">{formatCurrency(liveEarnings)} / {formatCurrency(yieldSum)} Day</span>
-                    <span className="font-mono text-aura-muted">({progress.toFixed(1)}%)</span>
+                <div
+                  className={cn(
+                    "space-y-2 p-3 rounded-xl border",
+                    isLight ? "bg-white border-slate-200" : "bg-white/[0.01] border-white/5"
+                  )}
+                >
+                  <div className={cn("flex justify-between items-center text-[9px] font-bold", isLight ? "text-slate-800" : "text-white")}>
+                    <span className={cn("font-black", isLight ? "text-emerald-600" : "text-emerald-400")}>{formatCurrency(liveEarnings)} / {formatCurrency(yieldSum)} Day</span>
+                    <span className={cn("font-mono", isLight ? "text-slate-500" : "text-aura-muted")}>({progress.toFixed(1)}%)</span>
                   </div>
-                  <div className="h-1 bg-white/5 rounded-full overflow-hidden">
+                  <div className={cn("h-1.5 rounded-full overflow-hidden", isLight ? "bg-slate-200" : "bg-white/5")}>
                     <div 
                       style={{ width: `${progress}%` }}
-                      className="h-full bg-gradient-to-r from-emerald-400 to-green-500 rounded-full"
+                      className="h-full bg-gradient-to-r from-emerald-500 to-green-600 rounded-full"
                     />
                   </div>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
                   {userInvestments.map(inv => (
-                    <div key={inv.id} className="text-[8px] font-bold uppercase px-2.5 py-1 bg-white/5 text-gray-300 border border-white/5 rounded-lg">
-                      {inv.plan_name}: <span className="text-white font-black">{formatCurrency(inv.amount)}</span>
+                    <div
+                      key={inv.id}
+                      className={cn(
+                        "text-[9px] font-bold uppercase px-2.5 py-1 rounded-lg border",
+                        isLight
+                          ? "bg-white text-slate-700 border-slate-200"
+                          : "bg-white/5 text-gray-300 border-white/5"
+                      )}
+                    >
+                      {inv.plan_name}: <span className={cn("font-black", isLight ? "text-slate-900" : "text-white")}>{formatCurrency(inv.amount)}</span>
                     </div>
                   ))}
                 </div>
               </div>
 
               {/* Individual ROI Override Panel */}
-              <div className="pt-4 border-t border-white/5 space-y-4">
-                <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aura-muted">
-                  <Sliders size={12} className="text-aura-lime" />
+              <div className={cn("pt-4 border-t space-y-4", isLight ? "border-slate-200" : "border-white/5")}>
+                <div className={cn("flex items-center gap-2 text-[10px] font-black uppercase tracking-widest", isLight ? "text-slate-600" : "text-aura-muted")}>
+                  <Sliders size={12} className={isLight ? "text-emerald-600" : "text-aura-lime"} />
                   <span>Individual ROI Settings</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 bg-white/[0.01] p-3 rounded-2xl border border-white/5">
+                <div
+                  className={cn(
+                    "grid grid-cols-2 gap-3 p-3.5 rounded-2xl border",
+                    isLight ? "bg-slate-50 border-slate-200" : "bg-white/[0.01] border-white/5"
+                  )}
+                >
                   <div>
-                    <span className="text-[8px] text-aura-muted font-bold uppercase tracking-wider block">Current Effective ROI</span>
-                    <span className="text-sm font-black text-aura-lime mt-1 block">
+                    <span className={cn("text-[8px] font-bold uppercase tracking-wider block", isLight ? "text-slate-500" : "text-aura-muted")}>Current Effective ROI</span>
+                    <span className={cn("text-sm font-black mt-1 block", isLight ? "text-emerald-600" : "text-aura-lime")}>
                       {(getEffectiveRoiRate(userValue, userInvestments[0]?.amount || 0, plans, globalRoiConfig) * 100).toFixed(2)}%
                     </span>
                   </div>
                   <div>
-                    <span className="text-[8px] text-aura-muted font-bold uppercase tracking-wider block">Active AI Bot</span>
-                    <span className="text-sm font-black text-white mt-1 block">
+                    <span className={cn("text-[8px] font-bold uppercase tracking-wider block", isLight ? "text-slate-500" : "text-aura-muted")}>Active AI Bot</span>
+                    <span className={cn("text-sm font-black mt-1 block", isLight ? "text-slate-900" : "text-white")}>
                       {(() => {
                         const activeBot = userValue?.active_robot || "Free AI Bot";
                         return activeBot.startsWith('AI ') ? `AI Bot ${activeBot.slice(3)}` : activeBot;
@@ -725,10 +816,15 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between bg-white/[0.01] p-4 rounded-2xl border border-white/5">
+                <div
+                  className={cn(
+                    "flex items-center justify-between p-4 rounded-2xl border",
+                    isLight ? "bg-slate-50 border-slate-200" : "bg-white/[0.01] border-white/5"
+                  )}
+                >
                   <div className="space-y-0.5">
-                    <span className="text-[9px] text-white font-black uppercase tracking-wider block">Use Global ROI</span>
-                    <span className="text-[8px] text-aura-muted font-semibold block">
+                    <span className={cn("text-[9px] font-black uppercase tracking-wider block", isLight ? "text-slate-900" : "text-white")}>Use Global ROI</span>
+                    <span className={cn("text-[8px] font-semibold block", isLight ? "text-slate-600" : "text-aura-muted")}>
                       {useGlobal ? "Using Global AI Bot ROI" : "Using Custom Individual ROI"}
                     </span>
                   </div>
@@ -737,7 +833,7 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
                     onClick={() => setUseGlobal(!useGlobal)}
                     className={cn(
                       "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none",
-                      useGlobal ? "bg-aura-lime" : "bg-white/10"
+                      useGlobal ? "bg-aura-lime" : isLight ? "bg-slate-300" : "bg-white/10"
                     )}
                   >
                     <span
@@ -750,19 +846,27 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
                 </div>
 
                 {/* Override controls */}
-                <div className={cn("space-y-3 transition-all duration-300", useGlobal ? "opacity-40 pointer-events-none" : "opacity-100")}>
+                <div className={cn("space-y-3 transition-all duration-300", useGlobal ? "opacity-45 pointer-events-none" : "opacity-100")}>
                   <div className="flex justify-between items-center">
-                    <span className="text-[9px] text-white font-black uppercase tracking-wider">Override ROI (%)</span>
-                    <div className="flex items-center gap-1.5 bg-white/5 px-2 py-1 rounded-lg border border-white/5 w-20">
+                    <span className={cn("text-[9px] font-black uppercase tracking-wider", isLight ? "text-slate-800" : "text-white")}>Override ROI (%)</span>
+                    <div
+                      className={cn(
+                        "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border w-24",
+                        isLight ? "bg-white border-slate-300" : "bg-white/5 border-white/5"
+                      )}
+                    >
                       <input
                         type="text"
                         disabled={useGlobal}
                         value={overridePct}
                         onChange={handleTextChange}
                         onBlur={handleBlur}
-                        className="w-full bg-transparent text-right font-mono text-xs font-black text-white focus:outline-none"
+                        className={cn(
+                          "w-full bg-transparent text-right font-mono text-xs font-black focus:outline-none",
+                          isLight ? "text-slate-900" : "text-white"
+                        )}
                       />
-                      <span className="text-[10px] text-aura-muted font-bold">%</span>
+                      <span className={cn("text-[10px] font-bold", isLight ? "text-slate-500" : "text-aura-muted")}>%</span>
                     </div>
                   </div>
 
@@ -775,9 +879,12 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
                       disabled={useGlobal}
                       value={useGlobal ? "0.00" : overridePct}
                       onChange={handleSliderChange}
-                      className="w-full h-1 bg-white/10 rounded-lg appearance-none cursor-pointer accent-aura-lime focus:outline-none"
+                      className={cn(
+                        "w-full h-1.5 rounded-lg appearance-none cursor-pointer focus:outline-none",
+                        isLight ? "bg-slate-200 accent-emerald-600" : "bg-white/10 accent-aura-lime"
+                      )}
                     />
-                    <div className="flex justify-between text-[8px] font-bold text-aura-muted uppercase tracking-wider">
+                    <div className={cn("flex justify-between text-[8px] font-bold uppercase tracking-wider", isLight ? "text-slate-500" : "text-aura-muted")}>
                       <span>0.00%</span>
                       <span>1.25%</span>
                       <span>2.50%</span>
@@ -790,15 +897,19 @@ function AdminROIEngineCard({ userValue, userInvestments, plans, onSaveOverride,
                   onClick={handleSaveClick}
                   disabled={isSaving || !canEdit}
                   className={cn(
-                    "w-full py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all duration-300 flex items-center justify-center gap-2 border",
+                    "w-full py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all duration-300 flex items-center justify-center gap-2 border cursor-pointer",
                     isSaving || !canEdit
-                      ? "bg-white/5 border-white/5 text-aura-muted cursor-not-allowed opacity-50"
-                      : "bg-white/5 hover:bg-aura-lime hover:text-aura-black hover:border-aura-lime border-white/10 text-white shadow-lg"
+                      ? isLight
+                        ? "bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed"
+                        : "bg-white/5 border-white/5 text-aura-muted cursor-not-allowed opacity-50"
+                      : isLight
+                        ? "bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white shadow-md"
+                        : "bg-white/5 hover:bg-aura-lime hover:text-aura-black hover:border-aura-lime border-white/10 text-white shadow-lg"
                   )}
                 >
                   {isSaving ? (
                     <>
-                      <div className="w-3 h-3 border-2 border-aura-lime border-t-transparent rounded-full animate-spin" />
+                      <div className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
                       <span>Saving Changes...</span>
                     </>
                   ) : (
@@ -947,27 +1058,6 @@ export default function CipherAdmin() {
   // Adverts System State
   const [adverts, setAdverts] = useState<any[]>([]);
   const [isAdvertsLoading, setIsAdvertsLoading] = useState(true);
-
-  // Advert Creation / Editing Form States
-  const [editingAdvertId, setEditingAdvertId] = useState<string | null>(null);
-  const [advImageUrl, setAdvImageUrl] = useState("");
-  const [advTitle, setAdvTitle] = useState("");
-  const [advMessage, setAdvMessage] = useState("");
-  const [advCtaText, setAdvCtaText] = useState("");
-  const [advRedirectLink, setAdvRedirectLink] = useState("");
-  const [advStyleTemplate, setAdvStyleTemplate] = useState("glass");
-  const [advPopupType, setAdvPopupType] = useState("center");
-  const [advSize, setAdvSize] = useState("medium");
-  const [advWidth, setAdvWidth] = useState("");
-  const [advHeight, setAdvHeight] = useState("");
-  const [advPosition, setAdvPosition] = useState("center");
-  const [advSchedulingType, setAdvSchedulingType] = useState("every-refresh");
-  const [advIntervalMinutes, setAdvIntervalMinutes] = useState(30);
-  const [advStartDate, setAdvStartDate] = useState("");
-  const [advEndDate, setAdvEndDate] = useState("");
-  const [advPageTargetingType, setAdvPageTargetingType] = useState("all");
-  const [advCustomPath, setAdvCustomPath] = useState("");
-  const [advIsActive, setAdvIsActive] = useState(true);
 
   // Admin Security Logic
   useEffect(() => {
@@ -1281,6 +1371,10 @@ export default function CipherAdmin() {
           u.country_code?.toLowerCase().includes(term) ||
           u.countryCode?.toLowerCase().includes(term) ||
           u.public_id?.toLowerCase().includes(term) ||
+          u.public_id_lower?.includes(term) ||
+          u.legacy_public_id?.toLowerCase().includes(term) ||
+          (Array.isArray(u.legacy_public_ids) &&
+            u.legacy_public_ids.some((lid: any) => String(lid || '').toLowerCase().includes(term))) ||
           u.referral_code?.toLowerCase().includes(term) ||
           u.uid?.toLowerCase().includes(term) ||
           u.id?.toLowerCase().includes(term);
@@ -2778,142 +2872,6 @@ export default function CipherAdmin() {
       console.error("WALLET STATUS UPDATE ERROR:", error);
       toast.error("Failed to update wallet upgrade payment status");
     }
-  };
-
-  // --- ADVERTS OPERATIONS ---
-  const handleSaveAdvert = async () => {
-    if (editingAdvertId ? !canAct('cadverts', 'edit') : !canAct('cadverts', 'create')) {
-      toast.error("Permission denied for saving adverts.");
-      return;
-    }
-    if (!advTitle.trim() || !advMessage.trim()) {
-      toast.error("Title and Message are required");
-      return;
-    }
-
-    try {
-      const advertId = editingAdvertId || 'adv_' + Date.now().toString(36);
-      const newAdv = {
-        id: advertId,
-        imageUrl: advImageUrl || "",
-        title: advTitle,
-        message: advMessage,
-        ctaText: advCtaText || "OK",
-        redirectLink: advRedirectLink || "",
-        styleTemplate: advStyleTemplate,
-        popupType: advPopupType,
-        size: advSize,
-        width: advWidth || "",
-        height: advHeight || "",
-        position: advPosition,
-        active: advIsActive,
-        scheduling: {
-          type: advSchedulingType,
-          intervalMinutes: Number(advIntervalMinutes) || 30,
-          startDate: advStartDate || "",
-          endDate: advEndDate || "",
-        },
-        pageTargeting: {
-          type: advPageTargetingType,
-          customPath: advCustomPath || "",
-        }
-      };
-
-      let updatedAdvertsList = [...adverts];
-      if (editingAdvertId) {
-        updatedAdvertsList = updatedAdvertsList.map(a => a.id === editingAdvertId ? newAdv : a);
-      } else {
-        updatedAdvertsList.push(newAdv);
-      }
-
-      const docRef = doc(db, 'settings', 'adverts');
-      await setDoc(docRef, { adverts: updatedAdvertsList }, { merge: true });
-
-      toast.success(editingAdvertId ? "Advert updated successfully!" : "Advert published successfully!");
-      handleResetAdvertForm();
-    } catch (err: any) {
-      console.error("ADVERT SAVE ERROR:", err);
-      toast.error("Failed to save advert: " + err.message);
-    }
-  };
-
-  const handleEditAdvert = (adv: any) => {
-    setEditingAdvertId(adv.id);
-    setAdvImageUrl(adv.imageUrl || "");
-    setAdvTitle(adv.title || "");
-    setAdvMessage(adv.message || "");
-    setAdvCtaText(adv.ctaText || "Continue");
-    setAdvRedirectLink(adv.redirectLink || "");
-    setAdvStyleTemplate(adv.styleTemplate || "glass");
-    setAdvPopupType(adv.popupType || "center");
-    setAdvSize(adv.size || "medium");
-    setAdvWidth(adv.width || "");
-    setAdvHeight(adv.height || "");
-    setAdvPosition(adv.position || "center");
-    setAdvSchedulingType(adv.scheduling?.type || "every-refresh");
-    setAdvIntervalMinutes(adv.scheduling?.intervalMinutes || 30);
-    setAdvStartDate(adv.scheduling?.startDate || "");
-    setAdvEndDate(adv.scheduling?.endDate || "");
-    setAdvPageTargetingType(adv.pageTargeting?.type || "all");
-    setAdvCustomPath(adv.pageTargeting?.customPath || "");
-    setAdvIsActive(adv.active !== false);
-  };
-
-  const handleDeleteAdvert = async (id: string) => {
-    if (!canAct('cadverts', 'delete')) {
-      toast.error("Permission denied for deleting adverts.");
-      return;
-    }
-    if (!window.confirm("Are you sure you want to delete this advertisement?")) return;
-
-    try {
-      const updatedAdvertsList = adverts.filter(a => a.id !== id);
-      const docRef = doc(db, 'settings', 'adverts');
-      await setDoc(docRef, { adverts: updatedAdvertsList }, { merge: true });
-      toast.success("Advert deleted successfully");
-      if (editingAdvertId === id) handleResetAdvertForm();
-    } catch (err: any) {
-      console.error("ADVERT DELETE ERROR:", err);
-      toast.error("Failed to delete advert: " + err.message);
-    }
-  };
-
-  const handleToggleAdvertStatus = async (id: string, currentStatus: boolean) => {
-    if (!canAct('cadverts', 'manage') && !canAct('cadverts', 'edit')) {
-      toast.error("Permission denied for toggling advert status.");
-      return;
-    }
-    try {
-      const updatedAdvertsList = adverts.map(a => a.id === id ? { ...a, active: !currentStatus } : a);
-      const docRef = doc(db, 'settings', 'adverts');
-      await setDoc(docRef, { adverts: updatedAdvertsList }, { merge: true });
-      toast.success(currentStatus ? "Advert paused" : "Advert activated");
-    } catch (err: any) {
-      console.error("ADVERT TOGGLE ERROR:", err);
-      toast.error("Failed to toggle status: " + err.message);
-    }
-  };
-
-  const handleResetAdvertForm = () => {
-    setEditingAdvertId(null);
-    setAdvImageUrl("");
-    setAdvTitle("");
-    setAdvMessage("");
-    setAdvCtaText("");
-    setAdvRedirectLink("");
-    setAdvStyleTemplate("glass");
-    setAdvPopupType("center");
-    setAdvSize("medium");
-    setAdvWidth("");
-    setAdvHeight("");
-    setAdvPosition("center");
-    setAdvSchedulingType("every-refresh");
-    setAdvIntervalMinutes(30);
-    setAdvStartDate("");
-    setAdvEndDate("");
-    setAdvPageTargetingType("all");
-    setAdvCustomPath("");
-    setAdvIsActive(true);
   };
 
   useEffect(() => {
@@ -5884,554 +5842,11 @@ export default function CipherAdmin() {
         )}
 
         {activeTab === 'cadverts' && (
-          <div className="space-y-12">
-            {/* Header / Intro */}
-            <div className="p-8 bg-white/5 border border-white/5 rounded-[40px] flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 bg-aura-lime/10 text-aura-lime rounded-full border border-aura-lime/20">
-                  Adverts Protocol v1.4
-                </span>
-                <h2 className="text-3xl font-black font-serif italic mt-2">Marketing & Bulletin Dispatcher</h2>
-                <p className="text-xs text-aura-muted font-bold uppercase tracking-wider mt-1">Configure and target high-yield premium pop-ups throughout user feeds globally</p>
-              </div>
-              {canAct('cadverts', 'create') && (
-              <button
-                onClick={handleResetAdvertForm}
-                className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl text-xs uppercase font-black tracking-widest border border-white/5 transition-all inline-flex items-center gap-2 active:scale-95"
-              >
-                <Plus size={14} />
-                Create New Advert
-              </button>
-              )}
-            </div>
-
-            {/* Core Section: Split Form + Live Preview */}
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-10">
-              {/* Creator Form */}
-              <div className="p-8 bg-white/5 border border-white/5 rounded-[40px] space-y-8">
-                <div className="flex items-center gap-3 border-b border-white/5 pb-4">
-                  <Megaphone className="text-aura-lime" size={20} />
-                  <h3 className="text-base font-black uppercase tracking-wider text-white">
-                    {editingAdvertId ? `Edit Advert (ID: ${editingAdvertId})` : "Create New Campaign"}
-                  </h3>
-                </div>
-
-                <div className="space-y-6">
-                  {/* Title & Message */}
-                  <div className="grid grid-cols-1 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Advert Title</label>
-                      <input
-                        type="text"
-                        value={advTitle}
-                        onChange={(e) => setAdvTitle(e.target.value)}
-                        placeholder="e.g. Exclusive High-Yield Event"
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-sm font-bold outline-none focus:border-aura-lime transition-all text-white"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Message / Content Body</label>
-                      <textarea
-                        value={advMessage}
-                        onChange={(e) => setAdvMessage(e.target.value)}
-                        placeholder="Detail the event advantages, requirements, and timing limits here..."
-                        rows={4}
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-semibold outline-none focus:border-aura-lime transition-all text-white leading-relaxed resize-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Image & CTA Link */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Advert Image URL</label>
-                      <input
-                        type="text"
-                        value={advImageUrl}
-                        onChange={(e) => setAdvImageUrl(e.target.value)}
-                        placeholder="https://i.imgur.com/example.png"
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-semibold outline-none focus:border-aura-lime transition-all text-white"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Redirect Link / Destination URL</label>
-                      <input
-                        type="text"
-                        value={advRedirectLink}
-                        onChange={(e) => setAdvRedirectLink(e.target.value)}
-                        placeholder="/invest?plan=gold"
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-semibold outline-none focus:border-aura-lime transition-all text-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Button CTA text & Style Template */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">CTA Button Text</label>
-                      <input
-                        type="text"
-                        value={advCtaText}
-                        onChange={(e) => setAdvCtaText(e.target.value)}
-                        placeholder="Claim Bonus Now"
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Advert Style Template</label>
-                      <select
-                        value={advStyleTemplate}
-                        onChange={(e) => setAdvStyleTemplate(e.target.value)}
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white cursor-pointer"
-                      >
-                        <option value="glass">Glassmorphism Default</option>
-                        <option value="neon">Neon Cyber (High Contrast)</option>
-                        <option value="minimal">Minimal Stark Slate</option>
-                        <option value="brutalist">Mono Brutalist Craft</option>
-                        <option value="warm">Amber Aurora Gold</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* DISPLAY TYPE & SIZE */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Popup / Display Type</label>
-                      <select
-                        value={advPopupType}
-                        onChange={(e) => setAdvPopupType(e.target.value)}
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white cursor-pointer"
-                      >
-                        <option value="center">Center Pop-up</option>
-                        <option value="floating-corner">Floating Corner Card</option>
-                        <option value="bottom-slide">Bottom Slide Toast</option>
-                        <option value="top-banner">Top Header Banner</option>
-                        <option value="side-floating">Side Floating Badge</option>
-                        <option value="mini-notification">Mini Notification toast</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Scale / Size Category</label>
-                      <select
-                        value={advSize}
-                        onChange={(e) => setAdvSize(e.target.value)}
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white cursor-pointer"
-                      >
-                        <option value="small">Small Compact (Max 360px)</option>
-                        <option value="medium">Medium Standard (Max 480px)</option>
-                        <option value="large">Large Premium (Max 600px)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Position & Height/Width Limits */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">UI Screen Position</label>
-                      <select
-                        value={advPosition}
-                        onChange={(e) => setAdvPosition(e.target.value)}
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white cursor-pointer"
-                      >
-                        <option value="center">Center</option>
-                        <option value="top-left">Top Left</option>
-                        <option value="top-right">Top Right</option>
-                        <option value="bottom-left">Bottom Left</option>
-                        <option value="bottom-right">Bottom Right</option>
-                        <option value="top-center">Top Center</option>
-                        <option value="bottom-center">Bottom Center</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Custom Width (e.g. 400px)</label>
-                      <input
-                        type="text"
-                        value={advWidth}
-                        onChange={(e) => setAdvWidth(e.target.value)}
-                        placeholder="Leave blank for auto"
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-semibold outline-none focus:border-aura-lime transition-all text-white"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-aura-muted ml-2">Custom Height (e.g. 320px)</label>
-                      <input
-                        type="text"
-                        value={advHeight}
-                        onChange={(e) => setAdvHeight(e.target.value)}
-                        placeholder="Leave blank for auto"
-                        className="w-full bg-aura-black border border-white/10 rounded-2xl py-4 px-6 text-xs font-semibold outline-none focus:border-aura-lime transition-all text-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* SCHEDULING OPTIONS */}
-                  <div className="p-5 bg-white/[0.02] border border-white/5 rounded-3xl space-y-4">
-                    <h4 className="text-[10px] font-black uppercase tracking-widest text-white/75 italic">Time Scheduling Rules</h4>
-                    
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="space-y-2">
-                        <label className="text-[8px] font-black uppercase tracking-widest text-aura-muted ml-1">Trigger Frequency</label>
-                        <select
-                          value={advSchedulingType}
-                          onChange={(e) => setAdvSchedulingType(e.target.value)}
-                          className="w-full bg-aura-black border border-white/10 rounded-xl py-3 px-4 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white"
-                        >
-                          <option value="every-refresh">Show Every Refresh</option>
-                          <option value="once-daily">Show Once Daily</option>
-                          <option value="every-login">Show Every Session Login</option>
-                          <option value="custom-interval">Show Recurring Interval</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[8px] font-black uppercase tracking-widest text-aura-muted ml-1">Interval Minutes (if recurring)</label>
-                        <input
-                          type="number"
-                          disabled={advSchedulingType !== 'custom-interval'}
-                          value={advIntervalMinutes}
-                          onChange={(e) => setAdvIntervalMinutes(parseInt(e.target.value) || 30)}
-                          className="w-full bg-aura-black disabled:opacity-40 border border-white/10 rounded-xl py-3 px-4 text-xs font-mono outline-none focus:border-aura-lime transition-all text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="space-y-2">
-                        <label className="text-[8px] font-black uppercase tracking-widest text-aura-muted ml-1">Campaign Start Date</label>
-                        <input
-                          type="datetime-local"
-                          value={advStartDate}
-                          onChange={(e) => setAdvStartDate(e.target.value)}
-                          className="w-full bg-aura-black border border-white/10 rounded-xl py-3 px-4 text-xs font-mono outline-none text-white focus:border-aura-lime"
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[8px] font-black uppercase tracking-widest text-aura-muted ml-1">Campaign End Date</label>
-                        <input
-                          type="datetime-local"
-                          value={advEndDate}
-                          onChange={(e) => setAdvEndDate(e.target.value)}
-                          className="w-full bg-aura-black border border-white/10 rounded-xl py-3 px-4 text-xs font-mono outline-none text-white focus:border-aura-lime"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* TARGET PAGE CODES */}
-                  <div className="p-5 bg-white/[0.02] border border-white/5 rounded-3xl space-y-4">
-                    <h4 className="text-[10px] font-black uppercase tracking-widest text-white/75 italic">Location Node Target</h4>
-                    
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="space-y-2">
-                        <label className="text-[8px] font-black uppercase tracking-widest text-aura-muted ml-1">Active Page Destination</label>
-                        <select
-                          value={advPageTargetingType}
-                          onChange={(e) => setAdvPageTargetingType(e.target.value)}
-                          className="w-full bg-aura-black border border-white/10 rounded-xl py-3 px-4 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white"
-                        >
-                          <option value="all">Entire Application (All Feeds)</option>
-                          <option value="dashboard">Dashboard / Home Panel</option>
-                          <option value="rewards">Rewards & Quests Page</option>
-                          <option value="invest">Investment Terminal</option>
-                          <option value="profile">Profile & Security Panel</option>
-                          <option value="fund">Fund & Withdrawal Gateway</option>
-                          <option value="custom">Custom Specified Router Path</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[8px] font-black uppercase tracking-widest text-aura-muted ml-1">Custom Specified Path (if chosen)</label>
-                        <input
-                          type="text"
-                          disabled={advPageTargetingType !== 'custom'}
-                          value={advCustomPath}
-                          onChange={(e) => setAdvCustomPath(e.target.value)}
-                          placeholder="e.g. /token"
-                          className="w-full bg-aura-black disabled:opacity-40 border border-white/10 rounded-xl py-3 px-4 text-xs font-bold outline-none focus:border-aura-lime transition-all text-white"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Active Toggle & Submission Controls */}
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-white/5">
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        disabled={editingAdvertId ? !canAct('cadverts', 'edit') : !canAct('cadverts', 'create')}
-                        onClick={() => setAdvIsActive(!advIsActive)}
-                        className={cn(
-                          "w-12 h-6 rounded-full p-1 transition-colors duration-300 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed",
-                          advIsActive ? "bg-aura-lime" : "bg-white/10"
-                        )}
-                      >
-                        <div
-                          className={cn(
-                            "w-4 h-4 rounded-full bg-aura-black transition-transform duration-300",
-                            advIsActive ? "translate-x-6" : "translate-x-0"
-                          )}
-                        />
-                      </button>
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white">
-                        {advIsActive ? "Publish Campaign Active" : "Publish Campaign Paused"}
-                      </span>
-                    </div>
-
-                    <div className="flex gap-4 w-full sm:w-auto justify-end">
-                      {editingAdvertId && (
-                        <button
-                          onClick={handleResetAdvertForm}
-                          className="px-6 py-4 bg-white/5 border border-white/10 text-white font-black uppercase tracking-widest text-[9px] rounded-2xl hover:bg-white/10 transition-all cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      {(editingAdvertId ? canAct('cadverts', 'edit') : canAct('cadverts', 'create')) && (
-                      <button
-                        onClick={handleSaveAdvert}
-                        className="px-8 py-4 bg-aura-lime text-aura-black font-black uppercase tracking-widest text-[9px] rounded-2xl hover:scale-[1.02] shadow-lg active:scale-95 transition-all cursor-pointer"
-                      >
-                        {editingAdvertId ? "Update Campaign" : "Publish Campaign"}
-                      </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Real-time Live Preview Panel */}
-              <div className="p-8 bg-white/5 border border-white/5 rounded-[40px] flex flex-col justify-between space-y-8 min-h-[500px]">
-                <div className="flex items-center justify-between border-b border-white/5 pb-4">
-                  <div className="flex items-center gap-3">
-                    <Eye className="text-purple-400" size={18} />
-                    <h3 className="text-base font-black uppercase tracking-wider text-white">Real-time Visual Sandbox</h3>
-                  </div>
-                  <span className="text-[8px] font-black uppercase tracking-widest text-aura-muted px-2 py-1 bg-white/5 rounded">Iframe Emulation</span>
-                </div>
-
-                <div className="flex-1 flex items-center justify-center p-6 bg-[#030406] border border-white/5 rounded-3xl relative overflow-hidden min-h-[350px]">
-                  {/* Background grids */}
-                  <div className="absolute inset-0 bg-[radial-gradient(#ffffff03_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
-
-                  {/* Render simulated pop-up based on style template and positioning preview */}
-                  <div 
-                    style={{ 
-                      width: advWidth || (advSize === 'small' ? '280px' : advSize === 'large' ? '460px' : '380px'),
-                      height: advHeight || 'auto'
-                    }}
-                    className={cn(
-                      "relative rounded-[24px] p-6 text-center overflow-hidden border transition-all duration-300 font-sans shadow-2xl",
-                      // styles
-                      advStyleTemplate === 'glass' && "bg-white/[0.03] backdrop-blur-xl border-white/10 text-white shadow-[0_30px_60px_rgba(0,0,0,0.8)]",
-                      advStyleTemplate === 'neon' && "bg-[#0b031c] border-purple-500 text-purple-100 shadow-[0_0_30px_rgba(168,85,247,0.30)]",
-                      advStyleTemplate === 'minimal' && "bg-[#111215] border-white/15 text-gray-200",
-                      advStyleTemplate === 'brutalist' && "bg-black border-4 border-white text-white font-mono rounded-none",
-                      advStyleTemplate === 'warm' && "bg-gradient-to-tr from-[#130d07] to-[#1a100a] border-amber-600/30 text-amber-50 shadow-[0_30px_50px_rgba(245,158,11,0.05)]",
-                    )}
-                  >
-                    {/* Style Decorator Overlay elements */}
-                    {advStyleTemplate === 'neon' && (
-                      <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent" />
-                    )}
-                    {advStyleTemplate === 'warm' && (
-                      <div className="absolute top-[-30%] left-[-30%] w-[60%] h-[60%] bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-                    )}
-
-                    {/* Badge popup styling helper notification */}
-                    <div className="absolute top-3 left-3 flex items-center gap-1.5 pointer-events-none">
-                      <span className={cn(
-                        "text-[7px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded",
-                        advStyleTemplate === 'brutalist' ? "bg-white text-black font-mono" : "bg-white/10 text-white/40"
-                      )}>
-                        {advPopupType.replace('-', ' ')}
-                      </span>
-                    </div>
-
-                    <div className="space-y-5 mt-4">
-                      {/* Optional Image */}
-                      {advImageUrl && (
-                        <div className={cn("overflow-hidden mx-auto", advStyleTemplate === 'brutalist' ? "border-2 border-white rounded-none w-full h-32" : "rounded-2xl w-full h-32 bg-white/5 border border-white/5")}>
-                          <img 
-                            referrerPolicy="no-referrer"
-                            src={advImageUrl} 
-                            alt="Advert Banner Preview" 
-                            className="w-full h-full object-cover" 
-                          />
-                        </div>
-                      )}
-
-                      <div className="space-y-2">
-                        <h4 className={cn(
-                          "font-serif tracking-tight font-black uppercase italic leading-tight",
-                          advSize === 'small' ? "text-base" : advSize === 'large' ? "text-xl-plus text-xl" : "text-lg",
-                          advStyleTemplate === 'neon' && "text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-cyan-400 not-italic font-sans font-extrabold tracking-wide",
-                          advStyleTemplate === 'brutalist' && "font-mono not-italic tracking-normal text-left"
-                        )}>
-                          {advTitle || "EVENT TITLE PLACEHOLDER"}
-                        </h4>
-                        
-                        {advStyleTemplate === 'brutalist' ? (
-                          <div className="w-full h-0.5 bg-white" />
-                        ) : (
-                          <div className="w-12 h-0.5 bg-gradient-to-r from-transparent via-aura-lime/30 to-transparent mx-auto" />
-                        )}
-
-                        <p className={cn(
-                          "text-xs leading-relaxed opacity-70 px-1",
-                          advStyleTemplate === 'brutalist' && "font-mono text-left opacity-100 text-xs"
-                        )}>
-                          {advMessage || "Provide high-end message text inside the dispatcher form. This emulates standard terminal layouts precisely."}
-                        </p>
-                      </div>
-
-                      <button
-                        className={cn(
-                          "w-full py-3.5 text-[10px] uppercase font-black tracking-widest transition-all",
-                          advStyleTemplate === 'glass' && "bg-white/5 border border-white/10 text-white rounded-xl hover:bg-white/10",
-                          advStyleTemplate === 'neon' && "bg-gradient-to-r from-purple-600 to-cyan-500 text-white rounded-md shadow-lg hover:brightness-110",
-                          advStyleTemplate === 'minimal' && "bg-white/10 text-white rounded-lg hover:bg-white/15",
-                          advStyleTemplate === 'brutalist' && "bg-white text-black border-2 border-white rounded-none hover:bg-black hover:text-white",
-                          advStyleTemplate === 'warm' && "bg-amber-600 text-white rounded-xl hover:bg-amber-500",
-                        )}
-                      >
-                        {advCtaText || "Continue"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Simulated Positioning Indicator */}
-                <div className="p-4 bg-white/[0.02] border border-white/5 rounded-2xl flex items-center justify-between text-[10px] uppercase font-black tracking-wider text-aura-muted">
-                  <div className="flex gap-2">
-                    <span>Positioning:</span>
-                    <span className="text-white font-mono">{advPosition}</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <span>Active Target:</span>
-                    <span className="text-aura-lime">{advPageTargetingType}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* List of Active & Paused Campaigns */}
-            <div className="p-8 bg-white/5 border border-white/5 rounded-[40px] space-y-6">
-              <div className="flex items-center justify-between border-b border-white/5 pb-4">
-                <div className="flex items-center gap-3">
-                  <Megaphone className="text-aura-lime" size={18} />
-                  <h3 className="text-base font-black uppercase tracking-wider text-white">Adverts Campaigns Directory</h3>
-                </div>
-                <div className="text-[8px] font-black uppercase tracking-widest text-aura-muted px-2 py-1 bg-white/5 rounded">
-                  {adverts.length} Active Node(s)
-                </div>
-              </div>
-
-              {isAdvertsLoading ? (
-                <div className="py-12 text-center text-xs font-mono text-aura-muted animate-pulse">
-                  DOWNLOADING DISPATCH NODES...
-                </div>
-              ) : adverts.length === 0 ? (
-                <div className="py-12 text-center text-xs font-bold uppercase tracking-wider text-aura-muted">
-                  No campaigns published. Click "Create New Advert" above to initiate.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr className="border-b border-white/5 text-[8px] font-black uppercase tracking-[0.2em] text-aura-muted">
-                        <th className="pb-4">Preview</th>
-                        <th className="pb-4">Campaign Core</th>
-                        <th className="pb-4">Rendering UI</th>
-                        <th className="pb-4">Schedule Rule</th>
-                        <th className="pb-4">Page Target</th>
-                        <th className="pb-4 text-center">Active Status</th>
-                        <th className="pb-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.02] text-xs">
-                      {adverts.map((v) => (
-                        <tr key={v.id} className="group hover:bg-white/[0.01]">
-                          <td className="py-4">
-                            {v.imageUrl ? (
-                              <img 
-                                referrerPolicy="no-referrer"
-                                src={v.imageUrl} 
-                                alt="" 
-                                className="w-10 h-10 object-cover rounded-lg bg-white/5 border border-white/10" 
-                              />
-                            ) : (
-                              <div className="w-10 h-10 bg-white/5 rounded-lg border border-white/5 flex items-center justify-center">
-                                <ImageIcon size={14} className="opacity-30" />
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-4 pr-4">
-                            <p className="font-bold text-white uppercase">{v.title}</p>
-                            <p className="text-[10px] text-aura-muted line-clamp-1 max-w-[200px]" title={v.message}>{v.message}</p>
-                          </td>
-                          <td className="py-4 font-mono text-[10px]">
-                            <span className="text-purple-400 capitalize">{v.popupType}</span>
-                            <span className="text-neutral-500 mx-1">•</span>
-                            <span className="text-sky-400 capitalize">{v.styleTemplate}</span>
-                          </td>
-                          <td className="py-4 font-mono text-[10px] text-white/80">
-                            <p className="capitalize text-indigo-400">{v.scheduling?.type?.replace('-', ' ')}</p>
-                            {v.scheduling?.type === 'custom-interval' && (
-                              <p className="text-[8px] text-aura-muted">Frequency: {v.scheduling?.intervalMinutes} mins</p>
-                            )}
-                          </td>
-                          <td className="py-4 text-[10px]">
-                            <span className="px-2 py-0.5 bg-white/5 border border-white/5 text-neutral-300 font-mono tracking-wider rounded uppercase">
-                              {v.pageTargeting?.type === 'custom' ? v.pageTargeting?.customPath : v.pageTargeting?.type}
-                            </span>
-                          </td>
-                          <td className="py-4 text-center">
-                            <button
-                              disabled={!canAct('cadverts', 'manage') && !canAct('cadverts', 'edit')}
-                              onClick={() => handleToggleAdvertStatus(v.id, v.active !== false)}
-                              className={cn(
-                                "text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md transition-all border disabled:opacity-60 disabled:cursor-not-allowed",
-                                v.active !== false 
-                                  ? "bg-aura-lime/10 text-aura-lime border-aura-lime/20" 
-                                  : "bg-white/5 text-neutral-400 border-white/10"
-                              )}
-                            >
-                              {v.active !== false ? "Active" : "Paused"}
-                            </button>
-                          </td>
-                          <td className="py-4 text-right space-x-2">
-                            {canAct('cadverts', 'edit') && (
-                            <button
-                              onClick={() => handleEditAdvert(v)}
-                              className="p-1 px-2.5 bg-white/5 border border-white/10 rounded-md text-[9px] font-black uppercase tracking-widest text-neutral-300 hover:text-white hover:bg-white/10 transition-all inline-flex items-center gap-1 active:scale-95"
-                            >
-                              Edit
-                            </button>
-                            )}
-                            {canAct('cadverts', 'delete') && (
-                            <button
-                              onClick={() => handleDeleteAdvert(v.id)}
-                              className="p-1.5 bg-red-400/10 border border-red-500/10 rounded md text-red-400 hover:bg-red-400/20 transition-all inline-flex items-center active:scale-95"
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
+          <AdvertManager
+            adverts={adverts}
+            isAdvertsLoading={isAdvertsLoading}
+            canAct={(module, action) => canAct(module, action)}
+          />
         )}
 
         {activeTab === 'cui_editor' && (

@@ -122,25 +122,38 @@ export default function TransferModal({ isOpen, onClose }: TransferModalProps) {
   // Real-time user verification
   useEffect(() => {
     const searchUser = async () => {
-      if (targetUserId.length === 8) {
+      const cleanId = targetUserId.trim();
+      if (cleanId.length >= 8 && !/\s/.test(cleanId)) {
         setIsSearching(true);
         setSearchError(false);
         try {
-          // Robust lookup: try both string and numeric public_id as requested
-          let q = query(collection(db, 'users'), where('public_id', '==', targetUserId));
-          let snap = await getDocs(q);
-          
-          // If not found, try numeric lookup in case of numeric field mismatch
-          if (snap.empty) {
-            const numericId = parseInt(targetUserId, 10);
+          const upperId = cleanId.toUpperCase();
+          const lowerId = cleanId.toLowerCase();
+          const usersRef = collection(db, 'users');
+
+          const lookupQueries = [
+            getDocs(query(usersRef, where('public_id', '==', upperId))),
+            getDocs(query(usersRef, where('public_id_lower', '==', lowerId))),
+            getDocs(query(usersRef, where('legacy_public_ids', 'array-contains', upperId))),
+          ];
+          if (cleanId !== upperId) {
+            lookupQueries.push(
+              getDocs(query(usersRef, where('public_id', '==', cleanId))),
+              getDocs(query(usersRef, where('legacy_public_ids', 'array-contains', cleanId)))
+            );
+          }
+          if (/^\d+$/.test(cleanId)) {
+            const numericId = parseInt(cleanId, 10);
             if (!isNaN(numericId)) {
-              q = query(collection(db, 'users'), where('public_id', '==', numericId));
-              snap = await getDocs(q);
+              lookupQueries.push(getDocs(query(usersRef, where('public_id', '==', numericId))));
             }
           }
 
-          if (!snap.empty) {
-            const foundUser = { id: snap.docs[0].id, ...snap.docs[0].data() } as any;
+          const results = await Promise.all(lookupQueries.map((p) => p.catch(() => null)));
+          const matchedSnap = results.find((s) => s && !s.empty) || null;
+
+          if (matchedSnap && !matchedSnap.empty) {
+            const foundUser = { id: matchedSnap.docs[0].id, ...matchedSnap.docs[0].data() } as any;
             
             // Check if user is banned or suspended
             if (foundUser.banned || foundUser.suspended) {
