@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { doc, setDoc } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { auth, db } from '../../lib/firebase';
 import { useTheme } from '../../contexts/ThemeContext';
 import { cn } from '../../lib/utils';
 import { toast } from 'sonner';
@@ -49,11 +49,18 @@ import {
   DEFAULT_ADVERT_CAROUSEL_CONFIG,
   DEFAULT_ADVERT_IMAGE_CONFIG,
   anchorToCoords,
+  buildSanitizedAdvertPayload,
+  buildTargetedStatusUpdateList,
   clampPositionCoords,
   collectAdvertMediaRefs,
   normalizeAdvertRecord,
+  normalizeImageConfig,
+  sanitizeFirestoreValue,
+  validateAdvertRecordForSave,
 } from '../../types/advert';
 import {
+  AdvertUploadError,
+  type AdvertUploadStage,
   deleteUnusedAdvertAsset,
   uploadAdvertImage,
   validateAdvertImageFile,
@@ -152,8 +159,18 @@ export default function AdvertManager({
   const [urlError, setUrlError] = useState<string | null>(null);
   const [urlVerifiedInfo, setUrlVerifiedInfo] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadStage, setUploadStage] = useState<AdvertUploadStage | null>(null);
+  const [failedUploadInfo, setFailedUploadInfo] = useState<{
+    files: File[];
+    replaceActive: boolean;
+  } | null>(null);
+  const [togglingCampaignId, setTogglingCampaignId] = useState<string | null>(null);
   const [isDragOverUpload, setIsDragOverUpload] = useState(false);
   const [showImageEditor, setShowImageEditor] = useState(false);
+  const isUploadingLockRef = useRef(false);
+  const uploadAbortControllerRef = useRef<AbortController | null>(null);
+  const unsavedUploadedAssetsRef = useRef<Array<{ url: string; storagePath: string }>>([]);
   const singleFileInputRef = useRef<HTMLInputElement>(null);
   const multiSlideFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -199,7 +216,30 @@ export default function AdvertManager({
     });
   };
 
-  const handleResetForm = () => {
+  const cleanupUnsavedDraftAssets = async (existingList?: any[]) => {
+    const staleRefs = [...unsavedUploadedAssetsRef.current];
+    unsavedUploadedAssetsRef.current = [];
+    if (staleRefs.length === 0) return;
+    const activeReferenceList = existingList || adverts || [];
+    for (const refItem of staleRefs) {
+      await deleteUnusedAdvertAsset(refItem, activeReferenceList);
+    }
+  };
+
+  const handleCancelUpload = () => {
+    uploadAbortControllerRef.current?.abort();
+  };
+
+  const handleResetForm = (options?: { skipCleanup?: boolean } | any) => {
+    const skipCleanup = Boolean(
+      options && typeof options === 'object' && 'skipCleanup' in options && options.skipCleanup === true
+    );
+    uploadAbortControllerRef.current?.abort();
+    if (!skipCleanup) {
+      void cleanupUnsavedDraftAssets();
+    } else {
+      unsavedUploadedAssetsRef.current = [];
+    }
     setEditingId(null);
     setOriginalRefsBeforeEdit([]);
     setDraft(createEmptyAdvertDraft());
@@ -207,10 +247,15 @@ export default function AdvertManager({
     setUrlInput('');
     setUrlError(null);
     setUrlVerifiedInfo(null);
+    setFailedUploadInfo(null);
+    setUploadProgress(null);
+    setUploadStage(null);
     setShowImageEditor(false);
   };
 
   const handleSelectEditAdvert = (adv: AdvertRecord) => {
+    uploadAbortControllerRef.current?.abort();
+    void cleanupUnsavedDraftAssets();
     const normalized = normalizeAdvertRecord(adv);
     setEditingId(normalized.id);
     setOriginalRefsBeforeEdit(collectAdvertMediaRefs(normalized));
@@ -223,6 +268,9 @@ export default function AdvertManager({
     );
     setUrlError(null);
     setUrlVerifiedInfo(null);
+    setFailedUploadInfo(null);
+    setUploadProgress(null);
+    setUploadStage(null);
     setShowImageEditor(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -233,6 +281,10 @@ export default function AdvertManager({
       toast.error('You do not have permission to modify adverts.');
       return;
     }
+    if (isUploadingLockRef.current) {
+      toast.info('An image upload is already in progress.');
+      return;
+    }
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
@@ -241,30 +293,52 @@ export default function AdvertManager({
       return;
     }
 
+    const targetFiles =
+      draft.format === 'carousel'
+        ? files.slice(0, Math.max(1, 5 - draft.slides.length))
+        : [files[0]];
+
+    const abortController = new AbortController();
+    uploadAbortControllerRef.current = abortController;
+    isUploadingLockRef.current = true;
     setIsUploadingImage(true);
+    setUploadProgress(4);
+    setUploadStage('validating');
+    setFailedUploadInfo(null);
     setUrlError(null);
+    setUrlVerifiedInfo(null);
 
     try {
-      const targetFiles =
-        draft.format === 'carousel'
-          ? files.slice(0, Math.max(1, 5 - draft.slides.length))
-          : [files[0]];
-
       const uploadedResults: Array<{
         downloadURL: string;
         storagePath: string;
-        mimeType: string;
+        fileName: string;
+        contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+        mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
         fileSize: number;
         width: number;
         height: number;
       }> = [];
 
-      for (const file of targetFiles) {
+      const totalCount = targetFiles.length;
+      for (let i = 0; i < totalCount; i++) {
+        const file = targetFiles[i];
         const check = validateAdvertImageFile(file);
         if (!check.valid) {
-          throw new Error(check.error || 'Unsupported file.');
+          throw new AdvertUploadError(check.error || 'Unsupported file.', 'invalid_file', false);
         }
-        const uploaded = await uploadAdvertImage(draft.id, file);
+        const uploaded = await uploadAdvertImage(draft.id, file, {
+          signal: abortController.signal,
+          onProgress: (pct, stage) => {
+            const overall = Math.round(((i + pct / 100) / totalCount) * 100);
+            setUploadProgress(Math.min(100, Math.max(4, overall)));
+            setUploadStage(stage);
+          },
+        });
+        unsavedUploadedAssetsRef.current.push({
+          url: uploaded.downloadURL,
+          storagePath: uploaded.storagePath,
+        });
         uploadedResults.push(uploaded);
       }
 
@@ -273,12 +347,14 @@ export default function AdvertManager({
         updateDraft((prev) => ({
           ...prev,
           imageUrl: res.downloadURL,
-          imageConfig: {
+          imageConfig: normalizeImageConfig({
             ...prev.imageConfig,
             sourceType: 'upload',
             url: res.downloadURL,
             originalUrl: res.downloadURL,
             storagePath: res.storagePath,
+            fileName: res.fileName,
+            contentType: res.contentType,
             mimeType: res.mimeType,
             fileSize: res.fileSize,
             naturalWidth: res.width,
@@ -287,7 +363,7 @@ export default function AdvertManager({
             zoom: 1,
             focalX: 50,
             focalY: 50,
-          },
+          }),
         }));
         setUrlInput(res.downloadURL);
         setUrlVerifiedInfo(`Uploaded (${res.width}×${res.height})`);
@@ -302,18 +378,20 @@ export default function AdvertManager({
               message: '',
               ctaText: '',
               redirectLink: '',
-              image: {
+              image: normalizeImageConfig({
                 ...DEFAULT_ADVERT_IMAGE_CONFIG(),
                 preset: prev.carousel.desktopPreset,
                 sourceType: 'upload',
                 url: res.downloadURL,
                 originalUrl: res.downloadURL,
                 storagePath: res.storagePath,
+                fileName: res.fileName,
+                contentType: res.contentType,
                 mimeType: res.mimeType,
                 fileSize: res.fileSize,
                 naturalWidth: res.width,
                 naturalHeight: res.height,
-              },
+              }),
             });
           }
           setSelectedSlideIndex(Math.max(0, nextSlides.length - 1));
@@ -328,54 +406,120 @@ export default function AdvertManager({
         );
       }
 
+      setFailedUploadInfo(null);
       toast.success(
         uploadedResults.length > 1
           ? `${uploadedResults.length} banner images uploaded.`
           : 'Banner image uploaded and ready.'
       );
     } catch (err: any) {
-      const msg = err?.message || 'Image upload failed.';
-      setUrlError(msg);
-      toast.error(msg);
+      if (err instanceof AdvertUploadError && err.code === 'storage/canceled') {
+        setUrlError(null);
+        setFailedUploadInfo(null);
+        toast.info('Image upload canceled.');
+      } else {
+        const msg = err?.message || 'Image upload failed. Please try again.';
+        const canRetry = !(err instanceof AdvertUploadError) || err.retryable;
+        setUrlError(msg);
+        setFailedUploadInfo(canRetry ? { files: targetFiles, replaceActive: false } : null);
+        toast.error(msg);
+      }
     } finally {
+      uploadAbortControllerRef.current = null;
+      isUploadingLockRef.current = false;
       setIsUploadingImage(false);
+      setUploadProgress(null);
+      setUploadStage(null);
     }
   };
 
   // Replace current carousel slide's image via file
   const handleReplaceActiveSlideFile = async (file: File) => {
     if (!canCreateOrEdit) return;
+    if (isUploadingLockRef.current) {
+      toast.info('An image upload is already in progress.');
+      return;
+    }
     const check = validateAdvertImageFile(file);
     if (!check.valid) {
       toast.error(check.error || 'Unsupported file.');
+      setUrlError(check.error || 'Unsupported file.');
       return;
     }
+
+    const abortController = new AbortController();
+    uploadAbortControllerRef.current = abortController;
+    isUploadingLockRef.current = true;
     setIsUploadingImage(true);
+    setUploadProgress(4);
+    setUploadStage('validating');
+    setFailedUploadInfo(null);
     setUrlError(null);
+    setUrlVerifiedInfo(null);
+
     try {
-      const uploaded = await uploadAdvertImage(draft.id, file);
-      updateActiveImageConfig((img) => ({
-        ...img,
-        sourceType: 'upload',
+      const uploaded = await uploadAdvertImage(draft.id, file, {
+        signal: abortController.signal,
+        onProgress: (pct, stage) => {
+          setUploadProgress(pct);
+          setUploadStage(stage);
+        },
+      });
+      unsavedUploadedAssetsRef.current.push({
         url: uploaded.downloadURL,
-        originalUrl: uploaded.downloadURL,
         storagePath: uploaded.storagePath,
-        mimeType: uploaded.mimeType,
-        fileSize: uploaded.fileSize,
-        naturalWidth: uploaded.width,
-        naturalHeight: uploaded.height,
-        cropRect: { x: 0, y: 0, width: 100, height: 100 },
-        zoom: 1,
-        focalX: 50,
-        focalY: 50,
-      }));
+      });
+
+      updateActiveImageConfig((img) =>
+        normalizeImageConfig({
+          ...img,
+          sourceType: 'upload',
+          url: uploaded.downloadURL,
+          originalUrl: uploaded.downloadURL,
+          storagePath: uploaded.storagePath,
+          fileName: uploaded.fileName,
+          contentType: uploaded.contentType,
+          mimeType: uploaded.mimeType,
+          fileSize: uploaded.fileSize,
+          naturalWidth: uploaded.width,
+          naturalHeight: uploaded.height,
+          cropRect: { x: 0, y: 0, width: 100, height: 100 },
+          zoom: 1,
+          focalX: 50,
+          focalY: 50,
+        })
+      );
       setUrlInput(uploaded.downloadURL);
       setUrlVerifiedInfo(`Replaced (${uploaded.width}×${uploaded.height})`);
+      setFailedUploadInfo(null);
       toast.success('Slide image replaced.');
     } catch (err: any) {
-      toast.error(err?.message || 'Could not replace slide image.');
+      if (err instanceof AdvertUploadError && err.code === 'storage/canceled') {
+        setUrlError(null);
+        setFailedUploadInfo(null);
+        toast.info('Slide upload canceled.');
+      } else {
+        const msg = err?.message || 'Could not replace slide image.';
+        const canRetry = !(err instanceof AdvertUploadError) || err.retryable;
+        setUrlError(msg);
+        setFailedUploadInfo(canRetry ? { files: [file], replaceActive: true } : null);
+        toast.error(msg);
+      }
     } finally {
+      uploadAbortControllerRef.current = null;
+      isUploadingLockRef.current = false;
       setIsUploadingImage(false);
+      setUploadProgress(null);
+      setUploadStage(null);
+    }
+  };
+
+  const handleRetryFailedUpload = () => {
+    if (!failedUploadInfo || isUploadingLockRef.current) return;
+    if (failedUploadInfo.replaceActive && failedUploadInfo.files[0]) {
+      void handleReplaceActiveSlideFile(failedUploadInfo.files[0]);
+    } else {
+      void processUploadedFiles(failedUploadInfo.files);
     }
   };
 
@@ -383,6 +527,7 @@ export default function AdvertManager({
     if (!canCreateOrEdit) return;
     setUrlError(null);
     setUrlVerifiedInfo(null);
+    setFailedUploadInfo(null);
     setIsValidatingUrl(true);
 
     try {
@@ -393,23 +538,41 @@ export default function AdvertManager({
         return;
       }
 
+      const buildExternalImageConfig = (base: AdvertImageConfig): AdvertImageConfig => {
+        const {
+          storagePath: _sp,
+          fileName: _fn,
+          contentType: _ct,
+          mimeType: _mt,
+          fileSize: _fs,
+          naturalWidth: _nw,
+          naturalHeight: _nh,
+          ...rest
+        } = base;
+        const next: Record<string, any> = {
+          ...rest,
+          sourceType: 'url',
+          url: result.url,
+          originalUrl: result.originalUrl,
+          cropRect: { x: 0, y: 0, width: 100, height: 100 },
+          zoom: 1,
+          focalX: 50,
+          focalY: 50,
+        };
+        if (typeof result.width === 'number' && result.width > 0) {
+          next.naturalWidth = result.width;
+        }
+        if (typeof result.height === 'number' && result.height > 0) {
+          next.naturalHeight = result.height;
+        }
+        return normalizeImageConfig(next);
+      };
+
       if (draft.format === 'floating') {
         updateDraft((prev) => ({
           ...prev,
           imageUrl: result.url,
-          imageConfig: {
-            ...prev.imageConfig,
-            sourceType: 'url',
-            url: result.url,
-            originalUrl: result.originalUrl,
-            storagePath: undefined,
-            naturalWidth: result.width,
-            naturalHeight: result.height,
-            cropRect: { x: 0, y: 0, width: 100, height: 100 },
-            zoom: 1,
-            focalX: 50,
-            focalY: 50,
-          },
+          imageConfig: buildExternalImageConfig(prev.imageConfig),
         }));
       } else if (mode === 'add-slide' || draft.slides.length === 0) {
         if (draft.slides.length >= 5) {
@@ -425,34 +588,17 @@ export default function AdvertManager({
               message: '',
               ctaText: '',
               redirectLink: '',
-              image: {
+              image: buildExternalImageConfig({
                 ...DEFAULT_ADVERT_IMAGE_CONFIG(),
                 preset: prev.carousel.desktopPreset,
-                sourceType: 'url',
-                url: result.url,
-                originalUrl: result.originalUrl,
-                naturalWidth: result.width,
-                naturalHeight: result.height,
-              },
+              }),
             },
           ];
           setSelectedSlideIndex(nextSlides.length - 1);
           return { ...prev, slides: nextSlides };
         });
       } else {
-        updateActiveImageConfig((img) => ({
-          ...img,
-          sourceType: 'url',
-          url: result.url,
-          originalUrl: result.originalUrl,
-          storagePath: undefined,
-          naturalWidth: result.width,
-          naturalHeight: result.height,
-          cropRect: { x: 0, y: 0, width: 100, height: 100 },
-          zoom: 1,
-          focalX: 50,
-          focalY: 50,
-        }));
+        updateActiveImageConfig((img) => buildExternalImageConfig(img));
       }
 
       setUrlInput(result.url);
@@ -539,45 +685,74 @@ export default function AdvertManager({
       toast.error('Permission denied for saving adverts.');
       return;
     }
+    if (isUploadingImage || isUploadingLockRef.current) {
+      toast.error('Please wait for the active image upload to finish before saving.');
+      return;
+    }
 
-    if (draft.format === 'floating') {
-      if (!draft.title.trim() && !draft.message.trim() && !draft.imageConfig.url) {
-        toast.error('Provide a title, message, or banner image for the floating advert.');
-        return;
-      }
-      if (!draft.title.trim() || !draft.message.trim()) {
-        toast.error('Title and Message are required for floating advertisements.');
-        return;
-      }
-    } else {
-      if (draft.slides.length === 0) {
-        toast.error('Please upload or add 1 to 5 images for the In-App Carousel Banner.');
-        return;
-      }
+    const nowIso = new Date().toISOString();
+    const candidateRecord: AdvertRecord = normalizeAdvertRecord({
+      ...draft,
+      id: editingId || draft.id || `adv_${Date.now().toString(36)}`,
+      status: targetStatus,
+      active: targetStatus === 'published',
+      position: draft.desktopPosition.anchor || draft.position || 'bottom-right',
+      imageUrl:
+        draft.format === 'floating'
+          ? draft.imageConfig.url
+          : draft.slides[0]?.image?.url || '',
+      createdAt: draft.createdAt || nowIso,
+      updatedAt: nowIso,
+    });
+
+    const validationError = validateAdvertRecordForSave(candidateRecord, {
+      isPublishing: targetStatus === 'published',
+    });
+    if (validationError) {
+      toast.error(validationError);
+      return;
     }
 
     setIsSaving(true);
     try {
-      const nowIso = new Date().toISOString();
-      const recordToSave: AdvertRecord = normalizeAdvertRecord({
-        ...draft,
-        id: editingId || draft.id || `adv_${Date.now().toString(36)}`,
-        status: targetStatus,
-        active: targetStatus === 'published',
-        position: draft.desktopPosition.anchor || draft.position || 'bottom-right',
-        imageUrl:
-          draft.format === 'floating'
-            ? draft.imageConfig.url
-            : draft.slides[0]?.image?.url || '',
-        createdAt: draft.createdAt || nowIso,
+      const recordToSave = buildSanitizedAdvertPayload(candidateRecord, {
+        updatedByUid: auth.currentUser?.uid,
+        updatedByEmail: auth.currentUser?.email || undefined,
+      });
+
+      const advertsRef = doc(db, 'settings', 'adverts');
+      const snap = await getDoc(advertsRef);
+      const existingRaw: any[] = snap.exists() && Array.isArray(snap.data()?.adverts)
+        ? snap.data()!.adverts
+        : adverts || [];
+
+      const existsIndex = editingId
+        ? existingRaw.findIndex((item: any) => String(item?.id || '') === editingId)
+        : -1;
+
+      const nextListRaw =
+        editingId && existsIndex >= 0
+          ? existingRaw.map((item: any, idx: number) => (idx === existsIndex ? recordToSave : item))
+          : [...existingRaw, recordToSave];
+
+      const nextList = sanitizeFirestoreValue(nextListRaw);
+      const docPayload = sanitizeFirestoreValue({
+        adverts: nextList,
         updatedAt: nowIso,
       });
 
-      const nextList = editingId
-        ? normalizedAdverts.map((item) => (item.id === editingId ? recordToSave : item))
-        : [...normalizedAdverts, recordToSave];
+      if (snap.exists()) {
+        await updateDoc(advertsRef, docPayload);
+      } else {
+        await setDoc(advertsRef, docPayload, { merge: true });
+      }
 
-      await setDoc(doc(db, 'settings', 'adverts'), { adverts: nextList }, { merge: true });
+      // Remove unsaved draft tracker entries that were replaced/not included in final record, without deleting saved images
+      const staleDrafts = [...unsavedUploadedAssetsRef.current];
+      unsavedUploadedAssetsRef.current = [];
+      for (const draftRef of staleDrafts) {
+        await deleteUnusedAdvertAsset(draftRef, nextList);
+      }
 
       // Clean up any storage files replaced/removed during editing if unused elsewhere
       if (editingId && originalRefsBeforeEdit.length > 0) {
@@ -593,7 +768,7 @@ export default function AdvertManager({
           ? 'Campaign updated and published.'
           : 'Campaign published.'
       );
-      handleResetForm();
+      handleResetForm({ skipCleanup: true });
     } catch (err: any) {
       console.error('ADVERT SAVE ERROR:', err);
       toast.error('Failed to save campaign: ' + (err?.message || 'Unknown error'));
@@ -607,15 +782,59 @@ export default function AdvertManager({
       toast.error('Permission denied for toggling advert status.');
       return;
     }
+    if (togglingCampaignId === adv.id) return;
+
+    setTogglingCampaignId(adv.id);
     const nextStatus: AdvertStatus = adv.status === 'published' ? 'paused' : 'published';
-    const nextList = normalizedAdverts.map((a) =>
-      a.id === adv.id ? { ...a, status: nextStatus, active: nextStatus === 'published', updatedAt: new Date().toISOString() } : a
-    );
+    const nowIso = new Date().toISOString();
+
     try {
-      await setDoc(doc(db, 'settings', 'adverts'), { adverts: nextList }, { merge: true });
+      const advertsRef = doc(db, 'settings', 'adverts');
+      const snap = await getDoc(advertsRef);
+      const rawList: any[] = snap.exists() && Array.isArray(snap.data()?.adverts)
+        ? snap.data()!.adverts
+        : adverts || [];
+
+      const { updatedList, found } = buildTargetedStatusUpdateList(rawList, adv.id, nextStatus, {
+        updatedAt: nowIso,
+        updatedByUid: auth.currentUser?.uid,
+        updatedByEmail: auth.currentUser?.email || undefined,
+      });
+
+      const finalAdverts = found
+        ? updatedList
+        : sanitizeFirestoreValue(
+            normalizedAdverts.map((a) =>
+              a.id === adv.id
+                ? {
+                    ...a,
+                    status: nextStatus,
+                    active: nextStatus === 'published',
+                    updatedAt: nowIso,
+                    ...(auth.currentUser?.uid ? { updatedByUid: auth.currentUser.uid } : {}),
+                    ...(auth.currentUser?.email ? { updatedByEmail: auth.currentUser.email } : {}),
+                  }
+                : a
+            )
+          );
+
+      const updatePayload = sanitizeFirestoreValue({
+        adverts: finalAdverts,
+        updatedAt: nowIso,
+      });
+
+      if (snap.exists()) {
+        await updateDoc(advertsRef, updatePayload);
+      } else {
+        await setDoc(advertsRef, updatePayload, { merge: true });
+      }
+
       toast.success(nextStatus === 'published' ? 'Campaign activated & published.' : 'Campaign paused.');
     } catch (err: any) {
-      toast.error('Failed to toggle campaign status: ' + err?.message);
+      console.error('ADVERT STATUS TOGGLE ERROR:', err);
+      toast.error('Failed to toggle campaign status: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setTogglingCampaignId((curr) => (curr === adv.id ? null : curr));
     }
   };
 
@@ -628,15 +847,32 @@ export default function AdvertManager({
 
     try {
       const refsToCheck = collectAdvertMediaRefs(adv);
-      const nextList = normalizedAdverts.filter((a) => a.id !== adv.id);
-      await setDoc(doc(db, 'settings', 'adverts'), { adverts: nextList }, { merge: true });
+      const advertsRef = doc(db, 'settings', 'adverts');
+      const snap = await getDoc(advertsRef);
+      const rawList: any[] = snap.exists() && Array.isArray(snap.data()?.adverts)
+        ? snap.data()!.adverts
+        : adverts || [];
+
+      const nextList = sanitizeFirestoreValue(
+        rawList.filter((a: any) => String(a?.id || '') !== adv.id)
+      );
+      const payload = sanitizeFirestoreValue({
+        adverts: nextList,
+        updatedAt: new Date().toISOString(),
+      });
+
+      if (snap.exists()) {
+        await updateDoc(advertsRef, payload);
+      } else {
+        await setDoc(advertsRef, payload, { merge: true });
+      }
 
       for (const assetRef of refsToCheck) {
         await deleteUnusedAdvertAsset(assetRef, nextList);
       }
 
       if (editingId === adv.id) {
-        handleResetForm();
+        handleResetForm({ skipCleanup: true });
       }
       toast.success('Campaign deleted.');
     } catch (err: any) {
@@ -1065,24 +1301,51 @@ export default function AdvertManager({
                 }}
               />
 
-              <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex flex-col items-center justify-center gap-2">
                 {isUploadingImage ? (
-                  <span className="inline-flex items-center gap-2 text-xs font-bold text-emerald-500">
-                    <RefreshCw size={14} className="animate-spin" />
-                    Optimizing & uploading to storage...
-                  </span>
+                  <div className="w-full max-w-xs space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-emerald-500">
+                      <span className="inline-flex items-center gap-1.5">
+                        <RefreshCw size={13} className="animate-spin" />
+                        {uploadStage === 'validating'
+                          ? 'Validating image...'
+                          : uploadStage === 'preparing'
+                          ? 'Optimizing banner...'
+                          : uploadStage === 'fallback'
+                          ? 'Uploading via media service...'
+                          : uploadStage === 'verifying'
+                          ? 'Verifying download URL...'
+                          : 'Uploading to Firebase Storage...'}
+                      </span>
+                      <span>{uploadProgress !== null ? `${uploadProgress}%` : ''}</span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-emerald-500/15 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 transition-all duration-200"
+                        style={{ width: `${Math.min(100, Math.max(8, uploadProgress ?? 15))}%` }}
+                      />
+                    </div>
+                  </div>
                 ) : (
-                  <>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <UploadCloud size={18} className="text-emerald-500" />
                     <span className="text-xs font-bold">
                       Drop PNG, JPG, JPEG, or WebP here
                     </span>
-                  </>
+                  </div>
                 )}
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                {draft.format === 'carousel' ? (
+                {isUploadingImage ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelUpload}
+                    className="px-3.5 py-2 rounded-xl bg-red-500/15 border border-red-500/30 text-red-500 text-[10px] font-black uppercase tracking-wider hover:bg-red-500/25 cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <X size={12} /> Cancel Upload
+                  </button>
+                ) : draft.format === 'carousel' ? (
                   <>
                     <button
                       type="button"
@@ -1194,9 +1457,20 @@ export default function AdvertManager({
               </div>
 
               {urlError && (
-                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs font-semibold">
-                  <AlertCircle size={14} className="shrink-0 mt-0.5" />
-                  <span>{urlError}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs font-semibold">
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                    <span>{urlError}</span>
+                  </div>
+                  {failedUploadInfo && !isUploadingImage && (
+                    <button
+                      type="button"
+                      onClick={handleRetryFailedUpload}
+                      className="px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-400 text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <RefreshCw size={11} /> Retry Upload
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1901,7 +2175,7 @@ export default function AdvertManager({
             {editingId ? (
               <button
                 type="button"
-                onClick={handleResetForm}
+                onClick={() => handleResetForm()}
                 className={cn(
                   'px-4 py-3 rounded-xl text-xs font-black uppercase tracking-wider border cursor-pointer',
                   isLight ? 'bg-slate-100 border-slate-300 text-slate-700' : 'bg-white/5 border-white/10 text-white'
@@ -1919,7 +2193,7 @@ export default function AdvertManager({
               <div className="flex flex-wrap gap-2.5 ml-auto">
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isUploadingImage}
                   onClick={() => handleSaveCampaign('draft')}
                   className={cn(
                     'px-4 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest border inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40',
@@ -1933,7 +2207,7 @@ export default function AdvertManager({
                 </button>
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isUploadingImage}
                   onClick={() => handleSaveCampaign('published')}
                   className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-widest shadow-lg inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
                 >
@@ -2319,7 +2593,10 @@ export default function AdvertManager({
                       <td className="py-3.5">
                         <button
                           type="button"
-                          disabled={!canAct('cadverts', 'manage') && !canAct('cadverts', 'edit')}
+                          disabled={
+                            togglingCampaignId === adv.id ||
+                            (!canAct('cadverts', 'manage') && !canAct('cadverts', 'edit'))
+                          }
                           onClick={() => handleToggleStatus(adv)}
                           className={cn(
                             'text-[10px] font-black uppercase px-2.5 py-1 rounded-lg border inline-flex items-center gap-1 cursor-pointer disabled:opacity-50',
@@ -2330,8 +2607,14 @@ export default function AdvertManager({
                               : 'bg-slate-500/15 text-slate-400 border-slate-500/30'
                           )}
                         >
-                          {adv.status === 'published' ? <Play size={10} /> : <Pause size={10} />}
-                          {adv.status}
+                          {togglingCampaignId === adv.id ? (
+                            <RefreshCw size={10} className="animate-spin" />
+                          ) : adv.status === 'published' ? (
+                            <Play size={10} />
+                          ) : (
+                            <Pause size={10} />
+                          )}
+                          {togglingCampaignId === adv.id ? 'updating...' : adv.status}
                         </button>
                       </td>
                       <td className="py-3.5 text-right space-x-2">

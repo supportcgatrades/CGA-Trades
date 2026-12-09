@@ -60,6 +60,8 @@ export interface AdvertImageConfig {
   url: string;
   originalUrl?: string;
   storagePath?: string;
+  fileName?: string;
+  contentType?: string;
   mimeType?: string;
   fileSize?: number;
   naturalWidth?: number;
@@ -142,6 +144,8 @@ export interface AdvertRecord {
   };
   createdAt?: string;
   updatedAt?: string;
+  updatedByUid?: string;
+  updatedByEmail?: string;
 }
 
 export const ADVERT_IMAGE_PRESET_SPECS: Record<
@@ -270,6 +274,34 @@ export function clampPositionCoords(
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, any> {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Recursively strips `undefined` fields from objects and arrays while preserving
+ * `false`, `0`, empty strings, `null`, Dates, and Firestore Timestamp/FieldValue instances.
+ */
+export function sanitizeFirestoreValue<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => sanitizeFirestoreValue(item)) as unknown as T;
+  }
+  if (isPlainObject(value)) {
+    const clean: Record<string, any> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (val !== undefined) {
+        clean[key] = sanitizeFirestoreValue(val);
+      }
+    }
+    return clean as T;
+  }
+  return value;
+}
+
 export function normalizeImageConfig(raw: any, fallbackUrl = ''): AdvertImageConfig {
   const defaults = DEFAULT_ADVERT_IMAGE_CONFIG();
   const url = String(raw?.url || fallbackUrl || '').trim();
@@ -282,17 +314,18 @@ export function normalizeImageConfig(raw: any, fallbackUrl = ''): AdvertImageCon
         : 'url'
       : 'none';
 
-  return {
+  const rawClean = raw && typeof raw === 'object' ? sanitizeFirestoreValue(raw) : {};
+  const merged: AdvertImageConfig = {
     ...defaults,
-    ...(raw && typeof raw === 'object' ? raw : {}),
+    ...rawClean,
     sourceType,
     url,
     preset: (raw?.preset || defaults.preset) as AdvertImageSizePreset,
     aspectRatio: (raw?.aspectRatio || defaults.aspectRatio) as AdvertAspectRatio,
     objectFit: raw?.objectFit === 'contain' ? 'contain' : 'cover',
-    focalX: typeof raw?.focalX === 'number' ? Math.min(100, Math.max(0, raw.focalX)) : 50,
-    focalY: typeof raw?.focalY === 'number' ? Math.min(100, Math.max(0, raw.focalY)) : 50,
-    zoom: typeof raw?.zoom === 'number' ? Math.min(2.5, Math.max(1, raw.zoom)) : 1,
+    focalX: typeof raw?.focalX === 'number' && Number.isFinite(raw.focalX) ? Math.min(100, Math.max(0, raw.focalX)) : 50,
+    focalY: typeof raw?.focalY === 'number' && Number.isFinite(raw.focalY) ? Math.min(100, Math.max(0, raw.focalY)) : 50,
+    zoom: typeof raw?.zoom === 'number' && Number.isFinite(raw.zoom) ? Math.min(2.5, Math.max(1, raw.zoom)) : 1,
     cropRect: raw?.cropRect && typeof raw.cropRect === 'object'
       ? {
           x: Math.min(90, Math.max(0, Number(raw.cropRect.x) || 0)),
@@ -302,6 +335,7 @@ export function normalizeImageConfig(raw: any, fallbackUrl = ''): AdvertImageCon
         }
       : defaults.cropRect,
   };
+  return sanitizeFirestoreValue(merged);
 }
 
 export function normalizeAdvertRecord(raw: any): AdvertRecord {
@@ -369,7 +403,7 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
     desktopPreset: (raw?.carousel?.desktopPreset || defaultCarousel.desktopPreset) as AdvertImageSizePreset,
   };
 
-  return {
+  const normalized: AdvertRecord = {
     id: String(raw?.id || `adv_${Date.now().toString(36)}`),
     format,
     status,
@@ -403,9 +437,120 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
       type: String(raw?.pageTargeting?.type || 'all'),
       customPath: String(raw?.pageTargeting?.customPath || ''),
     },
-    createdAt: raw?.createdAt,
-    updatedAt: raw?.updatedAt,
   };
+
+  if (raw?.createdAt !== undefined && raw?.createdAt !== null && raw?.createdAt !== '') {
+    normalized.createdAt = raw.createdAt;
+  }
+  if (raw?.updatedAt !== undefined && raw?.updatedAt !== null && raw?.updatedAt !== '') {
+    normalized.updatedAt = raw.updatedAt;
+  }
+  if (typeof raw?.updatedByUid === 'string' && raw.updatedByUid.trim()) {
+    normalized.updatedByUid = raw.updatedByUid.trim();
+  }
+  if (typeof raw?.updatedByEmail === 'string' && raw.updatedByEmail.trim()) {
+    normalized.updatedByEmail = raw.updatedByEmail.trim();
+  }
+
+  return sanitizeFirestoreValue(normalized);
+}
+
+export function validateAdvertRecordForSave(
+  record: AdvertRecord,
+  options?: { isPublishing?: boolean }
+): string | null {
+  if (!record || !String(record.id || '').trim()) {
+    return 'Campaign identifier is missing.';
+  }
+  if (record.format !== 'floating' && record.format !== 'carousel') {
+    return 'Invalid campaign format selected.';
+  }
+  if (!['draft', 'published', 'paused'].includes(record.status)) {
+    return 'Invalid campaign status.';
+  }
+
+  const checkNotDataUrl = (url?: string) => Boolean(url && /^data:/i.test(url.trim()));
+  if (checkNotDataUrl(record.imageUrl) || checkNotDataUrl(record.imageConfig?.url)) {
+    return 'Images must be uploaded to Storage or referenced by URL rather than saved as Base64 data in Firestore.';
+  }
+  for (const slide of record.slides || []) {
+    if (checkNotDataUrl(slide?.image?.url)) {
+      return 'Carousel slide images must be uploaded to Storage or referenced by URL rather than saved as Base64 data in Firestore.';
+    }
+  }
+
+  if (record.format === 'floating') {
+    if (!record.title.trim() && !record.message.trim() && !record.imageConfig?.url) {
+      return 'Provide a title, message, or banner image for the floating advert.';
+    }
+    if (!record.title.trim() || !record.message.trim()) {
+      return 'Title and Message are required for floating advertisements.';
+    }
+  } else {
+    const validSlides = (record.slides || []).filter((s) => Boolean(s?.image?.url?.trim()));
+    if (validSlides.length === 0) {
+      return 'Please upload or add 1 to 5 images for the In-App Carousel Banner.';
+    }
+    if (validSlides.length > 5) {
+      return 'In-App Carousel Banners allow a maximum of 5 images.';
+    }
+    if (options?.isPublishing && validSlides.some((s) => !s.image.url.trim())) {
+      return 'Wait for all carousel images to finish uploading before publishing.';
+    }
+  }
+
+  return null;
+}
+
+export function buildSanitizedAdvertPayload(
+  record: AdvertRecord,
+  meta?: { updatedByUid?: string; updatedByEmail?: string }
+): Record<string, any> {
+  const normalized = normalizeAdvertRecord(record);
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, any> = {
+    ...normalized,
+    createdAt: normalized.createdAt || nowIso,
+    updatedAt: normalized.updatedAt || nowIso,
+  };
+  if (meta?.updatedByUid) payload.updatedByUid = meta.updatedByUid;
+  if (meta?.updatedByEmail) payload.updatedByEmail = meta.updatedByEmail;
+  return sanitizeFirestoreValue(payload);
+}
+
+/**
+ * Updates only status/active/audit fields on a target advert in an existing adverts array,
+ * preserving all legacy and custom fields on both the target advert and all sibling adverts,
+ * while guaranteeing zero `undefined` values anywhere in the Firestore payload.
+ */
+export function buildTargetedStatusUpdateList(
+  rawAdverts: any[],
+  targetId: string,
+  nextStatus: AdvertStatus,
+  meta?: { updatedAt?: string; updatedByUid?: string; updatedByEmail?: string }
+): { updatedList: any[]; found: boolean } {
+  let found = false;
+  const updatedAt = meta?.updatedAt || new Date().toISOString();
+
+  const updatedList = (Array.isArray(rawAdverts) ? rawAdverts : [])
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => {
+      if (String(item.id || '') !== targetId) {
+        return sanitizeFirestoreValue(item);
+      }
+      found = true;
+      const patched: Record<string, any> = {
+        ...item,
+        status: nextStatus,
+        active: nextStatus === 'published',
+        updatedAt,
+      };
+      if (meta?.updatedByUid) patched.updatedByUid = meta.updatedByUid;
+      if (meta?.updatedByEmail) patched.updatedByEmail = meta.updatedByEmail;
+      return sanitizeFirestoreValue(patched);
+    });
+
+  return { updatedList, found };
 }
 
 export function extractStoragePathFromUrl(url?: string | null): string {

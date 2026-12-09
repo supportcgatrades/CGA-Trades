@@ -1,5 +1,11 @@
-import { auth, storage } from '../lib/firebase';
-import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { auth, configuredStorageBucket, storage } from '../lib/firebase';
+import {
+  deleteObject,
+  getDownloadURL,
+  ref,
+  uploadBytesResumable,
+  type UploadTask,
+} from 'firebase/storage';
 import {
   AdvertAspectRatio,
   AdvertCropRect,
@@ -18,15 +24,21 @@ export const MAX_RAW_ADVERT_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB raw upload 
 export const MAX_STORED_ADVERT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB processed storage limit
 export const TARGET_OPTIMIZED_BYTES = 2 * 1024 * 1024;
 
+export type AdvertUploadStage = 'validating' | 'preparing' | 'uploading' | 'fallback' | 'verifying' | 'done';
+
 export interface AdvertUploadOptions {
   cropRect?: AdvertCropRect;
   aspectRatio?: AdvertAspectRatio;
   maxWidthPx?: number;
+  onProgress?: (percent: number, stage: AdvertUploadStage) => void;
+  signal?: AbortSignal;
 }
 
 export interface UploadedAdvertMediaResult {
   downloadURL: string;
   storagePath: string;
+  fileName: string;
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp';
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
   fileSize: number;
   width: number;
@@ -43,6 +55,154 @@ export interface ImageUrlValidationResult {
   error?: string;
 }
 
+export class AdvertUploadError extends Error {
+  code: string;
+  retryable: boolean;
+
+  constructor(message: string, code = 'upload_failed', retryable = true) {
+    super(message);
+    this.name = 'AdvertUploadError';
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+export interface ClassifiedStorageError {
+  code: string;
+  message: string;
+  retryable: boolean;
+  canFallbackToServer: boolean;
+}
+
+export function classifyFirebaseStorageError(err: any): ClassifiedStorageError {
+  const rawCode = String(err?.code || '').toLowerCase().trim();
+  const rawMessage = String(err?.message || '').toLowerCase();
+  const serverText = String(err?.serverResponse || err?.customData?.serverResponse || '');
+  let serverStatus: number | null = null;
+  let serverMsg = '';
+
+  if (serverText) {
+    try {
+      const parsed = JSON.parse(serverText);
+      const codeNum = Number(parsed?.error?.code);
+      if (Number.isFinite(codeNum)) serverStatus = codeNum;
+      serverMsg = String(parsed?.error?.message || '').toLowerCase();
+    } catch {
+      serverMsg = serverText.toLowerCase();
+    }
+  }
+
+  if (rawCode.includes('storage/canceled') || err?.name === 'AbortError') {
+    return {
+      code: 'storage/canceled',
+      message: 'Image upload was canceled.',
+      retryable: true,
+      canFallbackToServer: false,
+    };
+  }
+
+  if (rawCode.includes('storage/unauthenticated')) {
+    return {
+      code: 'storage/unauthenticated',
+      message: 'Authentication required. Please sign in again as an administrator.',
+      retryable: false,
+      canFallbackToServer: false,
+    };
+  }
+
+  if (
+    rawCode.includes('storage/bucket-not-found') ||
+    rawCode.includes('storage/project-not-found') ||
+    (rawCode.includes('storage/unknown') &&
+      (serverStatus === 404 ||
+        serverMsg.includes('not found') ||
+        serverMsg.includes('does not exist')))
+  ) {
+    return {
+      code: 'storage/bucket-not-found',
+      message:
+        'Firebase Storage bucket is unavailable or not yet initialized in the Firebase project.',
+      retryable: true,
+      canFallbackToServer: true,
+    };
+  }
+
+  if (
+    rawCode.includes('storage/invalid-default-bucket') ||
+    rawCode.includes('storage/no-default-bucket')
+  ) {
+    return {
+      code: 'storage/invalid-bucket',
+      message: 'Firebase Storage bucket configuration is invalid or missing.',
+      retryable: false,
+      canFallbackToServer: true,
+    };
+  }
+
+  if (rawCode.includes('storage/unauthorized') || serverStatus === 403) {
+    return {
+      code: 'storage/unauthorized',
+      message:
+        'Permission denied by Firebase Storage rules. Verify administrator credentials and Storage rules.',
+      retryable: false,
+      canFallbackToServer: true,
+    };
+  }
+
+  if (rawCode.includes('storage/quota-exceeded') || serverStatus === 429 || serverMsg.includes('quota')) {
+    return {
+      code: 'storage/quota-exceeded',
+      message: 'Storage quota or rate limit exceeded. Please try again later.',
+      retryable: true,
+      canFallbackToServer: true,
+    };
+  }
+
+  if (
+    rawCode.includes('storage/invalid-argument') ||
+    rawCode.includes('storage/invalid-url') ||
+    rawCode.includes('storage/invalid-checksum')
+  ) {
+    return {
+      code: rawCode,
+      message: 'Invalid image file or storage path reference.',
+      retryable: false,
+      canFallbackToServer: false,
+    };
+  }
+
+  if (
+    rawCode.includes('storage/retry-limit-exceeded') ||
+    rawMessage.includes('network') ||
+    rawMessage.includes('cors') ||
+    rawMessage.includes('timeout')
+  ) {
+    return {
+      code: 'storage/network-error',
+      message: 'Network interruption while reaching Firebase Storage.',
+      retryable: true,
+      canFallbackToServer: true,
+    };
+  }
+
+  if (rawCode.includes('storage/unknown')) {
+    return {
+      code: 'storage/unknown',
+      message:
+        'Firebase Storage rejected the upload (check Storage bucket setup, CORS, or Storage security rules).',
+      retryable: true,
+      canFallbackToServer: true,
+    };
+  }
+
+  return {
+    code: rawCode || 'storage/error',
+    message: err?.message || 'Unable to complete image upload to storage.',
+    retryable: true,
+    canFallbackToServer: false,
+  };
+}
+
 export function inferAdvertImageMime(file: File): string {
   const rawType = String(file?.type || '').toLowerCase().trim();
   if (rawType === 'image/jpg') return 'image/jpeg';
@@ -54,6 +214,8 @@ export function inferAdvertImageMime(file: File): string {
   return rawType;
 }
 
+const ALLOWED_EXTENSION_RE = /\.(jpg|jpeg|png|webp)$/i;
+
 export function validateAdvertImageFile(file: File): {
   valid: boolean;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | '';
@@ -61,6 +223,14 @@ export function validateAdvertImageFile(file: File): {
 } {
   if (!file) {
     return { valid: false, mimeType: '', error: 'Please select an image file.' };
+  }
+  const fileName = String(file.name || '').trim();
+  if (fileName && fileName.includes('.') && !ALLOWED_EXTENSION_RE.test(fileName)) {
+    return {
+      valid: false,
+      mimeType: '',
+      error: 'Unsupported file extension. Allowed formats: JPG, JPEG, PNG, and WEBP.',
+    };
   }
   const mimeType = inferAdvertImageMime(file);
   if (mimeType !== 'image/jpeg' && mimeType !== 'image/png' && mimeType !== 'image/webp') {
@@ -115,7 +285,7 @@ export function loadImageElement(src: string): Promise<HTMLImageElement> {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      reject(new Error('Unable to load image from this URL.'));
+      reject(new Error('Unable to load image from this URL or corrupted image file.'));
     };
     img.src = src;
   });
@@ -125,6 +295,12 @@ async function readLocalImageFile(file: File | Blob): Promise<HTMLImageElement> 
   const objectUrl = URL.createObjectURL(file);
   try {
     return await loadImageElement(objectUrl);
+  } catch {
+    throw new AdvertUploadError(
+      'Image file appears corrupted or cannot be decoded as PNG, JPG, or WEBP.',
+      'corrupted_image',
+      false
+    );
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -170,7 +346,11 @@ export async function prepareAdvertImageBlob(
 }> {
   const validation = validateAdvertImageFile(file);
   if (!validation.valid || !validation.mimeType) {
-    throw new Error(validation.error || 'Invalid advert image file.');
+    throw new AdvertUploadError(
+      validation.error || 'Invalid advert image file.',
+      'invalid_file',
+      false
+    );
   }
 
   const originalMime = validation.mimeType;
@@ -214,7 +394,7 @@ export async function prepareAdvertImageBlob(
   canvas.height = outH;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    throw new Error('Could not initialize browser image processor.');
+    throw new AdvertUploadError('Could not initialize browser image processor.', 'canvas_error', true);
   }
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
 
@@ -229,7 +409,11 @@ export async function prepareAdvertImageBlob(
     processed = await canvasToBlob(canvas, 'image/jpeg', 0.75);
   }
   if (processed.size > MAX_STORED_ADVERT_IMAGE_BYTES) {
-    throw new Error('Processed image remains larger than 5 MB. Please crop closer or choose a smaller file.');
+    throw new AdvertUploadError(
+      'Processed image remains larger than 5 MB. Please crop closer or choose a smaller file.',
+      'file_too_large',
+      false
+    );
   }
 
   const finalMime: 'image/jpeg' | 'image/png' | 'image/webp' =
@@ -251,14 +435,125 @@ export async function prepareAdvertImageBlob(
   };
 }
 
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    throw new AdvertUploadError('Image upload was canceled.', 'storage/canceled', true);
+  }
+}
+
+function uploadViaServerXhr(params: {
+  idToken: string;
+  advertId: string;
+  prepared: Awaited<ReturnType<typeof prepareAdvertImageBlob>>;
+  onProgress?: (percent: number, stage: AdvertUploadStage) => void;
+  signal?: AbortSignal;
+}): Promise<{
+  url: string;
+  storagePath: string;
+  fileName: string;
+  contentType: string;
+}> {
+  const { idToken, advertId, prepared, onProgress, signal } = params;
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new AdvertUploadError('Image upload was canceled.', 'storage/canceled', true));
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/adverts/upload-image', true);
+    xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
+    xhr.setRequestHeader('Content-Type', prepared.mimeType);
+    xhr.setRequestHeader('X-Mime-Type', prepared.mimeType);
+    xhr.setRequestHeader('X-Advert-Id', advertId);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(prepared.fileName));
+    xhr.timeout = 45000;
+
+    const handleAbort = () => {
+      try {
+        xhr.abort();
+      } catch {}
+    };
+    signal?.addEventListener('abort', handleAbort, { once: true });
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        const pct = Math.min(92, Math.max(20, Math.round((evt.loaded / evt.total) * 90)));
+        onProgress?.(pct, 'fallback');
+      }
+    };
+
+    xhr.onload = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      let data: any = {};
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+      } catch {
+        data = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data?.url) {
+        onProgress?.(100, 'done');
+        resolve({
+          url: String(data.url),
+          storagePath: String(data.storagePath || `server_adverts/${advertId}/${prepared.fileName}`),
+          fileName: String(data.fileName || prepared.fileName),
+          contentType: String(data.contentType || prepared.mimeType),
+        });
+        return;
+      }
+
+      if (xhr.status === 401) {
+        reject(new AdvertUploadError(data?.error || 'Admin authentication expired. Sign in again.', 'unauthenticated', false));
+      } else if (xhr.status === 403) {
+        reject(new AdvertUploadError(data?.error || 'You do not have administrator permission to upload advert media.', 'unauthorized', false));
+      } else if (xhr.status === 413) {
+        reject(new AdvertUploadError(data?.error || 'Image exceeds the 5 MB upload limit.', 'file_too_large', false));
+      } else if (xhr.status === 415) {
+        reject(new AdvertUploadError(data?.error || 'Unsupported or corrupted image file.', 'invalid_file', false));
+      } else {
+        reject(
+          new AdvertUploadError(
+            data?.error || `Media upload failed (HTTP ${xhr.status}). Please retry.`,
+            `http_${xhr.status}`,
+            xhr.status >= 500
+          )
+        );
+      }
+    };
+
+    xhr.onerror = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      reject(new AdvertUploadError('Network connection lost during advert image upload. Please retry.', 'network_error', true));
+    };
+
+    xhr.ontimeout = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      reject(new AdvertUploadError('Image upload timed out. Check your connection and retry.', 'timeout', true));
+    };
+
+    xhr.onabort = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      reject(new AdvertUploadError('Image upload was canceled.', 'storage/canceled', true));
+    };
+
+    xhr.send(prepared.blob);
+  });
+}
+
 export async function uploadAdvertImage(
   advertId: string,
   file: File,
   options?: AdvertUploadOptions
 ): Promise<UploadedAdvertMediaResult> {
+  const onProgress = options?.onProgress;
+  const signal = options?.signal;
+
+  onProgress?.(4, 'validating');
+  throwIfAborted(signal);
+
   const safeAdvertId = String(advertId || `adv_${Date.now().toString(36)}`).replace(/[^a-zA-Z0-9_-]/g, '');
   if (!safeAdvertId || safeAdvertId.length < 3) {
-    throw new Error('Invalid campaign identifier for image upload.');
+    throw new AdvertUploadError('Invalid campaign identifier for image upload.', 'invalid_reference', false);
   }
 
   if (auth.authStateReady) {
@@ -266,22 +561,93 @@ export async function uploadAdvertImage(
   }
   const currentUser = auth.currentUser;
   if (!currentUser) {
-    throw new Error('Admin authentication session required to upload advert images.');
+    throw new AdvertUploadError(
+      'Admin authentication session required to upload advert images. Please sign in again.',
+      'storage/unauthenticated',
+      false
+    );
   }
 
+  onProgress?.(10, 'preparing');
   const prepared = await prepareAdvertImageBlob(file, options);
+  throwIfAborted(signal);
+
+  const activeBucket = configuredStorageBucket || String(storage?.app?.options?.storageBucket || '').trim();
+  if (!activeBucket) {
+    throw new AdvertUploadError(
+      'Firebase Storage bucket is not configured in the application.',
+      'storage/invalid-bucket',
+      false
+    );
+  }
+
   const storagePath = `adverts/${safeAdvertId}/${prepared.fileName}`;
+  let storageRef;
+  try {
+    storageRef = ref(storage, storagePath);
+  } catch (refErr: any) {
+    throw new AdvertUploadError(
+      `Invalid Firebase Storage reference (${storagePath}): ${refErr?.message || 'check bucket configuration'}`,
+      'storage/invalid-reference',
+      false
+    );
+  }
+
+  onProgress?.(16, 'uploading');
 
   try {
-    const storageRef = ref(storage, storagePath);
-    await uploadBytes(storageRef, prepared.blob, {
-      contentType: prepared.mimeType,
-      cacheControl: 'public, max-age=31536000',
+    const downloadURL = await new Promise<string>((resolve, reject) => {
+      const uploadTask: UploadTask = uploadBytesResumable(storageRef, prepared.blob, {
+        contentType: prepared.mimeType,
+        cacheControl: 'public, max-age=31536000',
+        customMetadata: {
+          advertId: safeAdvertId,
+          uploadedBy: currentUser.uid,
+        },
+      });
+
+      const handleAbort = () => {
+        try {
+          uploadTask.cancel();
+        } catch {}
+      };
+      signal?.addEventListener('abort', handleAbort, { once: true });
+
+      uploadTask.on(
+        'state_changed',
+        (snapshot) => {
+          if (snapshot.totalBytes > 0) {
+            const pct = Math.min(92, Math.max(16, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 90)));
+            onProgress?.(pct, 'uploading');
+          }
+        },
+        (taskError) => {
+          signal?.removeEventListener('abort', handleAbort);
+          reject(taskError);
+        },
+        async () => {
+          signal?.removeEventListener('abort', handleAbort);
+          try {
+            onProgress?.(95, 'verifying');
+            const url = await getDownloadURL(uploadTask.snapshot.ref);
+            if (!url || !/^https?:\/\//i.test(url)) {
+              reject(new AdvertUploadError('Firebase Storage returned an invalid download URL.', 'invalid_download_url', true));
+              return;
+            }
+            resolve(url);
+          } catch (urlErr) {
+            reject(urlErr);
+          }
+        }
+      );
     });
-    const downloadURL = await getDownloadURL(storageRef);
+
+    onProgress?.(100, 'done');
     return {
       downloadURL,
       storagePath,
+      fileName: prepared.fileName,
+      contentType: prepared.mimeType,
       mimeType: prepared.mimeType,
       fileSize: prepared.fileSize,
       width: prepared.width,
@@ -289,39 +655,53 @@ export async function uploadAdvertImage(
       backend: 'firebase_storage',
     };
   } catch (storageErr: any) {
-    const code = String(storageErr?.code || '').toLowerCase();
-    if (
-      code.includes('storage/unauthorized') ||
-      code.includes('storage/unknown') ||
-      code.includes('storage/retry-limit-exceeded')
-    ) {
-      const idToken = await currentUser.getIdToken();
-      const res = await fetch('/api/adverts/upload-image', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-          'Content-Type': prepared.mimeType,
-          'X-Mime-Type': prepared.mimeType,
-          'X-Advert-Id': safeAdvertId,
-          'X-File-Name': encodeURIComponent(prepared.fileName),
-        },
-        body: prepared.blob,
+    const classified = classifyFirebaseStorageError(storageErr);
+    if (classified.code === 'storage/canceled') {
+      throw new AdvertUploadError(classified.message, classified.code, true);
+    }
+
+    if (!classified.canFallbackToServer) {
+      throw new AdvertUploadError(classified.message, classified.code, classified.retryable);
+    }
+
+    console.warn(
+      `[AdvertMedia] Firebase Storage primary upload unavailable (${classified.code}): ${classified.message}. Switching to authenticated media endpoint.`
+    );
+
+    onProgress?.(20, 'fallback');
+    throwIfAborted(signal);
+    const idToken = await currentUser.getIdToken();
+
+    try {
+      const serverRes = await uploadViaServerXhr({
+        idToken,
+        advertId: safeAdvertId,
+        prepared,
+        onProgress,
+        signal,
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.url) {
-        throw new Error(data?.error || storageErr?.message || 'Failed to upload advert image.');
-      }
+
       return {
-        downloadURL: data.url,
-        storagePath: data.storagePath || `server_adverts/${safeAdvertId}/${prepared.fileName}`,
+        downloadURL: serverRes.url,
+        storagePath: serverRes.storagePath,
+        fileName: serverRes.fileName,
+        contentType: prepared.mimeType,
         mimeType: prepared.mimeType,
         fileSize: prepared.fileSize,
         width: prepared.width,
         height: prepared.height,
         backend: 'server_storage',
       };
+    } catch (fallbackErr: any) {
+      if (fallbackErr instanceof AdvertUploadError) {
+        throw fallbackErr;
+      }
+      throw new AdvertUploadError(
+        `${classified.message} Fallback upload also failed: ${fallbackErr?.message || 'Unknown error.'}`,
+        classified.code,
+        true
+      );
     }
-    throw new Error(storageErr?.message || 'Failed to upload advert image to storage.');
   }
 }
 

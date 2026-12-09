@@ -57,7 +57,14 @@ try {
 export const db = firestoreDb;
 
 export const auth = getAuth(app);
-export const storage = getStorage(app);
+const normalizedStorageBucket = String(firebaseConfig.storageBucket || '')
+  .trim()
+  .replace(/^gs:\/\//i, '')
+  .replace(/\/+$/, '');
+export const configuredStorageBucket = normalizedStorageBucket;
+export const storage = normalizedStorageBucket
+  ? getStorage(app, `gs://${normalizedStorageBucket}`)
+  : getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 
 function fromFirestoreRestValue(val: any): any {

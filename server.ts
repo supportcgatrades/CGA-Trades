@@ -80,6 +80,9 @@ const apiLimiter = rateLimit({
   standardHeaders: 'draft-7',
   validate: { trustProxy: false },
   legacyHeaders: false,
+  skip: (req) =>
+    req.method === "GET" &&
+    (req.path.startsWith("/adverts/image/") || req.path.startsWith("/profile/photo/")),
 });
 
 // Extend Request to include user
@@ -2142,6 +2145,8 @@ async function startServer() {
         return res.json({
           url,
           storagePath: `server_adverts/${safeAdvertId}/${safeFile}`,
+          fileName: safeFile,
+          contentType: mimeType,
           mimeType,
           fileSize: bodyBuf.length,
         });
@@ -2149,6 +2154,12 @@ async function startServer() {
         console.error("[Advert Media Upload Error]:", err?.message || err);
         return res.status(500).json({ error: "Failed to store advert image." });
       }
+    },
+    (err: any, _req: Request, res: Response, _next: NextFunction) => {
+      if (err?.type === "entity.too.large" || err?.status === 413) {
+        return res.status(413).json({ error: "Uploaded advert image exceeds the 5 MB storage payload limit." });
+      }
+      return res.status(400).json({ error: err?.message || "Invalid advert image upload request." });
     }
   );
 
