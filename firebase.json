@@ -1,0 +1,9 @@
+{
+  "firestore": {
+    "database": "ai-studio-remixcgatrades10-664b2773-bd6e-4c5e-8c2d-97b016496323",
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  }
+}
