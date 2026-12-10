@@ -12,6 +12,7 @@ import { ROIEngine } from "./src/services/roiService.js";
 import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import fs from "fs";
+import os from "os";
 import crypto from "crypto";
 import {
   getSupportEngineHealthStatus,
@@ -81,8 +82,18 @@ const apiLimiter = rateLimit({
   validate: { trustProxy: false },
   legacyHeaders: false,
   skip: (req) =>
-    req.method === "GET" &&
-    (req.path.startsWith("/adverts/image/") || req.path.startsWith("/profile/photo/")),
+    (req.method === "GET" &&
+      (req.path.startsWith("/adverts/image/") || req.path.startsWith("/profile/photo/"))) ||
+    (req.method === "POST" && req.path === "/adverts/upload-image"),
+});
+
+const advertUploadLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  limit: 180,
+  standardHeaders: 'draft-7',
+  validate: { trustProxy: false },
+  legacyHeaders: false,
+  message: { error: "Too many advert upload requests. Please wait a moment and retry." },
 });
 
 // Extend Request to include user
@@ -113,9 +124,24 @@ async function startServer() {
   app.use(express.json());
   app.use("/api/", apiLimiter);
 
+  const resolveWritableDataSubdir = (folderName: string): string => {
+    const candidates = [
+      path.resolve(process.cwd(), ".data", folderName),
+      path.join(os.tmpdir(), "cga-trades-data", folderName),
+    ];
+    for (const dir of candidates) {
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        return dir;
+      } catch {
+        // Fallback when container cwd is read-only
+      }
+    }
+    return path.join(os.tmpdir(), folderName);
+  };
+
   // --- PERSISTENT SUPPORT ATTACHMENT STORAGE (.data/support_attachments) ---
-  const SUPPORT_ATTACHMENTS_BASE_DIR = path.resolve(process.cwd(), ".data", "support_attachments");
-  fs.mkdirSync(SUPPORT_ATTACHMENTS_BASE_DIR, { recursive: true });
+  const SUPPORT_ATTACHMENTS_BASE_DIR = resolveWritableDataSubdir("support_attachments");
 
   const SAFE_SUPPORT_ID_RE = /^[a-zA-Z0-9_-]{3,128}$/;
   const ALLOWED_ATTACHMENT_MIMES = new Map<string, string>([
@@ -190,8 +216,7 @@ async function startServer() {
   };
 
   // --- PERSISTENT PROFILE PHOTO FALLBACK STORAGE (.data/profile_photos) ---
-  const PROFILE_PHOTOS_BASE_DIR = path.resolve(process.cwd(), ".data", "profile_photos");
-  fs.mkdirSync(PROFILE_PHOTOS_BASE_DIR, { recursive: true });
+  const PROFILE_PHOTOS_BASE_DIR = resolveWritableDataSubdir("profile_photos");
   const ALLOWED_PROFILE_PHOTO_MIMES = new Map<string, string>([
     ["image/jpeg", "jpg"],
     ["image/jpg", "jpg"],
@@ -220,8 +245,7 @@ async function startServer() {
   };
 
   // --- PERSISTENT ADVERT MEDIA STORAGE (.data/adverts) ---
-  const ADVERTS_MEDIA_BASE_DIR = path.resolve(process.cwd(), ".data", "adverts");
-  fs.mkdirSync(ADVERTS_MEDIA_BASE_DIR, { recursive: true });
+  const ADVERTS_MEDIA_BASE_DIR = resolveWritableDataSubdir("adverts");
   const resolveAdvertMediaPaths = (advertId: string, fileName: string) => {
     const safeAdvertId = advertId.replace(/[^a-zA-Z0-9_-]/g, "");
     const safeFile = fileName.replace(/[^a-zA-Z0-9._-]/g, "");
@@ -250,13 +274,17 @@ async function startServer() {
   }): boolean => {
     if (actor.isPrimaryCipher) return true;
     if (!actor.hasAdminAccess || !actor.delegatedAdmin) return false;
-    if (actor.delegatedAdmin.fullAccess) return true;
-    const modPerms = (actor.delegatedAdmin as any)?.permissions?.cadverts;
-    if (!modPerms) return false;
-    if (Array.isArray(modPerms)) {
-      return modPerms.some((a) => ["create", "edit", "manage", "delete"].includes(String(a)));
-    }
-    return Boolean(modPerms.create || modPerms.edit || modPerms.manage || modPerms.delete);
+    const actorCtx = {
+      isPrimaryCipher: false,
+      delegatedAdmin: actor.delegatedAdmin,
+      nowMs: Date.now(),
+    };
+    return (
+      hasModulePermission(actorCtx, "cadverts", "create") ||
+      hasModulePermission(actorCtx, "cadverts", "edit") ||
+      hasModulePermission(actorCtx, "cadverts", "manage") ||
+      hasModulePermission(actorCtx, "cadverts", "delete")
+    );
   };
 
   const isPrivateOrLocalHostname = (hostname: string): boolean => {
@@ -602,19 +630,39 @@ async function startServer() {
   let adminDb: admin.firestore.Firestore | null = null;
   let firebaseProjectId = "gen-lang-client-0709058371";
   let firebaseDatabaseId = "ai-studio-remixcgatrades10-664b2773-bd6e-4c5e-8c2d-97b016496323";
+  let firebaseStorageBucket = "gen-lang-client-0709058371.firebasestorage.app";
   let firebaseApiKey = "";
 
   try {
     if (fs.existsSync(configPath)) {
       const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-      if (config.projectId) firebaseProjectId = config.projectId;
-      if (config.firestoreDatabaseId) firebaseDatabaseId = config.firestoreDatabaseId;
-      if (config.apiKey) firebaseApiKey = config.apiKey;
+      if (config.projectId) firebaseProjectId = String(config.projectId).trim();
+      if (config.firestoreDatabaseId) firebaseDatabaseId = String(config.firestoreDatabaseId).trim();
+      if (config.storageBucket) firebaseStorageBucket = String(config.storageBucket).trim();
+      if (config.apiKey) firebaseApiKey = String(config.apiKey).trim();
     }
-    
+
+    if (process.env.VITE_FIREBASE_PROJECT_ID?.trim()) {
+      firebaseProjectId = process.env.VITE_FIREBASE_PROJECT_ID.trim();
+    }
+    if (
+      process.env.VITE_FIREBASE_DATABASE_ID?.trim() &&
+      !process.env.VITE_FIREBASE_DATABASE_ID.trim().endsWith('-default-rtdb')
+    ) {
+      firebaseDatabaseId = process.env.VITE_FIREBASE_DATABASE_ID.trim();
+    }
+    if (process.env.VITE_FIREBASE_STORAGE_BUCKET?.trim()) {
+      firebaseStorageBucket = process.env.VITE_FIREBASE_STORAGE_BUCKET.trim();
+    }
+    if (process.env.VITE_FIREBASE_API_KEY?.trim()) {
+      firebaseApiKey = process.env.VITE_FIREBASE_API_KEY.trim();
+    }
+    firebaseStorageBucket = firebaseStorageBucket.replace(/^gs:\/\//i, "").replace(/\/+$/, "");
+
     if (admin.apps.length === 0) {
       adminApp = admin.initializeApp({
-        projectId: firebaseProjectId
+        projectId: firebaseProjectId,
+        ...(firebaseStorageBucket ? { storageBucket: firebaseStorageBucket } : {}),
       });
     } else {
       adminApp = admin.apps[0]!;
@@ -2087,6 +2135,7 @@ async function startServer() {
   // --- ADVERT MEDIA BINARY STORAGE & URL RESOLVER ROUTES ---
   app.post(
     "/api/adverts/upload-image",
+    advertUploadLimiter,
     express.raw({ type: "*/*", limit: "6mb" }),
     async (req, res) => {
       try {
@@ -2133,6 +2182,52 @@ async function startServer() {
           rawAdvertId,
           fileName
         );
+        const firebaseStoragePath = `adverts/${safeAdvertId}/${safeFile}`;
+
+        let storageFallbackReason = "";
+        if (adminApp && firebaseStorageBucket) {
+          try {
+            const downloadToken = crypto.randomUUID();
+            const bucket = adminApp.storage().bucket(firebaseStorageBucket);
+            const fileObj = bucket.file(firebaseStoragePath);
+            await fileObj.save(bodyBuf, {
+              resumable: false,
+              metadata: {
+                contentType: mimeType,
+                cacheControl: "public, max-age=31536000",
+                metadata: {
+                  advertId: safeAdvertId,
+                  uploadedBy: actor.uid,
+                  firebaseStorageDownloadTokens: downloadToken,
+                },
+              },
+            });
+            const downloadUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(
+              firebaseStorageBucket
+            )}/o/${encodeURIComponent(firebaseStoragePath)}?alt=media&token=${encodeURIComponent(
+              downloadToken
+            )}`;
+            return res.json({
+              url: downloadUrl,
+              storagePath: firebaseStoragePath,
+              fileName: safeFile,
+              contentType: mimeType,
+              mimeType,
+              fileSize: bodyBuf.length,
+              backend: "firebase_storage",
+            });
+          } catch (gcsErr: any) {
+            storageFallbackReason = String(
+              gcsErr?.message || `Firebase Storage bucket "${firebaseStorageBucket}" unavailable.`
+            );
+            console.warn(
+              `[Advert Media Server GCS Notice] Bucket="${firebaseStorageBucket}" failed (${storageFallbackReason}); falling back to server media directory.`
+            );
+          }
+        } else {
+          storageFallbackReason = `Firebase Storage bucket is not configured.`;
+        }
+
         fs.mkdirSync(advertDir, { recursive: true });
         fs.writeFileSync(filePath, bodyBuf);
         fs.writeFileSync(
@@ -2149,6 +2244,8 @@ async function startServer() {
           contentType: mimeType,
           mimeType,
           fileSize: bodyBuf.length,
+          backend: "server_storage",
+          storageError: storageFallbackReason,
         });
       } catch (err: any) {
         console.error("[Advert Media Upload Error]:", err?.message || err);
@@ -2180,6 +2277,7 @@ async function startServer() {
         } catch {}
       }
       res.setHeader("Content-Type", mimeType);
+      res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cache-Control", "public, max-age=31536000");
       return fs.createReadStream(filePath).pipe(res);
@@ -2390,6 +2488,10 @@ async function startServer() {
       });
     }, 30 * 1000);
   }
+
+  app.all("/api/*", (_req, res) => {
+    return res.status(404).json({ error: "API route not found." });
+  });
 
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

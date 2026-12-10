@@ -795,7 +795,7 @@ export function validateAdvertRecordForSave(
     if (!record.title.trim() && !record.message.trim() && !record.imageConfig?.url) {
       return 'Provide a title, message, or banner image for the floating advert.';
     }
-    if (!record.title.trim() || !record.message.trim()) {
+    if (options?.isPublishing && (!record.title.trim() || !record.message.trim())) {
       return 'Title and Message are required for floating advertisements.';
     }
   } else {
@@ -825,6 +825,181 @@ export function buildSanitizedAdvertPayload(
   if (meta?.updatedByUid) payload.updatedByUid = meta.updatedByUid;
   if (meta?.updatedByEmail) payload.updatedByEmail = meta.updatedByEmail;
   return sanitizeFirestoreValue(payload);
+}
+
+/**
+ * Idempotently updates a matching advert by id in an adverts array or appends it once if absent.
+ * Guarantees retries never create duplicate advert documents or duplicate array records.
+ */
+export function upsertAdvertRecordInList(
+  rawAdverts: any[],
+  targetRecord: Record<string, any>
+): any[] {
+  const targetId = String(targetRecord?.id || '').trim();
+  const list = Array.isArray(rawAdverts)
+    ? rawAdverts.filter((item) => item && typeof item === 'object')
+    : [];
+  const existingIdx = targetId
+    ? list.findIndex((item) => String(item?.id || '').trim() === targetId)
+    : -1;
+
+  const nextList =
+    existingIdx >= 0
+      ? list.map((item, idx) => (idx === existingIdx ? targetRecord : item))
+      : [...list, targetRecord];
+
+  return sanitizeFirestoreValue(nextList);
+}
+
+export interface UploadedMediaDescriptor {
+  downloadURL: string;
+  storagePath: string;
+  fileName: string;
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  fileSize: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Produces the updated AdvertRecord and Firestore payload right after media upload completes.
+ * Unsaved new campaigns are persisted as 'draft' (active: false) so uploading images never
+ * prematurely publishes incomplete campaigns while still persisting slides durably to Firestore.
+ */
+export function buildPostUploadAdvertRecord(params: {
+  draft: AdvertRecord;
+  editingId: string | null;
+  uploadedMedia: UploadedMediaDescriptor[];
+  mode: 'append' | 'replace-active';
+  activeSlideIndex: number;
+  nowIso?: string;
+  updatedByUid?: string;
+  updatedByEmail?: string;
+}): {
+  nextDraft: AdvertRecord;
+  nextSelectedSlideIndex: number;
+  firestoreRecord: Record<string, any>;
+} {
+  const {
+    draft,
+    editingId,
+    uploadedMedia,
+    mode,
+    activeSlideIndex,
+    nowIso = new Date().toISOString(),
+    updatedByUid,
+    updatedByEmail,
+  } = params;
+
+  const targetId = editingId || draft.id || `adv_${Date.now().toString(36)}`;
+  const targetStatus: AdvertStatus = editingId ? draft.status : 'draft';
+  const targetActive = targetStatus === 'published';
+
+  let nextSelectedSlideIndex = activeSlideIndex;
+  let nextDraft: AdvertRecord;
+
+  if (draft.format === 'floating') {
+    const res = uploadedMedia[0];
+    const nextImg = res
+      ? normalizeImageConfig({
+          ...draft.imageConfig,
+          sourceType: 'upload',
+          url: res.downloadURL,
+          originalUrl: res.downloadURL,
+          storagePath: res.storagePath,
+          fileName: res.fileName,
+          contentType: res.contentType,
+          mimeType: res.mimeType,
+          fileSize: res.fileSize,
+          naturalWidth: res.width,
+          naturalHeight: res.height,
+          cropRect: { x: 0, y: 0, width: 100, height: 100 },
+          zoom: 1,
+          focalX: 50,
+          focalY: 50,
+        })
+      : draft.imageConfig;
+
+    nextDraft = normalizeAdvertRecord({
+      ...draft,
+      id: targetId,
+      status: targetStatus,
+      active: targetActive,
+      imageUrl: nextImg.url,
+      imageConfig: nextImg,
+      createdAt: draft.createdAt || nowIso,
+      updatedAt: nowIso,
+    });
+  } else {
+    const nextSlides = [...(draft.slides || [])];
+    if (mode === 'replace-active' && nextSlides[activeSlideIndex] && uploadedMedia[0]) {
+      const res = uploadedMedia[0];
+      nextSlides[activeSlideIndex] = {
+        ...nextSlides[activeSlideIndex],
+        image: normalizeImageConfig({
+          ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
+          sourceType: 'upload',
+          url: res.downloadURL,
+          originalUrl: res.downloadURL,
+          storagePath: res.storagePath,
+          fileName: res.fileName,
+          contentType: res.contentType,
+          mimeType: res.mimeType,
+          fileSize: res.fileSize,
+          naturalWidth: res.width,
+          naturalHeight: res.height,
+        }),
+      };
+      nextSelectedSlideIndex = activeSlideIndex;
+    } else {
+      for (const res of uploadedMedia) {
+        nextSlides.push({
+          id: `slide_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          title: '',
+          message: '',
+          ctaText: '',
+          redirectLink: '',
+          image: normalizeImageConfig({
+            ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
+            sourceType: 'upload',
+            url: res.downloadURL,
+            originalUrl: res.downloadURL,
+            storagePath: res.storagePath,
+            fileName: res.fileName,
+            contentType: res.contentType,
+            mimeType: res.mimeType,
+            fileSize: res.fileSize,
+            naturalWidth: res.width,
+            naturalHeight: res.height,
+          }),
+        });
+      }
+      nextSelectedSlideIndex = Math.max(0, nextSlides.length - 1);
+    }
+
+    nextDraft = normalizeAdvertRecord({
+      ...draft,
+      id: targetId,
+      status: targetStatus,
+      active: targetActive,
+      imageUrl: nextSlides[0]?.image?.url || '',
+      slides: nextSlides,
+      createdAt: draft.createdAt || nowIso,
+      updatedAt: nowIso,
+    });
+  }
+
+  const firestoreRecord = buildSanitizedAdvertPayload(nextDraft, {
+    updatedByUid,
+    updatedByEmail,
+  });
+
+  return {
+    nextDraft,
+    nextSelectedSlideIndex,
+    firestoreRecord,
+  };
 }
 
 /**

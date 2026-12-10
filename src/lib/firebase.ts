@@ -65,6 +65,8 @@ export const configuredStorageBucket = normalizedStorageBucket;
 export const storage = normalizedStorageBucket
   ? getStorage(app, `gs://${normalizedStorageBucket}`)
   : getStorage(app);
+storage.maxUploadRetryTime = 15000;
+storage.maxOperationRetryTime = 15000;
 export const googleProvider = new GoogleAuthProvider();
 
 function fromFirestoreRestValue(val: any): any {

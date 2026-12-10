@@ -19,6 +19,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/adverts/*"
+  to = "/.netlify/functions/advert-media"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

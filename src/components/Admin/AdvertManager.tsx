@@ -55,6 +55,7 @@ import {
   DEFAULT_ADVERT_IMAGE_CONFIG,
   DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG,
   anchorToCoords,
+  buildPostUploadAdvertRecord,
   buildSanitizedAdvertPayload,
   buildTargetedStatusUpdateList,
   clampPositionCoords,
@@ -65,11 +66,13 @@ import {
   normalizeImageConfig,
   resolveCarouselImageConfig,
   sanitizeFirestoreValue,
+  upsertAdvertRecordInList,
   validateAdvertRecordForSave,
 } from '../../types/advert';
 import {
   AdvertUploadError,
   type AdvertUploadStage,
+  type UploadedAdvertMediaResult,
   deleteUnusedAdvertAsset,
   uploadAdvertImage,
   validateAdvertImageFile,
@@ -176,10 +179,19 @@ export default function AdvertManager({
     files: File[];
     replaceActive: boolean;
   } | null>(null);
+  const [pendingFirestoreSync, setPendingFirestoreSync] = useState<{
+    advertId: string;
+    errorMessage: string;
+    uploadedAssets: UploadedAdvertMediaResult[];
+  } | null>(null);
+  const [isRetryingFirestoreSync, setIsRetryingFirestoreSync] = useState(false);
+  const [storageFallbackNotice, setStorageFallbackNotice] = useState<string | null>(null);
   const [togglingCampaignId, setTogglingCampaignId] = useState<string | null>(null);
   const [isDragOverUpload, setIsDragOverUpload] = useState(false);
   const [showImageEditor, setShowImageEditor] = useState(false);
   const isUploadingLockRef = useRef(false);
+  const latestDraftRef = useRef<AdvertRecord>(draft);
+  latestDraftRef.current = draft;
   const uploadAbortControllerRef = useRef<AbortController | null>(null);
   const unsavedUploadedAssetsRef = useRef<Array<{ url: string; storagePath: string }>>([]);
   const singleFileInputRef = useRef<HTMLInputElement>(null);
@@ -259,6 +271,8 @@ export default function AdvertManager({
     setUrlError(null);
     setUrlVerifiedInfo(null);
     setFailedUploadInfo(null);
+    setPendingFirestoreSync(null);
+    setStorageFallbackNotice(null);
     setUploadProgress(null);
     setUploadStage(null);
     setShowImageEditor(false);
@@ -280,13 +294,46 @@ export default function AdvertManager({
     setUrlError(null);
     setUrlVerifiedInfo(null);
     setFailedUploadInfo(null);
+    setPendingFirestoreSync(null);
+    setStorageFallbackNotice(null);
     setUploadProgress(null);
     setUploadStage(null);
     setShowImageEditor(normalized.format === 'carousel');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Handle single or multi-file image uploads
+  const persistAdvertRecordToFirestore = async (
+    recordToSave: Record<string, any>
+  ): Promise<any[]> => {
+    const advertsRef = doc(db, 'settings', 'adverts');
+    const snap = await getDoc(advertsRef);
+    const existingRaw: any[] =
+      snap.exists() && Array.isArray(snap.data()?.adverts)
+        ? snap.data()!.adverts
+        : adverts || [];
+
+    const nextList = upsertAdvertRecordInList(existingRaw, recordToSave);
+    const docPayload = sanitizeFirestoreValue({
+      adverts: nextList,
+      updatedAt: recordToSave.updatedAt || new Date().toISOString(),
+    });
+
+    if (snap.exists()) {
+      await updateDoc(advertsRef, docPayload);
+    } else {
+      await setDoc(advertsRef, docPayload, { merge: true });
+    }
+    return nextList;
+  };
+
+  const clearPersistedAssetRefs = (persistedUrls: string[]) => {
+    const urlSet = new Set(persistedUrls);
+    unsavedUploadedAssetsRef.current = unsavedUploadedAssetsRef.current.filter(
+      (item) => !urlSet.has(item.url)
+    );
+  };
+
+  // Handle single or multi-file image uploads (Storage upload followed by required Firestore persistence)
   const processUploadedFiles = async (fileList: FileList | File[]) => {
     if (!canCreateOrEdit) {
       toast.error('You do not have permission to modify adverts.');
@@ -299,7 +346,9 @@ export default function AdvertManager({
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    const targetFiles = draft.format === 'carousel' ? files : [files[0]];
+    const currentFormat = latestDraftRef.current.format;
+    const targetFiles = currentFormat === 'carousel' ? files : [files[0]];
+    const targetAdvertId = editingId || latestDraftRef.current.id;
 
     const abortController = new AbortController();
     uploadAbortControllerRef.current = abortController;
@@ -312,16 +361,7 @@ export default function AdvertManager({
     setUrlVerifiedInfo(null);
 
     try {
-      const uploadedResults: Array<{
-        downloadURL: string;
-        storagePath: string;
-        fileName: string;
-        contentType: 'image/jpeg' | 'image/png' | 'image/webp';
-        mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
-        fileSize: number;
-        width: number;
-        height: number;
-      }> = [];
+      const uploadedResults: UploadedAdvertMediaResult[] = [];
 
       const totalCount = targetFiles.length;
       for (let i = 0; i < totalCount; i++) {
@@ -330,11 +370,11 @@ export default function AdvertManager({
         if (!check.valid) {
           throw new AdvertUploadError(check.error || 'Unsupported file.', 'invalid_file', false);
         }
-        const uploaded = await uploadAdvertImage(draft.id, file, {
+        const uploaded = await uploadAdvertImage(targetAdvertId, file, {
           signal: abortController.signal,
           onProgress: (pct, stage) => {
-            const overall = Math.round(((i + pct / 100) / totalCount) * 100);
-            setUploadProgress(Math.min(100, Math.max(4, overall)));
+            const overall = Math.round(((i + pct / 100) / totalCount) * 92);
+            setUploadProgress(Math.min(92, Math.max(4, overall)));
             setUploadStage(stage);
           },
         });
@@ -345,75 +385,91 @@ export default function AdvertManager({
         uploadedResults.push(uploaded);
       }
 
-      if (draft.format === 'floating') {
-        const res = uploadedResults[0];
-        updateDraft((prev) => ({
-          ...prev,
-          imageUrl: res.downloadURL,
-          imageConfig: normalizeImageConfig({
-            ...prev.imageConfig,
-            sourceType: 'upload',
-            url: res.downloadURL,
-            originalUrl: res.downloadURL,
-            storagePath: res.storagePath,
-            fileName: res.fileName,
-            contentType: res.contentType,
-            mimeType: res.mimeType,
-            fileSize: res.fileSize,
-            naturalWidth: res.width,
-            naturalHeight: res.height,
-            cropRect: { x: 0, y: 0, width: 100, height: 100 },
-            zoom: 1,
-            focalX: 50,
-            focalY: 50,
-          }),
-        }));
-        setUrlInput(res.downloadURL);
-        setUrlVerifiedInfo(`Uploaded (${res.width}×${res.height})`);
-      } else {
-        updateDraft((prev) => {
-          const nextSlides = [...prev.slides];
-          for (const res of uploadedResults) {
-            nextSlides.push({
-              id: `slide_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-              title: '',
-              message: '',
-              ctaText: '',
-              redirectLink: '',
-              image: normalizeImageConfig({
-                ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
-                sourceType: 'upload',
-                url: res.downloadURL,
-                originalUrl: res.downloadURL,
-                storagePath: res.storagePath,
-                fileName: res.fileName,
-                contentType: res.contentType,
-                mimeType: res.mimeType,
-                fileSize: res.fileSize,
-                naturalWidth: res.width,
-                naturalHeight: res.height,
-              }),
-            });
-          }
-          setSelectedSlideIndex(Math.max(0, nextSlides.length - 1));
-          return { ...prev, slides: nextSlides };
+      const { nextDraft, nextSelectedSlideIndex, firestoreRecord } = buildPostUploadAdvertRecord({
+        draft: latestDraftRef.current,
+        editingId,
+        uploadedMedia: uploadedResults,
+        mode: 'append',
+        activeSlideIndex: selectedSlideIndex,
+        updatedByUid: auth.currentUser?.uid,
+        updatedByEmail: auth.currentUser?.email || undefined,
+      });
+
+      setDraft(nextDraft);
+      latestDraftRef.current = nextDraft;
+      if (nextDraft.format === 'carousel') {
+        setSelectedSlideIndex(nextSelectedSlideIndex);
+      }
+      const last = uploadedResults[uploadedResults.length - 1];
+      setUrlInput(last.downloadURL);
+
+      const fallbackResults = uploadedResults.filter((r) => r.backend === 'server_storage');
+      const fallbackWarning =
+        fallbackResults.length > 0
+          ? fallbackResults[0].storageFallbackReason ||
+            'Firebase Storage bucket was unavailable; image stored on server fallback storage.'
+          : null;
+
+      setUploadProgress(96);
+      setUploadStage('verifying');
+
+      try {
+        await persistAdvertRecordToFirestore(firestoreRecord);
+      } catch (fsErr: any) {
+        const fsMsg = fsErr?.message || 'Firestore write rejected or offline.';
+        setPendingFirestoreSync({
+          advertId: String(firestoreRecord.id),
+          errorMessage: fsMsg,
+          uploadedAssets: uploadedResults,
         });
-        const last = uploadedResults[uploadedResults.length - 1];
-        const dimStatus = inspectCarouselImageDimensions(last.width, last.height);
-        setUrlInput(last.downloadURL);
-        setUrlVerifiedInfo(
+        if (fallbackWarning) {
+          setStorageFallbackNotice(fallbackWarning);
+        }
+        setUrlError(
+          `Image uploaded (${last.width}×${last.height}), but saving campaign metadata to Firestore failed: ${fsMsg}. Use "Retry Save to Database" below without re-uploading.`
+        );
+        toast.error('Image uploaded, but saving to Firestore failed. Retry database save below.');
+        return;
+      }
+
+      setUploadProgress(100);
+      setUploadStage('done');
+      clearPersistedAssetRefs(uploadedResults.map((r) => r.downloadURL));
+      if (!editingId) {
+        setEditingId(String(firestoreRecord.id));
+        setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
+      }
+      setPendingFirestoreSync(null);
+      setFailedUploadInfo(null);
+
+      if (fallbackWarning) {
+        setStorageFallbackNotice(
+          `${fallbackWarning} Media was served via fallback server storage instead of Firebase Storage.`
+        );
+        toast.warning(
           uploadedResults.length > 1
-            ? `Added ${uploadedResults.length} slides (latest: ${last.width}×${last.height} — ${dimStatus.headline})`
-            : `Uploaded (${last.width}×${last.height} — ${dimStatus.headline})`
+            ? `${uploadedResults.length} images saved via server fallback (Firebase Storage unavailable).`
+            : 'Image saved via server fallback (Firebase Storage unavailable).'
+        );
+      } else {
+        setStorageFallbackNotice(null);
+        toast.success(
+          uploadedResults.length > 1
+            ? `${uploadedResults.length} banner images uploaded and saved to Firestore.`
+            : 'Banner image uploaded and saved to Firestore.'
         );
       }
 
-      setFailedUploadInfo(null);
-      toast.success(
-        uploadedResults.length > 1
-          ? `${uploadedResults.length} banner images uploaded.`
-          : 'Banner image uploaded and ready.'
-      );
+      if (nextDraft.format === 'floating') {
+        setUrlVerifiedInfo(`Uploaded & saved (${last.width}×${last.height})`);
+      } else {
+        const dimStatus = inspectCarouselImageDimensions(last.width, last.height);
+        setUrlVerifiedInfo(
+          uploadedResults.length > 1
+            ? `Saved ${uploadedResults.length} slides to Firestore (latest: ${last.width}×${last.height} — ${dimStatus.headline})`
+            : `Uploaded & saved (${last.width}×${last.height} — ${dimStatus.headline})`
+        );
+      }
     } catch (err: any) {
       if (err instanceof AdvertUploadError && err.code === 'storage/canceled') {
         setUrlError(null);
@@ -435,7 +491,7 @@ export default function AdvertManager({
     }
   };
 
-  // Replace current carousel slide's image via file
+  // Replace current carousel slide's image via file (Storage upload followed by Firestore persistence)
   const handleReplaceActiveSlideFile = async (file: File) => {
     if (!canCreateOrEdit) return;
     if (isUploadingLockRef.current) {
@@ -449,6 +505,10 @@ export default function AdvertManager({
       return;
     }
 
+    const previousSlideUrl = activeImageConfig.url;
+    const previousSlidePath = activeImageConfig.storagePath;
+    const targetAdvertId = editingId || latestDraftRef.current.id;
+
     const abortController = new AbortController();
     uploadAbortControllerRef.current = abortController;
     isUploadingLockRef.current = true;
@@ -460,10 +520,10 @@ export default function AdvertManager({
     setUrlVerifiedInfo(null);
 
     try {
-      const uploaded = await uploadAdvertImage(draft.id, file, {
+      const uploaded = await uploadAdvertImage(targetAdvertId, file, {
         signal: abortController.signal,
         onProgress: (pct, stage) => {
-          setUploadProgress(pct);
+          setUploadProgress(Math.min(92, pct));
           setUploadStage(stage);
         },
       });
@@ -472,48 +532,82 @@ export default function AdvertManager({
         storagePath: uploaded.storagePath,
       });
 
-      updateActiveImageConfig((img) =>
-        draft.format === 'carousel'
-          ? normalizeImageConfig({
-              ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
-              sourceType: 'upload',
-              url: uploaded.downloadURL,
-              originalUrl: uploaded.downloadURL,
-              storagePath: uploaded.storagePath,
-              fileName: uploaded.fileName,
-              contentType: uploaded.contentType,
-              mimeType: uploaded.mimeType,
-              fileSize: uploaded.fileSize,
-              naturalWidth: uploaded.width,
-              naturalHeight: uploaded.height,
-            })
-          : normalizeImageConfig({
-              ...img,
-              sourceType: 'upload',
-              url: uploaded.downloadURL,
-              originalUrl: uploaded.downloadURL,
-              storagePath: uploaded.storagePath,
-              fileName: uploaded.fileName,
-              contentType: uploaded.contentType,
-              mimeType: uploaded.mimeType,
-              fileSize: uploaded.fileSize,
-              naturalWidth: uploaded.width,
-              naturalHeight: uploaded.height,
-              cropRect: { x: 0, y: 0, width: 100, height: 100 },
-              zoom: 1,
-              focalX: 50,
-              focalY: 50,
-            })
-      );
-      const replaceDimStatus = inspectCarouselImageDimensions(uploaded.width, uploaded.height);
+      const { nextDraft, firestoreRecord } = buildPostUploadAdvertRecord({
+        draft: latestDraftRef.current,
+        editingId,
+        uploadedMedia: [uploaded],
+        mode: 'replace-active',
+        activeSlideIndex: selectedSlideIndex,
+        updatedByUid: auth.currentUser?.uid,
+        updatedByEmail: auth.currentUser?.email || undefined,
+      });
+
+      setDraft(nextDraft);
+      latestDraftRef.current = nextDraft;
       setUrlInput(uploaded.downloadURL);
-      setUrlVerifiedInfo(
-        draft.format === 'carousel'
-          ? `Replaced (${uploaded.width}×${uploaded.height} — ${replaceDimStatus.headline})`
-          : `Replaced (${uploaded.width}×${uploaded.height})`
-      );
+
+      const fallbackWarning =
+        uploaded.backend === 'server_storage'
+          ? uploaded.storageFallbackReason ||
+            'Firebase Storage bucket was unavailable; image stored on server fallback storage.'
+          : null;
+
+      setUploadProgress(96);
+      setUploadStage('verifying');
+
+      let nextList: any[];
+      try {
+        nextList = await persistAdvertRecordToFirestore(firestoreRecord);
+      } catch (fsErr: any) {
+        const fsMsg = fsErr?.message || 'Firestore write rejected or offline.';
+        setPendingFirestoreSync({
+          advertId: String(firestoreRecord.id),
+          errorMessage: fsMsg,
+          uploadedAssets: [uploaded],
+        });
+        if (fallbackWarning) {
+          setStorageFallbackNotice(fallbackWarning);
+        }
+        setUrlError(
+          `Replacement image uploaded (${uploaded.width}×${uploaded.height}), but saving to Firestore failed: ${fsMsg}. Use "Retry Save to Database" below without re-uploading.`
+        );
+        toast.error('Image uploaded, but saving to Firestore failed. Retry database save below.');
+        return;
+      }
+
+      setUploadProgress(100);
+      setUploadStage('done');
+      clearPersistedAssetRefs([uploaded.downloadURL]);
+      if (!editingId) {
+        setEditingId(String(firestoreRecord.id));
+        setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
+      }
+      if (previousSlideUrl || previousSlidePath) {
+        void deleteUnusedAdvertAsset(
+          { url: previousSlideUrl, storagePath: previousSlidePath },
+          nextList
+        );
+      }
+
+      setPendingFirestoreSync(null);
       setFailedUploadInfo(null);
-      toast.success('Slide image replaced.');
+
+      const replaceDimStatus = inspectCarouselImageDimensions(uploaded.width, uploaded.height);
+      setUrlVerifiedInfo(
+        nextDraft.format === 'carousel'
+          ? `Replaced & saved (${uploaded.width}×${uploaded.height} — ${replaceDimStatus.headline})`
+          : `Replaced & saved (${uploaded.width}×${uploaded.height})`
+      );
+
+      if (fallbackWarning) {
+        setStorageFallbackNotice(
+          `${fallbackWarning} Replacement saved via fallback server storage instead of Firebase Storage.`
+        );
+        toast.warning('Slide image saved via server fallback (Firebase Storage unavailable).');
+      } else {
+        setStorageFallbackNotice(null);
+        toast.success('Slide image replaced and saved to Firestore.');
+      }
     } catch (err: any) {
       if (err instanceof AdvertUploadError && err.code === 'storage/canceled') {
         setUrlError(null);
@@ -532,6 +626,55 @@ export default function AdvertManager({
       setIsUploadingImage(false);
       setUploadProgress(null);
       setUploadStage(null);
+    }
+  };
+
+  const handleRetryFirestoreSync = async () => {
+    if (!pendingFirestoreSync || isRetryingFirestoreSync || isUploadingLockRef.current) return;
+    setIsRetryingFirestoreSync(true);
+    try {
+      const currentDraft = latestDraftRef.current;
+      const nowIso = new Date().toISOString();
+      const targetId = editingId || pendingFirestoreSync.advertId || currentDraft.id;
+      const targetStatus: AdvertStatus = editingId ? currentDraft.status : 'draft';
+      const candidateRecord = normalizeAdvertRecord({
+        ...currentDraft,
+        id: targetId,
+        status: targetStatus,
+        active: targetStatus === 'published',
+        imageUrl:
+          currentDraft.format === 'floating'
+            ? currentDraft.imageConfig.url
+            : currentDraft.slides[0]?.image?.url || '',
+        createdAt: currentDraft.createdAt || nowIso,
+        updatedAt: nowIso,
+      });
+      const firestoreRecord = buildSanitizedAdvertPayload(candidateRecord, {
+        updatedByUid: auth.currentUser?.uid,
+        updatedByEmail: auth.currentUser?.email || undefined,
+      });
+
+      await persistAdvertRecordToFirestore(firestoreRecord);
+
+      clearPersistedAssetRefs(pendingFirestoreSync.uploadedAssets.map((a) => a.downloadURL));
+      if (!editingId) {
+        setEditingId(String(firestoreRecord.id));
+        setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
+      }
+      setDraft(candidateRecord);
+      setPendingFirestoreSync(null);
+      setUrlError(null);
+      setUrlVerifiedInfo('Synced existing uploaded media to Firestore without re-uploading.');
+      toast.success('Banner images saved to Firestore.');
+    } catch (err: any) {
+      const fsMsg = err?.message || 'Firestore write failed.';
+      setPendingFirestoreSync((prev) => (prev ? { ...prev, errorMessage: fsMsg } : null));
+      setUrlError(
+        `Database retry failed: ${fsMsg}. Your uploaded files are preserved — retry saving when connection/permissions recover.`
+      );
+      toast.error('Database save retry failed: ' + fsMsg);
+    } finally {
+      setIsRetryingFirestoreSync(false);
     }
   };
 
@@ -740,32 +883,7 @@ export default function AdvertManager({
         updatedByEmail: auth.currentUser?.email || undefined,
       });
 
-      const advertsRef = doc(db, 'settings', 'adverts');
-      const snap = await getDoc(advertsRef);
-      const existingRaw: any[] = snap.exists() && Array.isArray(snap.data()?.adverts)
-        ? snap.data()!.adverts
-        : adverts || [];
-
-      const existsIndex = editingId
-        ? existingRaw.findIndex((item: any) => String(item?.id || '') === editingId)
-        : -1;
-
-      const nextListRaw =
-        editingId && existsIndex >= 0
-          ? existingRaw.map((item: any, idx: number) => (idx === existsIndex ? recordToSave : item))
-          : [...existingRaw, recordToSave];
-
-      const nextList = sanitizeFirestoreValue(nextListRaw);
-      const docPayload = sanitizeFirestoreValue({
-        adverts: nextList,
-        updatedAt: nowIso,
-      });
-
-      if (snap.exists()) {
-        await updateDoc(advertsRef, docPayload);
-      } else {
-        await setDoc(advertsRef, docPayload, { merge: true });
-      }
+      const nextList = await persistAdvertRecordToFirestore(recordToSave);
 
       // Remove unsaved draft tracker entries that were replaced/not included in final record, without deleting saved images
       const staleDrafts = [...unsavedUploadedAssetsRef.current];
@@ -780,6 +898,9 @@ export default function AdvertManager({
           await deleteUnusedAdvertAsset(oldRef, nextList);
         }
       }
+
+      setPendingFirestoreSync(null);
+      setStorageFallbackNotice(null);
 
       toast.success(
         targetStatus === 'draft'
@@ -1538,6 +1659,17 @@ export default function AdvertManager({
                     <AlertCircle size={14} className="shrink-0 mt-0.5" />
                     <span>{urlError}</span>
                   </div>
+                  {pendingFirestoreSync && (
+                    <button
+                      type="button"
+                      disabled={isRetryingFirestoreSync}
+                      onClick={handleRetryFirestoreSync}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-40"
+                    >
+                      <RefreshCw size={11} className={isRetryingFirestoreSync ? 'animate-spin' : ''} />
+                      {isRetryingFirestoreSync ? 'Syncing...' : 'Retry Save to Database'}
+                    </button>
+                  )}
                   {failedUploadInfo && !isUploadingImage && (
                     <button
                       type="button"
@@ -1547,6 +1679,13 @@ export default function AdvertManager({
                       <RefreshCw size={11} /> Retry Upload
                     </button>
                   )}
+                </div>
+              )}
+
+              {storageFallbackNotice && (
+                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 text-[11px] font-semibold">
+                  <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                  <span>{storageFallbackNotice}</span>
                 </div>
               )}
 
@@ -2538,7 +2677,7 @@ export default function AdvertManager({
                   className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-widest shadow-lg inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
                 >
                   <Play size={13} />
-                  {isSaving ? 'Saving...' : editingId ? 'Update & Publish' : 'Publish Campaign'}
+                  {isSaving ? 'Saving...' : editingId && draft.status !== 'draft' ? 'Update & Publish' : 'Publish Campaign'}
                 </button>
               </div>
             )}

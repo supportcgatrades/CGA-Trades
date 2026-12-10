@@ -42,15 +42,22 @@ service firebase.storage {
                    isAllowedSupportAttachmentMime();
     }
 
+    function isAllowedAdvertImageMime() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
     function isAuthorizedAdvertAdmin() {
       return isSignedIn() && (
         request.auth.uid == '3yV3rfcUzob5v9ltfVcMw0PL6tQ2' ||
-        request.auth.token.email in [
-          'support@tavariwave.network',
-          'contact.cga.usa@gmail.com',
-          'tavariwavenetwork@gmail.com',
-          'unusualactivitiesteam@gmail.com'
-        ] ||
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email in [
+            'support@tavariwave.network',
+            'contact.cga.usa@gmail.com',
+            'tavariwavenetwork@gmail.com',
+            'unusualactivitiesteam@gmail.com'
+          ]
+        ) ||
         request.auth.token.get('role', '') == 'cipher' ||
         request.auth.token.get('admin', false) == true ||
         request.auth.token.get('isAdmin', false) == true ||
@@ -68,7 +75,7 @@ service firebase.storage {
                    request.resource != null &&
                    request.resource.size > 0 &&
                    request.resource.size <= 10 * 1024 * 1024 &&
-                   isAllowedProfilePhotoMime();
+                   isAllowedAdvertImageMime();
       allow delete: if isAuthorizedAdvertAdmin() &&
                     advertId.size() >= 3 &&
                     fileName.size() >= 3;
