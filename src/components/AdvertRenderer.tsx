@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,17 +12,23 @@ import { cn } from '../lib/utils';
 import {
   ADVERT_IMAGE_PRESET_SPECS,
   AdvertAspectRatio,
+  AdvertCarouselTransitionEffect,
   AdvertDisplayEffect,
   AdvertImageConfig,
   AdvertPositionCoords,
   AdvertRecord,
   AdvertSlide,
   AdvertStyleTemplate,
+  CAROUSEL_STANDARD_ASPECT_CSS,
   clampPositionCoords,
+  resolveCarouselImageConfig,
+  resolveViewportImageConfig,
 } from '../types/advert';
 
 function aspectRatioToCss(ratio: AdvertAspectRatio): string | undefined {
   switch (ratio) {
+    case '6.4:1':
+      return CAROUSEL_STANDARD_ASPECT_CSS;
     case '21:9':
       return '21 / 9';
     case '16:9':
@@ -44,7 +50,6 @@ function getTemplateCardColors(
   titleStyle: React.CSSProperties;
   messageStyle: React.CSSProperties;
   ctaStyle: React.CSSProperties;
-  closeStyle: React.CSSProperties;
   accentBarClass?: string;
 } {
   if (template === 'neon') {
@@ -53,7 +58,8 @@ function getTemplateCardColors(
         backgroundColor: '#0b031c',
         borderColor: 'rgba(168, 85, 247, 0.72)',
         color: '#f3e8ff',
-        boxShadow: '0 22px 48px -12px rgba(88, 28, 135, 0.55)',
+        boxShadow:
+          '0 24px 56px -14px rgba(88, 28, 135, 0.58), 0 10px 24px -8px rgba(0, 0, 0, 0.48)',
       },
       titleStyle: {
         backgroundImage: 'linear-gradient(90deg, #c084fc, #22d3ee)',
@@ -65,11 +71,6 @@ function getTemplateCardColors(
         backgroundImage: 'linear-gradient(90deg, #9333ea, #06b6d4)',
         color: '#ffffff',
         borderColor: 'transparent',
-      },
-      closeStyle: {
-        backgroundColor: 'rgba(255,255,255,0.1)',
-        color: '#f3e8ff',
-        borderColor: 'rgba(255,255,255,0.16)',
       },
       accentBarClass: 'bg-gradient-to-r from-transparent via-cyan-400 to-transparent',
     };
@@ -83,19 +84,13 @@ function getTemplateCardColors(
         borderWidth: '2px',
         borderRadius: '0px',
         color: '#ffffff',
-        boxShadow: '6px 6px 0px 0px rgba(0, 158, 66, 0.85)',
+        boxShadow: '6px 6px 0px 0px rgba(0, 158, 66, 0.85), 0 18px 40px -10px rgba(0, 0, 0, 0.45)',
       },
       titleStyle: { color: '#ffffff' },
       messageStyle: { color: '#e5e7eb' },
       ctaStyle: {
         backgroundColor: '#ffffff',
         color: '#050505',
-        borderColor: '#ffffff',
-        borderRadius: '0px',
-      },
-      closeStyle: {
-        backgroundColor: '#050505',
-        color: '#ffffff',
         borderColor: '#ffffff',
         borderRadius: '0px',
       },
@@ -108,7 +103,8 @@ function getTemplateCardColors(
         backgroundImage: 'linear-gradient(135deg, #160e07 0%, #241409 100%)',
         borderColor: 'rgba(245, 158, 11, 0.45)',
         color: '#fffbeb',
-        boxShadow: '0 22px 48px -12px rgba(120, 53, 15, 0.5)',
+        boxShadow:
+          '0 24px 56px -14px rgba(120, 53, 15, 0.54), 0 10px 26px -8px rgba(0, 0, 0, 0.42)',
       },
       titleStyle: { color: '#fef3c7' },
       messageStyle: { color: '#fde68a' },
@@ -116,11 +112,6 @@ function getTemplateCardColors(
         backgroundColor: '#d97706',
         color: '#ffffff',
         borderColor: 'rgba(251, 191, 36, 0.4)',
-      },
-      closeStyle: {
-        backgroundColor: 'rgba(255,255,255,0.1)',
-        color: '#fef3c7',
-        borderColor: 'rgba(251, 191, 36, 0.25)',
       },
     };
   }
@@ -132,7 +123,8 @@ function getTemplateCardColors(
             backgroundColor: '#11141b',
             borderColor: 'rgba(255,255,255,0.14)',
             color: '#f8fafc',
-            boxShadow: '0 20px 50px -12px rgba(0, 0, 0, 0.65)',
+            boxShadow:
+              '0 24px 60px -14px rgba(0, 0, 0, 0.72), 0 10px 24px -6px rgba(0, 0, 0, 0.45)',
           },
           titleStyle: { color: '#ffffff' },
           messageStyle: { color: '#cbd5e1' },
@@ -141,18 +133,14 @@ function getTemplateCardColors(
             color: '#ffffff',
             borderColor: '#009e42',
           },
-          closeStyle: {
-            backgroundColor: 'rgba(255,255,255,0.08)',
-            color: '#cbd5e1',
-            borderColor: 'rgba(255,255,255,0.12)',
-          },
         }
       : {
           containerStyle: {
             backgroundColor: '#ffffff',
-            borderColor: '#cbd5e1',
+            borderColor: 'rgba(15, 23, 42, 0.10)',
             color: '#0f172a',
-            boxShadow: '0 20px 44px -12px rgba(15, 23, 42, 0.18)',
+            boxShadow:
+              '0 22px 52px -12px rgba(15, 23, 42, 0.22), 0 8px 20px -6px rgba(15, 23, 42, 0.10)',
           },
           titleStyle: { color: '#0f172a' },
           messageStyle: { color: '#475569' },
@@ -161,23 +149,19 @@ function getTemplateCardColors(
             color: '#ffffff',
             borderColor: '#009e42',
           },
-          closeStyle: {
-            backgroundColor: '#f1f5f9',
-            color: '#475569',
-            borderColor: '#cbd5e1',
-          },
         };
   }
 
-  // 'glass' default adapts cleanly to Dark vs Light mode
+  // 'glass' default adapts cleanly to Dark vs Light mode with subtle soft elevation shadow
   return isDark
     ? {
         containerStyle: {
-          backgroundColor: 'rgba(14, 19, 29, 0.88)',
+          backgroundColor: 'rgba(14, 19, 29, 0.90)',
           backdropFilter: 'blur(20px)',
           borderColor: 'rgba(255, 255, 255, 0.14)',
           color: '#f8fafc',
-          boxShadow: '0 24px 55px -14px rgba(0, 0, 0, 0.72)',
+          boxShadow:
+            '0 26px 64px -14px rgba(0, 0, 0, 0.76), 0 12px 28px -8px rgba(0, 0, 0, 0.46)',
         },
         titleStyle: { color: '#ffffff' },
         messageStyle: { color: '#cbd5e1' },
@@ -186,19 +170,15 @@ function getTemplateCardColors(
           color: '#06080c',
           borderColor: '#a8fb3c',
         },
-        closeStyle: {
-          backgroundColor: 'rgba(255,255,255,0.09)',
-          color: '#e2e8f0',
-          borderColor: 'rgba(255,255,255,0.14)',
-        },
       }
     : {
         containerStyle: {
-          backgroundColor: 'rgba(255, 255, 255, 0.94)',
+          backgroundColor: 'rgba(255, 255, 255, 0.96)',
           backdropFilter: 'blur(20px)',
-          borderColor: 'rgba(15, 23, 42, 0.12)',
+          borderColor: 'rgba(15, 23, 42, 0.10)',
           color: '#0f172a',
-          boxShadow: '0 22px 48px -12px rgba(15, 23, 42, 0.2)',
+          boxShadow:
+            '0 24px 56px -12px rgba(15, 23, 42, 0.22), 0 8px 22px -6px rgba(15, 23, 42, 0.10)',
         },
         titleStyle: { color: '#0f172a' },
         messageStyle: { color: '#475569' },
@@ -207,16 +187,12 @@ function getTemplateCardColors(
           color: '#ffffff',
           borderColor: '#009e42',
         },
-        closeStyle: {
-          backgroundColor: '#f1f5f9',
-          color: '#334155',
-          borderColor: '#cbd5e1',
-        },
       };
 }
 
 export function AdvertImageFrame({
   imageConfig,
+  viewport = 'desktop',
   alt = 'Advertisement banner',
   className,
   style,
@@ -225,6 +201,7 @@ export function AdvertImageFrame({
   roundedClass = 'rounded-2xl',
 }: {
   imageConfig?: AdvertImageConfig;
+  viewport?: 'mobile' | 'tablet' | 'desktop' | 'shared';
   alt?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -233,7 +210,14 @@ export function AdvertImageFrame({
   roundedClass?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const url = String(imageConfig?.url || '').trim();
+  const resolved = useMemo(
+    () =>
+      viewport === 'shared'
+        ? resolveCarouselImageConfig(imageConfig)
+        : resolveViewportImageConfig(imageConfig, viewport === 'mobile' ? 'mobile' : 'desktop'),
+    [imageConfig, viewport]
+  );
+  const url = String(resolved?.url || '').trim();
 
   useEffect(() => {
     setFailed(false);
@@ -277,14 +261,30 @@ export function AdvertImageFrame({
     );
   }
 
-  const crop = imageConfig?.cropRect;
+  const crop = resolved?.cropRect;
   const hasCrop =
     crop &&
     (crop.x > 0.5 || crop.y > 0.5 || crop.width < 99.5 || crop.height < 99.5);
-  const zoom = typeof imageConfig?.zoom === 'number' ? Math.max(1, imageConfig.zoom) : 1;
-  const focalX = typeof imageConfig?.focalX === 'number' ? imageConfig.focalX : 50;
-  const focalY = typeof imageConfig?.focalY === 'number' ? imageConfig.focalY : 50;
-  const fit = imageConfig?.objectFit === 'contain' ? 'contain' : 'cover';
+  const zoom =
+    typeof resolved?.zoom === 'number' && Number.isFinite(resolved.zoom)
+      ? Math.min(3, Math.max(0.5, resolved.zoom))
+      : 1;
+  const panX =
+    typeof resolved?.panX === 'number' && Number.isFinite(resolved.panX)
+      ? Math.min(50, Math.max(-50, resolved.panX))
+      : 0;
+  const panY =
+    typeof resolved?.panY === 'number' && Number.isFinite(resolved.panY)
+      ? Math.min(50, Math.max(-50, resolved.panY))
+      : 0;
+  const focalX = typeof resolved?.focalX === 'number' ? resolved.focalX : 50;
+  const focalY = typeof resolved?.focalY === 'number' ? resolved.focalY : 50;
+  const fit = resolved?.objectFit === 'contain' ? 'contain' : 'cover';
+
+  const hasTransform = panX !== 0 || panY !== 0 || zoom !== 1;
+  const transformCss = hasTransform
+    ? `translate(${panX}%, ${panY}%) scale(${zoom})`
+    : undefined;
 
   const imgStyle: React.CSSProperties = hasCrop
     ? {
@@ -296,7 +296,7 @@ export function AdvertImageFrame({
         top: `${-(crop!.y / Math.max(10, crop!.height)) * 100}%`,
         objectFit: fit,
         objectPosition: `${focalX}% ${focalY}%`,
-        transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+        transform: transformCss,
         transformOrigin: `${focalX}% ${focalY}%`,
       }
     : {
@@ -304,7 +304,7 @@ export function AdvertImageFrame({
         height: '100%',
         objectFit: fit,
         objectPosition: `${focalX}% ${focalY}%`,
-        transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+        transform: transformCss,
         transformOrigin: `${focalX}% ${focalY}%`,
       };
 
@@ -495,129 +495,236 @@ export function FloatingAdvertCard({
         transform: `translate(-${pos.xPct}%, -${pos.yPct}%)`,
         width: cardWidth,
         maxWidth: previewMode ? 'calc(100% - 16px)' : 'calc(100vw - 24px)',
-        height: advert.height && advert.height.trim() ? advert.height.trim() : 'auto',
         touchAction: isEditingPosition ? 'none' : 'auto',
-        ...templateColors.containerStyle,
       }}
-      className={cn(
-        'pointer-events-auto relative border p-4 sm:p-5 select-none overflow-hidden font-sans',
-        advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-3xl',
-        isEditingPosition && 'cursor-grab ring-2 ring-[#009e42] ring-offset-1',
-        isDragging && 'cursor-grabbing scale-[1.01]'
-      )}
+      className="pointer-events-auto flex flex-col items-center select-none font-sans"
     >
-      {templateColors.accentBarClass && (
-        <div className={cn('absolute top-0 inset-x-0 h-[2px]', templateColors.accentBarClass)} />
-      )}
+      {/* Floating Advertisement Panel */}
+      <div
+        style={{
+          height: advert.height && advert.height.trim() ? advert.height.trim() : 'auto',
+          ...templateColors.containerStyle,
+        }}
+        className={cn(
+          'relative w-full border p-4 sm:p-5 overflow-hidden transition-transform',
+          advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-3xl',
+          isEditingPosition && 'cursor-grab ring-2 ring-[#009e42] ring-offset-1',
+          isDragging && 'cursor-grabbing scale-[1.01]'
+        )}
+      >
+        {templateColors.accentBarClass && (
+          <div className={cn('absolute top-0 inset-x-0 h-[2px]', templateColors.accentBarClass)} />
+        )}
 
-      {isEditingPosition && (
-        <div className="mb-2.5 flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#009e42]/15 border border-[#009e42]/30 text-[9px] font-black uppercase tracking-wider text-emerald-400">
-          <span className="flex items-center gap-1.5">
-            <Move size={11} /> Drag to place ({Math.round(pos.xPct)}%, {Math.round(pos.yPct)}%)
-          </span>
+        {isEditingPosition && (
+          <div className="mb-2.5 flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#009e42]/15 border border-[#009e42]/30 text-[9px] font-black uppercase tracking-wider text-emerald-400">
+            <span className="flex items-center gap-1.5">
+              <Move size={11} /> Drag to place ({Math.round(pos.xPct)}%, {Math.round(pos.yPct)}%)
+            </span>
+          </div>
+        )}
+
+        <div className="space-y-3 text-center">
+          {hasImage && (
+            <AdvertImageFrame
+              imageConfig={imageCfg}
+              viewport={viewport}
+              alt={advert.title || 'Advertisement visual'}
+              showPlaceholderOnError={previewMode}
+              roundedClass={
+                advert.styleTemplate === 'brutalist' ? 'rounded-none border border-white' : 'rounded-2xl'
+              }
+              className="w-full mx-auto"
+              style={{
+                height:
+                  imageCfg.aspectRatio === 'original' || imageCfg.aspectRatio === 'custom'
+                    ? `${imageHeightPx}px`
+                    : undefined,
+                aspectRatio:
+                  imageCfg.aspectRatio !== 'original' && imageCfg.aspectRatio !== 'custom'
+                    ? aspectRatioToCss(imageCfg.aspectRatio)
+                    : undefined,
+                maxHeight: `${Math.max(120, imageHeightPx)}px`,
+              }}
+            />
+          )}
+
+          <div className="space-y-1.5 px-1">
+            <div
+              role="heading"
+              aria-level={4}
+              style={templateColors.titleStyle}
+              className={cn(
+                'font-black uppercase tracking-tight leading-snug',
+                viewport === 'mobile' ? 'text-sm' : advert.size === 'small' ? 'text-sm' : 'text-base',
+                advert.styleTemplate === 'brutalist' && 'font-mono text-left',
+                advert.styleTemplate !== 'neon' &&
+                  advert.styleTemplate !== 'brutalist' &&
+                  'font-serif italic'
+              )}
+            >
+              {advert.title || (previewMode ? 'Floating Campaign Title' : '')}
+            </div>
+
+            {advert.message && (
+              <p
+                style={templateColors.messageStyle}
+                className={cn(
+                  'text-xs leading-relaxed opacity-90',
+                  advert.styleTemplate === 'brutalist' && 'font-mono text-left'
+                )}
+              >
+                {advert.message}
+              </p>
+            )}
+          </div>
+
+          {(advert.ctaText || previewMode) && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={() => {
+                if (previewMode) return;
+                const dest = String(advert.redirectLink || '').trim();
+                onDismiss?.();
+                if (dest) onNavigate?.(dest);
+              }}
+              style={templateColors.ctaStyle}
+              className={cn(
+                'w-full py-2.5 px-4 text-[10px] font-black uppercase tracking-widest border transition-all flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:scale-[0.98]',
+                advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-xl'
+              )}
+            >
+              <span>{advert.ctaText || 'Learn More'}</span>
+              {advert.redirectLink?.startsWith('http') && <ExternalLink size={11} />}
+            </button>
+          )}
         </div>
-      )}
+      </div>
 
-      {/* Close Button */}
+      {/* External Transparent Close Button directly underneath the Floating Panel */}
       <button
         type="button"
         data-no-drag="true"
         onClick={(e) => {
           e.stopPropagation();
+          if (previewMode) return;
           onDismiss?.();
         }}
         aria-label="Close advertisement"
-        style={templateColors.closeStyle}
+        style={{
+          backgroundColor: 'transparent',
+          color: isDark ? '#f8fafc' : '#0f172a',
+          textShadow: isDark
+            ? '0 1px 4px rgba(0, 0, 0, 0.85)'
+            : '0 1px 4px rgba(255, 255, 255, 0.95)',
+        }}
         className={cn(
-          'absolute top-3 right-3 z-10 p-1.5 border transition-transform hover:scale-105 cursor-pointer',
-          advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-full'
+          'mt-2.5 inline-flex items-center justify-center gap-1.5 px-3 py-1 bg-transparent border-0 text-[11px] font-bold tracking-wide transition-opacity cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#009e42] rounded-md',
+          previewMode ? 'opacity-80 hover:opacity-100' : 'opacity-85 hover:opacity-100 active:scale-95'
         )}
       >
-        <X size={13} />
+        <X size={13} strokeWidth={2.5} />
+        <span>Close</span>
       </button>
-
-      <div className="space-y-3 text-center">
-        {hasImage && (
-          <AdvertImageFrame
-            imageConfig={imageCfg}
-            alt={advert.title || 'Advertisement visual'}
-            showPlaceholderOnError={previewMode}
-            roundedClass={advert.styleTemplate === 'brutalist' ? 'rounded-none border border-white' : 'rounded-2xl'}
-            className="w-full mx-auto"
-            style={{
-              height:
-                imageCfg.aspectRatio === 'original' || imageCfg.aspectRatio === 'custom'
-                  ? `${imageHeightPx}px`
-                  : undefined,
-              aspectRatio:
-                imageCfg.aspectRatio !== 'original' && imageCfg.aspectRatio !== 'custom'
-                  ? aspectRatioToCss(imageCfg.aspectRatio)
-                  : undefined,
-              maxHeight: `${Math.max(120, imageHeightPx)}px`,
-            }}
-          />
-        )}
-
-        <div className="space-y-1.5 px-1">
-          <div
-            role="heading"
-            aria-level={4}
-            style={templateColors.titleStyle}
-            className={cn(
-              'font-black uppercase tracking-tight leading-snug',
-              viewport === 'mobile' ? 'text-sm' : advert.size === 'small' ? 'text-sm' : 'text-base',
-              advert.styleTemplate === 'brutalist' && 'font-mono text-left',
-              advert.styleTemplate !== 'neon' && advert.styleTemplate !== 'brutalist' && 'font-serif italic'
-            )}
-          >
-            {advert.title || (previewMode ? 'Floating Campaign Title' : '')}
-          </div>
-
-          {advert.message && (
-            <p
-              style={templateColors.messageStyle}
-              className={cn(
-                'text-xs leading-relaxed opacity-90',
-                advert.styleTemplate === 'brutalist' && 'font-mono text-left'
-              )}
-            >
-              {advert.message}
-            </p>
-          )}
-        </div>
-
-        {(advert.ctaText || previewMode) && (
-          <button
-            type="button"
-            data-no-drag="true"
-            onClick={() => {
-              if (previewMode) return;
-              const dest = String(advert.redirectLink || '').trim();
-              onDismiss?.();
-              if (dest) onNavigate?.(dest);
-            }}
-            style={templateColors.ctaStyle}
-            className={cn(
-              'w-full py-2.5 px-4 text-[10px] font-black uppercase tracking-widest border transition-all flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:scale-[0.98]',
-              advert.styleTemplate === 'brutalist' ? 'rounded-none' : 'rounded-xl'
-            )}
-          >
-            <span>{advert.ctaText || 'Learn More'}</span>
-            {advert.redirectLink?.startsWith('http') && <ExternalLink size={11} />}
-          </button>
-        )}
-      </div>
     </motion.div>
   );
 }
 
 export interface InAppCarouselBannerProps {
   advert: AdvertRecord;
-  viewport: 'mobile' | 'desktop';
+  viewport: 'mobile' | 'tablet' | 'desktop';
   isDark?: boolean;
   previewMode?: boolean;
-  onDismiss?: () => void;
+  previewReplayTrigger?: number;
   onNavigate?: (url: string) => void;
+}
+
+function getCarouselSlideMotion(
+  effect: AdvertCarouselTransitionEffect,
+  stepDirection: 1 | -1,
+  reducedMotion: boolean,
+  durationMs: number
+) {
+  if (reducedMotion || effect === 'none') {
+    return {
+      variants: {
+        enter: { opacity: 1, x: '0%', y: '0%', scale: 1 },
+        center: { opacity: 1, x: '0%', y: '0%', scale: 1 },
+        exit: { opacity: 0, x: '0%', y: '0%', scale: 1 },
+      },
+      durationSec: 0.01,
+    };
+  }
+
+  const durationSec = Math.min(3, Math.max(0.15, durationMs / 1000));
+
+  switch (effect) {
+    case 'slide-left':
+      return {
+        durationSec,
+        variants: {
+          enter: (dir: number) => ({ x: dir >= 0 ? '100%' : '-100%', opacity: 1 }),
+          center: { x: '0%', opacity: 1 },
+          exit: (dir: number) => ({ x: dir >= 0 ? '-100%' : '100%', opacity: 1 }),
+        },
+      };
+    case 'slide-right':
+      return {
+        durationSec,
+        variants: {
+          enter: (dir: number) => ({ x: dir >= 0 ? '-100%' : '100%', opacity: 1 }),
+          center: { x: '0%', opacity: 1 },
+          exit: (dir: number) => ({ x: dir >= 0 ? '100%' : '-100%', opacity: 1 }),
+        },
+      };
+    case 'slide-up':
+      return {
+        durationSec,
+        variants: {
+          enter: (dir: number) => ({ y: dir >= 0 ? '100%' : '-100%', opacity: 1 }),
+          center: { y: '0%', opacity: 1 },
+          exit: (dir: number) => ({ y: dir >= 0 ? '-100%' : '100%', opacity: 1 }),
+        },
+      };
+    case 'slide-down':
+      return {
+        durationSec,
+        variants: {
+          enter: (dir: number) => ({ y: dir >= 0 ? '-100%' : '100%', opacity: 1 }),
+          center: { y: '0%', opacity: 1 },
+          exit: (dir: number) => ({ y: dir >= 0 ? '100%' : '-100%', opacity: 1 }),
+        },
+      };
+    case 'zoom-in':
+      return {
+        durationSec,
+        variants: {
+          enter: { opacity: 0, scale: 0.92 },
+          center: { opacity: 1, scale: 1 },
+          exit: { opacity: 0, scale: 1.05 },
+        },
+      };
+    case 'zoom-out':
+      return {
+        durationSec,
+        variants: {
+          enter: { opacity: 0, scale: 1.08 },
+          center: { opacity: 1, scale: 1 },
+          exit: { opacity: 0, scale: 0.94 },
+        },
+      };
+    case 'fade':
+    default:
+      return {
+        durationSec,
+        variants: {
+          enter: { opacity: 0 },
+          center: { opacity: 1 },
+          exit: { opacity: 0 },
+        },
+      };
+  }
 }
 
 export function InAppCarouselBanner({
@@ -625,13 +732,13 @@ export function InAppCarouselBanner({
   viewport,
   isDark = true,
   previewMode = false,
-  onDismiss,
+  previewReplayTrigger = 0,
   onNavigate,
 }: InAppCarouselBannerProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const slides: AdvertSlide[] = useMemo(() => {
     const validSlides = (advert.slides || []).filter((s) => Boolean(s?.image?.url?.trim()));
-    if (validSlides.length > 0) return validSlides.slice(0, 5);
+    if (validSlides.length > 0) return validSlides;
     const fallbackUrl = advert.imageConfig?.url || advert.imageUrl;
     if (fallbackUrl) {
       return [
@@ -652,44 +759,52 @@ export function InAppCarouselBanner({
   }, [advert]);
 
   const [activeIndex, setActiveIndex] = useState(0);
+  const [stepDirection, setStepDirection] = useState<1 | -1>(1);
+  const [interactionSeq, setInteractionSeq] = useState(0);
+  const [replayNonce, setReplayNonce] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
+  const prevReplayTriggerRef = useRef(previewReplayTrigger);
 
   useEffect(() => {
     setActiveIndex((prev) => (slides.length > 0 ? Math.min(prev, slides.length - 1) : 0));
   }, [slides.length]);
 
   const count = slides.length;
+
+  useEffect(() => {
+    if (previewReplayTrigger === prevReplayTriggerRef.current) return;
+    prevReplayTriggerRef.current = previewReplayTrigger;
+    setStepDirection(advert.carousel.direction === 'right' ? -1 : 1);
+    setInteractionSeq((n) => n + 1);
+    if (count > 1) {
+      setActiveIndex((prev) =>
+        advert.carousel.direction === 'right'
+          ? (prev - 1 + count) % count
+          : (prev + 1) % count
+      );
+    } else {
+      setReplayNonce((n) => n + 1);
+    }
+  }, [previewReplayTrigger, count, advert.carousel.direction]);
+
   const shouldAutoSlide =
-    count > 1 &&
-    advert.carousel.autoSlide &&
-    !isPaused &&
-    !prefersReducedMotion;
+    count > 1 && advert.carousel.autoSlide && !isPaused && !prefersReducedMotion;
 
   useEffect(() => {
     if (!shouldAutoSlide) return;
     const interval = Math.max(1500, advert.carousel.intervalMs || 5000);
+    const dir: 1 | -1 = advert.carousel.direction === 'right' ? -1 : 1;
     const timer = window.setInterval(() => {
-      setActiveIndex((prev) => {
-        if (advert.carousel.direction === 'right') {
-          return (prev - 1 + count) % count;
-        }
-        return (prev + 1) % count;
-      });
+      setStepDirection(dir);
+      setActiveIndex((prev) => (prev + dir + count) % count);
     }, interval);
     return () => window.clearInterval(timer);
-  }, [shouldAutoSlide, advert.carousel.intervalMs, advert.carousel.direction, count]);
+  }, [shouldAutoSlide, advert.carousel.intervalMs, advert.carousel.direction, count, interactionSeq]);
 
   if (count === 0 && !previewMode) {
     return null;
   }
-
-  const presetKey = viewport === 'mobile' ? advert.carousel.mobilePreset : advert.carousel.desktopPreset;
-  const presetSpec = ADVERT_IMAGE_PRESET_SPECS[presetKey || 'standard-landscape'];
-  const bannerHeightPx =
-    viewport === 'mobile'
-      ? advert.carousel.mobileHeightPx || presetSpec.carouselMobileHeightPx
-      : advert.carousel.desktopHeightPx || presetSpec.carouselDesktopHeightPx;
 
   const currentSlide = slides[activeIndex];
   const slideTitle = currentSlide?.title?.trim() || advert.title?.trim();
@@ -697,9 +812,28 @@ export function InAppCarouselBanner({
   const slideCta = currentSlide?.ctaText?.trim() || advert.ctaText?.trim();
   const slideLink = currentSlide?.redirectLink?.trim() || advert.redirectLink?.trim();
 
+  const transitionEffect: AdvertCarouselTransitionEffect =
+    advert.carousel.transitionEffect || 'slide-left';
+  const transitionDurationMs = advert.carousel.transitionDurationMs || 500;
+  const motionSpec = getCarouselSlideMotion(
+    transitionEffect,
+    stepDirection,
+    prefersReducedMotion,
+    transitionDurationMs
+  );
+
   const handleStep = (delta: number) => {
     if (count <= 1) return;
+    setStepDirection(delta >= 0 ? 1 : -1);
+    setInteractionSeq((n) => n + 1);
     setActiveIndex((prev) => (prev + delta + count) % count);
+  };
+
+  const handleJump = (targetIdx: number) => {
+    if (count <= 1 || targetIdx === activeIndex) return;
+    setStepDirection(targetIdx > activeIndex ? 1 : -1);
+    setInteractionSeq((n) => n + 1);
+    setActiveIndex(targetIdx);
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -720,20 +854,21 @@ export function InAppCarouselBanner({
     }
   };
 
+  // Identical responsive content-boundary container across mobile, tablet, desktop, and admin preview
   const containerMaxClass = previewMode
-    ? presetKey === 'full-width'
-      ? 'w-full'
-      : 'w-full px-2'
-    : presetKey === 'full-width'
-    ? 'w-full'
-    : cn(presetSpec.maxWidthClass, 'px-3 sm:px-4 lg:px-8');
+    ? 'w-full px-2 sm:px-3'
+    : 'w-full max-w-7xl mx-auto px-2 sm:px-4 lg:px-8';
+
+  const activeSlideKey = currentSlide
+    ? `${currentSlide.id || activeIndex}-${activeIndex}-${replayNonce}`
+    : `empty-${replayNonce}`;
 
   return (
     <div
       className={cn(
         'w-full overflow-hidden transition-colors',
-        previewMode ? 'py-1.5' : 'py-2 border-b',
-        isDark ? 'bg-[#06080c]/70 border-white/10' : 'bg-slate-50/90 border-slate-200'
+        previewMode ? 'py-1' : 'py-1 border-b',
+        isDark ? 'bg-[#06080c]/75 border-white/10' : 'bg-slate-50/90 border-slate-200/80'
       )}
     >
       <div className={containerMaxClass}>
@@ -751,72 +886,65 @@ export function InAppCarouselBanner({
             }
           }}
           style={{
-            height: `${bannerHeightPx}px`,
-            maxWidth:
-              presetKey === 'custom' && advert.width?.trim() ? advert.width.trim() : undefined,
+            width: '100%',
+            aspectRatio: CAROUSEL_STANDARD_ASPECT_CSS,
           }}
           className={cn(
-            'relative w-full mx-auto overflow-hidden border select-none group transition-all',
-            presetKey === 'full-width' && !previewMode ? 'rounded-none border-x-0' : 'rounded-2xl',
+            'relative w-full mx-auto overflow-hidden border select-none group rounded-xl',
             isDark
-              ? 'bg-[#0c111b] border-white/10 shadow-md'
+              ? 'bg-[#0c111b] border-white/10 shadow-sm'
               : 'bg-white border-slate-200 shadow-sm',
             !previewMode && slideLink && 'cursor-pointer'
           )}
         >
-          {/* Slide track */}
-          {count > 0 ? (
-            <div className="relative w-full h-full">
-              {slides.map((slide, idx) => {
-                const isActive = idx === activeIndex;
-                const isAdjacent =
-                  idx === (activeIndex + 1) % count ||
-                  idx === (activeIndex - 1 + count) % count;
-                return (
-                  <div
-                    key={slide.id || idx}
-                    aria-hidden={!isActive}
-                    className={cn(
-                      'absolute inset-0 w-full h-full transition-opacity',
-                      prefersReducedMotion ? 'duration-0' : 'duration-500 ease-out',
-                      isActive ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
-                    )}
-                  >
-                    <AdvertImageFrame
-                      imageConfig={slide.image}
-                      alt={slide.title || advert.title || `Slide ${idx + 1}`}
-                      eager={isActive || isAdjacent}
-                      showPlaceholderOnError={previewMode}
-                      roundedClass="rounded-none"
-                      className="w-full h-full"
-                    />
-                  </div>
-                );
-              })}
+          {/* Animated Slide Track (simultaneous enter/exit prevents blank flicker) */}
+          {count > 0 && currentSlide ? (
+            <div className="relative w-full h-full overflow-hidden">
+              <AnimatePresence initial={false} custom={stepDirection}>
+                <motion.div
+                  key={activeSlideKey}
+                  custom={stepDirection}
+                  variants={motionSpec.variants}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  transition={{
+                    duration: motionSpec.durationSec,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="absolute inset-0 w-full h-full will-change-transform"
+                >
+                  <AdvertImageFrame
+                    imageConfig={currentSlide.image}
+                    viewport="shared"
+                    alt={currentSlide.title || advert.title || `Slide ${activeIndex + 1}`}
+                    eager={true}
+                    showPlaceholderOnError={previewMode}
+                    roundedClass="rounded-none"
+                    className="w-full h-full"
+                  />
+                </motion.div>
+              </AnimatePresence>
             </div>
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center text-center px-4">
-              <ImageIcon size={20} className="opacity-45 mb-1" />
+              <ImageIcon size={18} className="opacity-45 mb-1" />
               <p className="text-[11px] font-bold uppercase tracking-wider opacity-70">
-                Add 1 to 5 images to preview In-App Carousel Banner
+                Upload 1920 × 300 (6.4:1) images to preview In-App Carousel Banner
               </p>
             </div>
           )}
 
-          {/* Subtle gradient scrim + optional title/message overlay only if text exists */}
+          {/* Compact bottom gradient scrim + optional text/CTA */}
           {(slideTitle || slideMessage || slideCta) && count > 0 && (
-            <div
-              className={cn(
-                'absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-3 px-3 sm:px-5 py-2.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent pointer-events-none'
-              )}
-            >
+            <div className="absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-2.5 px-3 sm:px-5 py-1.5 sm:py-2 bg-gradient-to-t from-black/75 via-black/35 to-transparent pointer-events-none">
               <div className="min-w-0 text-left">
                 {slideTitle && (
                   <p
                     style={{ color: '#ffffff' }}
                     className={cn(
                       'font-black uppercase tracking-tight truncate',
-                      viewport === 'mobile' ? 'text-xs' : 'text-sm sm:text-base'
+                      viewport === 'mobile' ? 'text-[11px]' : 'text-xs sm:text-sm'
                     )}
                   >
                     {slideTitle}
@@ -824,7 +952,7 @@ export function InAppCarouselBanner({
                 )}
                 {slideMessage && (
                   <p
-                    style={{ color: 'rgba(241, 245, 249, 0.9)' }}
+                    style={{ color: 'rgba(241, 245, 249, 0.92)' }}
                     className="text-[10px] sm:text-xs truncate max-w-xl"
                   >
                     {slideMessage}
@@ -842,7 +970,7 @@ export function InAppCarouselBanner({
                     }
                   }}
                   style={{ backgroundColor: '#009e42', color: '#ffffff' }}
-                  className="pointer-events-auto shrink-0 px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-black uppercase tracking-widest shadow hover:brightness-110 transition-all cursor-pointer"
+                  className="pointer-events-auto shrink-0 px-2.5 py-1 rounded-lg text-[9px] sm:text-[10px] font-black uppercase tracking-widest shadow hover:brightness-110 transition-all cursor-pointer"
                 >
                   {slideCta}
                 </button>
@@ -850,27 +978,8 @@ export function InAppCarouselBanner({
             </div>
           )}
 
-          {/* Dismiss Button */}
-          {onDismiss && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDismiss();
-              }}
-              aria-label="Dismiss banner"
-              style={{
-                backgroundColor: 'rgba(15, 23, 42, 0.65)',
-                color: '#ffffff',
-              }}
-              className="absolute top-2 right-2 z-30 p-1 rounded-full border border-white/20 hover:bg-black/80 transition-all cursor-pointer"
-            >
-              <X size={12} />
-            </button>
-          )}
-
-          {/* Desktop Prev / Next Controls when multi-slide */}
-          {count > 1 && advert.carousel.showArrows && viewport === 'desktop' && (
+          {/* Prev / Next Navigation Arrows (No user dismiss/close button) */}
+          {count > 1 && advert.carousel.showArrows && viewport !== 'mobile' && (
             <>
               <button
                 type="button"
@@ -883,9 +992,9 @@ export function InAppCarouselBanner({
                   backgroundColor: 'rgba(15, 23, 42, 0.62)',
                   color: '#ffffff',
                 }}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 z-30 p-1.5 rounded-full border border-white/20 opacity-90 hover:opacity-100 hover:scale-105 transition-all cursor-pointer"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 z-30 p-1.5 rounded-full border border-white/20 opacity-85 hover:opacity-100 hover:scale-105 transition-all cursor-pointer"
               >
-                <ChevronLeft size={15} />
+                <ChevronLeft size={14} />
               </button>
               <button
                 type="button"
@@ -898,16 +1007,16 @@ export function InAppCarouselBanner({
                   backgroundColor: 'rgba(15, 23, 42, 0.62)',
                   color: '#ffffff',
                 }}
-                className="absolute right-9 top-1/2 -translate-y-1/2 z-30 p-1.5 rounded-full border border-white/20 opacity-90 hover:opacity-100 hover:scale-105 transition-all cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 z-30 p-1.5 rounded-full border border-white/20 opacity-85 hover:opacity-100 hover:scale-105 transition-all cursor-pointer"
               >
-                <ChevronRight size={15} />
+                <ChevronRight size={14} />
               </button>
             </>
           )}
 
           {/* Dots / Slide Indicators */}
           {count > 1 && advert.carousel.showDots && (
-            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm">
+            <div className="absolute top-1.5 sm:top-2 left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] z-30 flex flex-wrap items-center justify-center gap-1.5 px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-sm">
               {slides.map((s, idx) => (
                 <button
                   key={s.id || idx}
@@ -915,7 +1024,7 @@ export function InAppCarouselBanner({
                   aria-label={`Go to slide ${idx + 1}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setActiveIndex(idx);
+                    handleJump(idx);
                   }}
                   className={cn(
                     'h-1.5 rounded-full transition-all cursor-pointer',

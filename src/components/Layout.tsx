@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { 
   Menu, 
   X, 
@@ -65,6 +65,16 @@ import Footer from './Footer';
 import ChatbotLauncher from './Chatbot/ChatbotLauncher';
 import { FloatingAdvertCard, InAppCarouselBanner } from './AdvertRenderer';
 import { AdvertRecord, normalizeAdvertRecord } from '../types/advert';
+import {
+  AdvertImpressionRecord,
+  isFloatingAdvertEligible,
+  loadUserAdvertImpressions,
+  markAdvertDismissedLocally,
+  recordAdvertDismissed,
+  recordAdvertRendered,
+  resolveAdvertActorKey,
+  subscribeToImpressionUpdates,
+} from '../services/advertFrequencyService';
 import AdminPortalFloatingButton from './Admin/AdminPortalFloatingButton';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
@@ -558,18 +568,35 @@ export default function Layout() {
   const [layoutAdverts, setLayoutAdverts] = useState<any[]>([]);
   const [activeLayoutAd, setActiveLayoutAd] = useState<AdvertRecord | null>(null);
   const [activeCarouselAd, setActiveCarouselAd] = useState<AdvertRecord | null>(null);
-  const [dismissedCarouselIds, setDismissedCarouselIds] = useState<Record<string, boolean>>({});
+  const [advertImpressions, setAdvertImpressions] = useState<Record<string, AdvertImpressionRecord>>({});
+  const [impressionsLoaded, setImpressionsLoaded] = useState<boolean>(false);
+  const activeLayoutAdIdRef = useRef<string | null>(null);
+  activeLayoutAdIdRef.current = activeLayoutAd?.id || null;
+  const advertActor = useMemo(() => resolveAdvertActorKey(user?.uid), [user?.uid]);
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
+  const [isTabletViewport, setIsTabletViewport] = useState<boolean>(() =>
+    typeof window === 'undefined'
+      ? false
+      : window.innerWidth >= 640 && window.innerWidth < 1024
   );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const syncViewport = () => setIsDesktopViewport(mq.matches);
+    const mqDesktop = window.matchMedia('(min-width: 1024px)');
+    const mqTablet = window.matchMedia('(min-width: 640px) and (max-width: 1023px)');
+    const syncViewport = () => {
+      setIsDesktopViewport(mqDesktop.matches);
+      setIsTabletViewport(mqTablet.matches);
+    };
     syncViewport();
-    mq.addEventListener('change', syncViewport);
-    return () => mq.removeEventListener('change', syncViewport);
+    mqDesktop.addEventListener('change', syncViewport);
+    mqTablet.addEventListener('change', syncViewport);
+    return () => {
+      mqDesktop.removeEventListener('change', syncViewport);
+      mqTablet.removeEventListener('change', syncViewport);
+    };
   }, []);
 
   const [isDeductingBotFee, setIsDeductingBotFee] = useState(false);
@@ -746,6 +773,46 @@ export default function Layout() {
     return () => unsubscribe();
   }, [user]);
 
+  // Load per-user Firestore advert impressions and subscribe to multi-tab impression sync
+  useEffect(() => {
+    let cancelled = false;
+    if (!advertActor.isAuthenticated) {
+      setAdvertImpressions({});
+      setImpressionsLoaded(true);
+      return;
+    }
+    setImpressionsLoaded(false);
+    loadUserAdvertImpressions(advertActor.uid)
+      .then((loaded) => {
+        if (!cancelled) {
+          setAdvertImpressions(loaded);
+          setImpressionsLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setImpressionsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [advertActor.isAuthenticated, advertActor.uid]);
+
+  useEffect(() => {
+    return subscribeToImpressionUpdates(advertActor.actorKey, (advertId, rec, action) => {
+      setAdvertImpressions((prev) => ({ ...prev, [advertId]: rec }));
+      if (action === 'dismissed') {
+        markAdvertDismissedLocally(advertId, advertActor.actorKey);
+        setActiveLayoutAd((curr) => {
+          if (curr && curr.id === advertId) {
+            closePopup(`global-advert-${advertId}`);
+            return null;
+          }
+          return curr;
+        });
+      }
+    });
+  }, [advertActor.actorKey, closePopup]);
+
   useEffect(() => {
     if (layoutAdverts.length === 0) {
       setActiveLayoutAd(null);
@@ -755,9 +822,8 @@ export default function Layout() {
 
     const currentPath = location.pathname;
     const now = Date.now();
-    const userId = user?.uid || 'guest';
 
-    const doesAdvertMatchContext = (ad: AdvertRecord) => {
+    const doesAdvertMatchScheduleAndPage = (ad: AdvertRecord) => {
       if (ad.status !== 'published' || ad.active === false) return false;
 
       if (ad.scheduling?.startDate) {
@@ -770,59 +836,40 @@ export default function Layout() {
       }
 
       const targetingType = ad.pageTargeting?.type || 'all';
-      let pageMatches = false;
-      if (targetingType === 'all') {
-        pageMatches = true;
-      } else if (targetingType === 'dashboard' && (currentPath === '/dashboard' || currentPath === '/home')) {
-        pageMatches = true;
-      } else if (targetingType === 'rewards' && currentPath === '/rewards') {
-        pageMatches = true;
-      } else if (targetingType === 'invest' && currentPath === '/invest') {
-        pageMatches = true;
-      } else if (targetingType === 'profile' && currentPath === '/profile') {
-        pageMatches = true;
-      } else if (targetingType === 'fund' && currentPath.startsWith('/fund')) {
-        pageMatches = true;
-      } else if (targetingType === 'custom' && ad.pageTargeting?.customPath === currentPath) {
-        pageMatches = true;
-      }
-
-      if (!pageMatches) return false;
-
-      const frequency = ad.scheduling?.type || 'every-refresh';
-      const dismissedKey = `adv_dismissed_${ad.id}_${userId}`;
-      const shownSessionKey = `adv_shown_session_${ad.id}`;
-
-      if (frequency === 'once-daily') {
-        const dismissedToday = localStorage.getItem(dismissedKey);
-        const todayStr = new Date().toDateString();
-        if (dismissedToday === todayStr) return false;
-      } else if (frequency === 'every-login') {
-        const shownInSession = sessionStorage.getItem(shownSessionKey);
-        if (shownInSession === 'true') return false;
-      } else if (frequency === 'custom-interval') {
-        const dismissedIntervalAt = localStorage.getItem(dismissedKey);
-        if (dismissedIntervalAt) {
-          const mSecsElapsed = now - Number(dismissedIntervalAt);
-          const intervalMs = (ad.scheduling?.intervalMinutes || 30) * 60 * 1000;
-          if (mSecsElapsed < intervalMs) return false;
-        }
-      } else if (frequency === 'every-refresh') {
-        const dismissedRefresh = sessionStorage.getItem(`adv_dismissed_ref_${ad.id}`);
-        if (dismissedRefresh === 'true') return false;
-      }
-
-      return true;
+      if (targetingType === 'all') return true;
+      if (targetingType === 'dashboard' && (currentPath === '/dashboard' || currentPath === '/home')) return true;
+      if (targetingType === 'rewards' && currentPath === '/rewards') return true;
+      if (targetingType === 'invest' && currentPath === '/invest') return true;
+      if (targetingType === 'profile' && currentPath === '/profile') return true;
+      if (targetingType === 'fund' && currentPath.startsWith('/fund')) return true;
+      if (targetingType === 'custom' && ad.pageTargeting?.customPath === currentPath) return true;
+      return false;
     };
 
     const normalizedList = layoutAdverts.map(normalizeAdvertRecord);
+
+    // Carousel banners display whenever active/published & targeted (never gated by floating frequency or user dismiss)
     const matchingCarousel = normalizedList.find(
-      (ad) => ad.format === 'carousel' && !dismissedCarouselIds[ad.id] && doesAdvertMatchContext(ad)
+      (ad) => ad.format === 'carousel' && doesAdvertMatchScheduleAndPage(ad)
     );
     setActiveCarouselAd(matchingCarousel || null);
 
+    // Wait for authenticated Firestore impression history before evaluating timed floating popups
+    if (!impressionsLoaded) {
+      return;
+    }
+
     const matchingFloating = normalizedList.find(
-      (ad) => ad.format !== 'carousel' && doesAdvertMatchContext(ad)
+      (ad) =>
+        ad.format !== 'carousel' &&
+        doesAdvertMatchScheduleAndPage(ad) &&
+        isFloatingAdvertEligible(
+          ad,
+          advertActor.actorKey,
+          advertImpressions,
+          now,
+          activeLayoutAdIdRef.current
+        )
     );
 
     if (matchingFloating) {
@@ -834,32 +881,38 @@ export default function Layout() {
     } else {
       setActiveLayoutAd(null);
     }
-  }, [layoutAdverts, location.pathname, user?.uid, requestPopup, dismissedCarouselIds]);
+  }, [
+    layoutAdverts,
+    location.pathname,
+    requestPopup,
+    impressionsLoaded,
+    advertActor.actorKey,
+    advertImpressions,
+  ]);
+
+  // Record floating advert render once the popup actually mounts (deduplicated against double renders)
+  useEffect(() => {
+    if (!activeLayoutAd || activeLayoutAd.format === 'carousel') return;
+    let cancelled = false;
+    recordAdvertRendered(activeLayoutAd, advertActor).then((rec) => {
+      if (!cancelled && rec) {
+        setAdvertImpressions((prev) => ({ ...prev, [activeLayoutAd.id]: rec }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLayoutAd?.id, advertActor]);
 
   const handleDismissLayoutAd = (ad: AdvertRecord) => {
-    const userId = user?.uid || 'guest';
-    const frequency = ad.scheduling?.type || 'every-refresh';
-    const dismissedKey = `adv_dismissed_${ad.id}_${userId}`;
-    const shownSessionKey = `adv_shown_session_${ad.id}`;
-
-    if (frequency === 'once-daily') {
-      const todayStr = new Date().toDateString();
-      localStorage.setItem(dismissedKey, todayStr);
-    } else if (frequency === 'every-login') {
-      sessionStorage.setItem(shownSessionKey, 'true');
-    } else if (frequency === 'custom-interval') {
-      localStorage.setItem(dismissedKey, String(Date.now()));
-    } else if (frequency === 'every-refresh') {
-      sessionStorage.setItem(`adv_dismissed_ref_${ad.id}`, 'true');
-    }
-
-    if (ad.format === 'carousel') {
-      setDismissedCarouselIds((prev) => ({ ...prev, [ad.id]: true }));
-      setActiveCarouselAd(null);
-    } else {
-      closePopup(`global-advert-${ad.id}`);
-      setActiveLayoutAd(null);
-    }
+    if (ad.format === 'carousel') return;
+    closePopup(`global-advert-${ad.id}`);
+    setActiveLayoutAd(null);
+    recordAdvertDismissed(ad, advertActor).then((rec) => {
+      if (rec) {
+        setAdvertImpressions((prev) => ({ ...prev, [ad.id]: rec }));
+      }
+    });
   };
 
   const profileRef = useRef<HTMLDivElement>(null);
@@ -1544,9 +1597,8 @@ export default function Layout() {
       {activeCarouselAd && !isDistractionFree && (
         <InAppCarouselBanner
           advert={activeCarouselAd}
-          viewport={isDesktopViewport ? 'desktop' : 'mobile'}
+          viewport={isDesktopViewport ? 'desktop' : isTabletViewport ? 'tablet' : 'mobile'}
           isDark={isDark}
-          onDismiss={() => handleDismissLayoutAd(activeCarouselAd)}
           onNavigate={(dest) => {
             if (dest.startsWith('http')) {
               window.open(dest, '_blank', 'noopener,noreferrer');
@@ -1754,32 +1806,49 @@ export default function Layout() {
         avatarUrl={verificationSuccessAvatar || resolvedProfilePhoto}
       />
 
-      {/* Non-blocking Floating Advertisements Overlay */}
+      {/* Non-blocking Floating Advertisements Overlay + Subtle ~5% Background Blur */}
       <AnimatePresence>
         {activeLayoutAd && (
-          <div
-            aria-live="polite"
-            className={cn(
-              "fixed pointer-events-none z-[95]",
-              isDesktopViewport
-                ? "top-[76px] right-4 left-4 bottom-6"
-                : "top-[64px] right-2 left-2 bottom-[76px]"
-            )}
-          >
-            <FloatingAdvertCard
-              advert={activeLayoutAd}
-              viewport={isDesktopViewport ? 'desktop' : 'mobile'}
-              isDark={isDark}
-              onDismiss={() => handleDismissLayoutAd(activeLayoutAd)}
-              onNavigate={(dest) => {
-                if (dest.startsWith('http')) {
-                  window.open(dest, '_blank', 'noopener,noreferrer');
-                } else {
-                  navigate(dest);
-                }
+          <React.Fragment key={`floating-advert-overlay-${activeLayoutAd.id}`}>
+            <motion.div
+              aria-hidden="true"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              style={{
+                backdropFilter: 'blur(2.5px)',
+                WebkitBackdropFilter: 'blur(2.5px)',
+                backgroundColor: isDark
+                  ? 'rgba(4, 7, 13, 0.12)'
+                  : 'rgba(248, 250, 252, 0.14)',
               }}
+              className="fixed inset-0 pointer-events-none z-[94]"
             />
-          </div>
+            <div
+              aria-live="polite"
+              className={cn(
+                "fixed pointer-events-none z-[95]",
+                isDesktopViewport
+                  ? "top-[76px] right-4 left-4 bottom-6"
+                  : "top-[64px] right-2 left-2 bottom-[76px]"
+              )}
+            >
+              <FloatingAdvertCard
+                advert={activeLayoutAd}
+                viewport={isDesktopViewport ? 'desktop' : 'mobile'}
+                isDark={isDark}
+                onDismiss={() => handleDismissLayoutAd(activeLayoutAd)}
+                onNavigate={(dest) => {
+                  if (dest.startsWith('http')) {
+                    window.open(dest, '_blank', 'noopener,noreferrer');
+                  } else {
+                    navigate(dest);
+                  }
+                }}
+              />
+            </div>
+          </React.Fragment>
         )}
       </AnimatePresence>
 

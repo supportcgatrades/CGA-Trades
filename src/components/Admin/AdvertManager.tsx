@@ -28,6 +28,7 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Tablet,
   Trash2,
   UploadCloud,
   X,
@@ -37,24 +38,32 @@ import {
   AdvertAnchorPreset,
   AdvertAspectRatio,
   AdvertCarouselConfig,
+  AdvertCarouselTransitionEffect,
   AdvertDisplayEffect,
   AdvertFormat,
   AdvertImageConfig,
   AdvertImageSizePreset,
   AdvertPositionCoords,
   AdvertRecord,
+  AdvertSchedulingUnit,
   AdvertSlide,
   AdvertStatus,
   AdvertStyleTemplate,
+  CAROUSEL_STANDARD_HEIGHT,
+  CAROUSEL_STANDARD_WIDTH,
   DEFAULT_ADVERT_CAROUSEL_CONFIG,
   DEFAULT_ADVERT_IMAGE_CONFIG,
+  DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG,
   anchorToCoords,
   buildSanitizedAdvertPayload,
   buildTargetedStatusUpdateList,
   clampPositionCoords,
   collectAdvertMediaRefs,
+  computeSchedulingIntervalMs,
+  inspectCarouselImageDimensions,
   normalizeAdvertRecord,
   normalizeImageConfig,
+  resolveCarouselImageConfig,
   sanitizeFirestoreValue,
   validateAdvertRecordForSave,
 } from '../../types/advert';
@@ -71,6 +80,7 @@ import {
   FloatingAdvertCard,
   InAppCarouselBanner,
 } from '../AdvertRenderer';
+import { CarouselImageEditor } from './CarouselImageEditor';
 
 interface AdvertManagerProps {
   adverts: any[];
@@ -146,9 +156,10 @@ export default function AdvertManager({
   const [isSaving, setIsSaving] = useState(false);
 
   // Preview Controls
-  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [previewTheme, setPreviewTheme] = useState<'match' | 'dark' | 'light'>('match');
   const [effectReplayKey, setEffectReplayKey] = useState(0);
+  const [carouselPreviewTrigger, setCarouselPreviewTrigger] = useState(0);
   const desktopStageRef = useRef<HTMLDivElement>(null);
   const mobileStageRef = useRef<HTMLDivElement>(null);
 
@@ -271,7 +282,7 @@ export default function AdvertManager({
     setFailedUploadInfo(null);
     setUploadProgress(null);
     setUploadStage(null);
-    setShowImageEditor(false);
+    setShowImageEditor(normalized.format === 'carousel');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -288,15 +299,7 @@ export default function AdvertManager({
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    if (draft.format === 'carousel' && draft.slides.length >= 5 && files.length > 0 && !activeSlide) {
-      toast.error('Carousel banners allow a maximum of 5 slides.');
-      return;
-    }
-
-    const targetFiles =
-      draft.format === 'carousel'
-        ? files.slice(0, Math.max(1, 5 - draft.slides.length))
-        : [files[0]];
+    const targetFiles = draft.format === 'carousel' ? files : [files[0]];
 
     const abortController = new AbortController();
     uploadAbortControllerRef.current = abortController;
@@ -371,7 +374,6 @@ export default function AdvertManager({
         updateDraft((prev) => {
           const nextSlides = [...prev.slides];
           for (const res of uploadedResults) {
-            if (nextSlides.length >= 5) break;
             nextSlides.push({
               id: `slide_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
               title: '',
@@ -379,8 +381,7 @@ export default function AdvertManager({
               ctaText: '',
               redirectLink: '',
               image: normalizeImageConfig({
-                ...DEFAULT_ADVERT_IMAGE_CONFIG(),
-                preset: prev.carousel.desktopPreset,
+                ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
                 sourceType: 'upload',
                 url: res.downloadURL,
                 originalUrl: res.downloadURL,
@@ -398,11 +399,12 @@ export default function AdvertManager({
           return { ...prev, slides: nextSlides };
         });
         const last = uploadedResults[uploadedResults.length - 1];
+        const dimStatus = inspectCarouselImageDimensions(last.width, last.height);
         setUrlInput(last.downloadURL);
         setUrlVerifiedInfo(
           uploadedResults.length > 1
-            ? `Added ${uploadedResults.length} slides`
-            : `Uploaded (${last.width}×${last.height})`
+            ? `Added ${uploadedResults.length} slides (latest: ${last.width}×${last.height} — ${dimStatus.headline})`
+            : `Uploaded (${last.width}×${last.height} — ${dimStatus.headline})`
         );
       }
 
@@ -471,26 +473,45 @@ export default function AdvertManager({
       });
 
       updateActiveImageConfig((img) =>
-        normalizeImageConfig({
-          ...img,
-          sourceType: 'upload',
-          url: uploaded.downloadURL,
-          originalUrl: uploaded.downloadURL,
-          storagePath: uploaded.storagePath,
-          fileName: uploaded.fileName,
-          contentType: uploaded.contentType,
-          mimeType: uploaded.mimeType,
-          fileSize: uploaded.fileSize,
-          naturalWidth: uploaded.width,
-          naturalHeight: uploaded.height,
-          cropRect: { x: 0, y: 0, width: 100, height: 100 },
-          zoom: 1,
-          focalX: 50,
-          focalY: 50,
-        })
+        draft.format === 'carousel'
+          ? normalizeImageConfig({
+              ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
+              sourceType: 'upload',
+              url: uploaded.downloadURL,
+              originalUrl: uploaded.downloadURL,
+              storagePath: uploaded.storagePath,
+              fileName: uploaded.fileName,
+              contentType: uploaded.contentType,
+              mimeType: uploaded.mimeType,
+              fileSize: uploaded.fileSize,
+              naturalWidth: uploaded.width,
+              naturalHeight: uploaded.height,
+            })
+          : normalizeImageConfig({
+              ...img,
+              sourceType: 'upload',
+              url: uploaded.downloadURL,
+              originalUrl: uploaded.downloadURL,
+              storagePath: uploaded.storagePath,
+              fileName: uploaded.fileName,
+              contentType: uploaded.contentType,
+              mimeType: uploaded.mimeType,
+              fileSize: uploaded.fileSize,
+              naturalWidth: uploaded.width,
+              naturalHeight: uploaded.height,
+              cropRect: { x: 0, y: 0, width: 100, height: 100 },
+              zoom: 1,
+              focalX: 50,
+              focalY: 50,
+            })
       );
+      const replaceDimStatus = inspectCarouselImageDimensions(uploaded.width, uploaded.height);
       setUrlInput(uploaded.downloadURL);
-      setUrlVerifiedInfo(`Replaced (${uploaded.width}×${uploaded.height})`);
+      setUrlVerifiedInfo(
+        draft.format === 'carousel'
+          ? `Replaced (${uploaded.width}×${uploaded.height} — ${replaceDimStatus.headline})`
+          : `Replaced (${uploaded.width}×${uploaded.height})`
+      );
       setFailedUploadInfo(null);
       toast.success('Slide image replaced.');
     } catch (err: any) {
@@ -539,6 +560,8 @@ export default function AdvertManager({
       }
 
       const buildExternalImageConfig = (base: AdvertImageConfig): AdvertImageConfig => {
+        const cleanBase =
+          draft.format === 'carousel' ? DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG() : base;
         const {
           storagePath: _sp,
           fileName: _fn,
@@ -548,7 +571,7 @@ export default function AdvertManager({
           naturalWidth: _nw,
           naturalHeight: _nh,
           ...rest
-        } = base;
+        } = cleanBase;
         const next: Record<string, any> = {
           ...rest,
           sourceType: 'url',
@@ -556,6 +579,8 @@ export default function AdvertManager({
           originalUrl: result.originalUrl,
           cropRect: { x: 0, y: 0, width: 100, height: 100 },
           zoom: 1,
+          panX: 0,
+          panY: 0,
           focalX: 50,
           focalY: 50,
         };
@@ -575,10 +600,6 @@ export default function AdvertManager({
           imageConfig: buildExternalImageConfig(prev.imageConfig),
         }));
       } else if (mode === 'add-slide' || draft.slides.length === 0) {
-        if (draft.slides.length >= 5) {
-          setUrlError('Carousel allows up to 5 images. Select an existing slide to replace or delete one first.');
-          return;
-        }
         updateDraft((prev) => {
           const nextSlides: AdvertSlide[] = [
             ...prev.slides,
@@ -588,10 +609,7 @@ export default function AdvertManager({
               message: '',
               ctaText: '',
               redirectLink: '',
-              image: buildExternalImageConfig({
-                ...DEFAULT_ADVERT_IMAGE_CONFIG(),
-                preset: prev.carousel.desktopPreset,
-              }),
+              image: buildExternalImageConfig(DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG()),
             },
           ];
           setSelectedSlideIndex(nextSlides.length - 1);
@@ -604,7 +622,9 @@ export default function AdvertManager({
       setUrlInput(result.url);
       setUrlVerifiedInfo(
         result.width && result.height
-          ? `Verified image (${result.width}×${result.height})`
+          ? draft.format === 'carousel'
+            ? `Verified (${result.width}×${result.height} — ${inspectCarouselImageDimensions(result.width, result.height).headline})`
+            : `Verified image (${result.width}×${result.height})`
           : 'Verified image URL'
       );
       toast.success('Image URL verified and applied.');
@@ -933,7 +953,7 @@ export default function AdvertManager({
             Marketing & Banner Dispatcher
           </h2>
           <p className={cn('text-xs font-bold uppercase tracking-wider mt-1', mutedText)}>
-            Design non-blocking floating promos or 1–5 slide navbar carousel banners with live responsive preview
+            Design non-blocking floating promos or multi-slide 1920 × 300 (6.4:1) carousel banners with live responsive preview
           </p>
         </div>
 
@@ -1023,13 +1043,14 @@ export default function AdvertManager({
 
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
                   updateDraft((prev) => ({
                     ...prev,
                     format: 'carousel',
                     popupType: 'top-banner',
-                  }))
-                }
+                  }));
+                  setShowImageEditor(true);
+                }}
                 className={cn(
                   'p-4 rounded-2xl border text-left transition-all cursor-pointer',
                   draft.format === 'carousel'
@@ -1046,7 +1067,7 @@ export default function AdvertManager({
                   </span>
                 </div>
                 <p className={cn('text-[11px] leading-snug', mutedText)}>
-                  1–5 slide banner cleanly positioned right below the top navigation bar.
+                  Responsive 1920 × 300 (6.4:1) multi-slide banner cleanly positioned right below the top navigation bar.
                 </p>
               </button>
             </div>
@@ -1142,11 +1163,13 @@ export default function AdvertManager({
                 <h4 className="text-xs font-black uppercase tracking-wider flex items-center gap-2">
                   <ImageIcon size={14} className={isLight ? 'text-emerald-600' : 'text-aura-lime'} />
                   {draft.format === 'carousel'
-                    ? `Carousel Banner Images (${draft.slides.length}/5)`
+                    ? `Carousel Banner Images (${draft.slides.length} ${draft.slides.length === 1 ? 'slide' : 'slides'})`
                     : 'Banner Image Upload & URL'}
                 </h4>
                 <p className={cn('text-[10px] mt-0.5', mutedText)}>
-                  Upload PNG, JPG, JPEG, or WebP from your device or link a verified image URL
+                  {draft.format === 'carousel'
+                    ? 'Upload multiple PNG, JPG, JPEG, or WebP slides (up to 10 MB each · auto-optimized ≤ 5 MB) or link verified image URLs'
+                    : 'Upload PNG, JPG, JPEG, or WebP from your device or link a verified image URL'}
                 </p>
               </div>
               {activeImageConfig.url && (
@@ -1163,17 +1186,52 @@ export default function AdvertManager({
                   )}
                 >
                   <Crop size={12} />
-                  {showImageEditor ? 'Hide Image Editor' : 'Crop & Resize'}
+                  {showImageEditor
+                    ? 'Hide Image Editor'
+                    : draft.format === 'carousel'
+                    ? 'Edit Position, Zoom & Crop'
+                    : 'Crop & Resize'}
                 </button>
               )}
             </div>
 
+            {/* Standard Carousel Banner Specification Box */}
+            {draft.format === 'carousel' && (
+              <div
+                className={cn(
+                  'p-3.5 rounded-2xl border space-y-1',
+                  isLight
+                    ? 'bg-emerald-50/70 border-emerald-200 text-slate-800'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-slate-100'
+                )}
+              >
+                <p className="text-[11px] font-black tracking-wide">
+                  Recommended carousel banner size: {CAROUSEL_STANDARD_WIDTH} × {CAROUSEL_STANDARD_HEIGHT} pixels (6.4:1).
+                </p>
+                <p className={cn('text-[10px] leading-relaxed', mutedText)}>
+                  Uploading at 1920 × 300 fits the carousel banner completely without unwanted cropping (unless manually adjusted). Images with different dimensions remain valid and scale proportionally inside the 6.4:1 frame.
+                </p>
+                <p className={cn('text-[10px] font-semibold', mutedText)}>
+                  Supported formats: PNG, JPG, JPEG, WEBP · Max 10 MB upload (auto-optimized ≤ 5 MB) · Unlimited slides supported
+                </p>
+              </div>
+            )}
+
             {/* Carousel Slide Selector Strip */}
             {draft.format === 'carousel' && (
               <div className="space-y-3">
-                <div className="flex flex-wrap gap-2">
+                <div
+                  className={cn(
+                    'flex flex-wrap gap-2',
+                    draft.slides.length > 6 && 'max-h-48 overflow-y-auto pr-1'
+                  )}
+                >
                   {draft.slides.map((slide, idx) => {
                     const isSelected = idx === selectedSlideIndex;
+                    const slideDim = inspectCarouselImageDimensions(
+                      slide.image?.naturalWidth,
+                      slide.image?.naturalHeight
+                    );
                     return (
                       <div
                         key={slide.id}
@@ -1194,16 +1252,34 @@ export default function AdvertManager({
                             setSelectedSlideIndex(idx);
                             setUrlInput(slide.image.url || '');
                             setUrlError(null);
+                            setShowImageEditor(true);
                           }}
                           className="flex items-center gap-2 cursor-pointer"
                         >
                           <AdvertImageFrame
                             imageConfig={slide.image}
-                            className="w-12 h-8 shrink-0"
-                            roundedClass="rounded-lg"
+                            viewport="shared"
+                            className="w-16 h-5 shrink-0"
+                            roundedClass="rounded-md"
                             showPlaceholderOnError
                           />
-                          <span className="text-[10px] font-black uppercase">Slide {idx + 1}</span>
+                          <div className="text-left">
+                            <span className="text-[10px] font-black uppercase block leading-tight">
+                              Slide {idx + 1}
+                            </span>
+                            {slideDim.width && slideDim.height && (
+                              <span
+                                className={cn(
+                                  'text-[9px] font-mono block leading-tight',
+                                  slideDim.isRecommended
+                                    ? 'text-emerald-500'
+                                    : 'text-amber-500'
+                                )}
+                              >
+                                {slideDim.width}×{slideDim.height}
+                              </span>
+                            )}
+                          </div>
                         </button>
 
                         <div className="flex items-center gap-0.5 ml-1">
@@ -1349,11 +1425,11 @@ export default function AdvertManager({
                   <>
                     <button
                       type="button"
-                      disabled={isUploadingImage || draft.slides.length >= 5}
+                      disabled={isUploadingImage}
                       onClick={() => multiSlideFileInputRef.current?.click()}
                       className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-wider disabled:opacity-40 cursor-pointer"
                     >
-                      {draft.slides.length === 0 ? 'Upload 1–5 Slide Images' : '+ Add Slide Image(s)'}
+                      {draft.slides.length === 0 ? 'Upload Carousel Banner Images' : '+ Add More Slide Images'}
                     </button>
                     {activeSlide && (
                       <button
@@ -1437,7 +1513,7 @@ export default function AdvertManager({
                     )}
                     <button
                       type="button"
-                      disabled={isValidatingUrl || !urlInput.trim() || draft.slides.length >= 5}
+                      disabled={isValidatingUrl || !urlInput.trim()}
                       onClick={() => handleApplyExternalUrl('add-slide')}
                       className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-wider disabled:opacity-40 cursor-pointer whitespace-nowrap"
                     >
@@ -1524,51 +1600,163 @@ export default function AdvertManager({
             {/* Image Size Presets & Interactive Crop / Fit Editor */}
             {activeImageConfig.url && (
               <div className="space-y-3 pt-1">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
-                      Banner Size Preset
-                    </label>
-                    <select
-                      value={activeImageConfig.preset}
-                      onChange={(e) => handleApplyPreset(e.target.value as AdvertImageSizePreset)}
-                      className={cn('w-full border rounded-xl py-2 px-3 text-xs font-bold outline-none cursor-pointer', inputSurface)}
-                    >
-                      {Object.entries(ADVERT_IMAGE_PRESET_SPECS).map(([key, spec]) => (
-                        <option key={key} value={key}>
-                          {spec.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
-                      Container Fit Mode
-                    </label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(['cover', 'contain'] as const).map((fitMode) => (
-                        <button
-                          key={fitMode}
-                          type="button"
-                          onClick={() => updateActiveImageConfig((img) => ({ ...img, objectFit: fitMode }))}
+                {draft.format === 'carousel' ? (
+                  <>
+                    {/* Live Slide Dimension Feedback */}
+                    {(() => {
+                      const inspection = inspectCarouselImageDimensions(
+                        activeImageConfig.naturalWidth,
+                        activeImageConfig.naturalHeight
+                      );
+                      return (
+                        <div
                           className={cn(
-                            'py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border cursor-pointer',
-                            activeImageConfig.objectFit === fitMode
-                              ? 'bg-emerald-600 text-white border-emerald-600'
+                            'p-3 rounded-2xl border flex items-start gap-2.5 text-xs',
+                            inspection.status === 'recommended'
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
+                              : inspection.status === 'different'
+                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-500'
                               : isLight
-                              ? 'bg-white border-slate-300 text-slate-700'
-                              : 'bg-white/5 border-white/10 text-white/75'
+                              ? 'bg-slate-100 border-slate-300 text-slate-700'
+                              : 'bg-white/5 border-white/10 text-slate-300'
                           )}
                         >
-                          {fitMode === 'cover' ? 'Fill (Cover)' : 'Fit (Contain)'}
-                        </button>
-                      ))}
+                          {inspection.status === 'recommended' ? (
+                            <CheckCircle2 size={15} className="shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                          )}
+                          <div className="space-y-0.5">
+                            <p className="font-black uppercase tracking-wider text-[10px]">
+                              {inspection.headline}
+                              {inspection.width && inspection.height
+                                ? ` · ${inspection.width} × ${inspection.height} px (${inspection.aspectRatio}:1)`
+                                : ''}
+                            </p>
+                            <p className="text-[11px] font-medium leading-snug opacity-90">
+                              {inspection.detail}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
+                          Standard Carousel Ratio
+                        </label>
+                        <div className={cn('w-full border rounded-xl py-2 px-3 text-xs font-bold', inputSurface)}>
+                          1920 × 300 px (6.4:1 Proportional)
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
+                          Container Fit Mode (All Devices)
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(['contain', 'cover'] as const).map((fitMode) => {
+                            const resolvedFit = resolveCarouselImageConfig(activeImageConfig).objectFit;
+                            return (
+                              <button
+                                key={fitMode}
+                                type="button"
+                                onClick={() =>
+                                  updateActiveImageConfig((img) => {
+                                    const unified = resolveCarouselImageConfig(img);
+                                    const { mobileAdjust: _m, desktopAdjust: _d, ...rest } = img;
+                                    return normalizeImageConfig({
+                                      ...rest,
+                                      preset: 'full-width',
+                                      aspectRatio: '6.4:1',
+                                      objectFit: fitMode,
+                                      focalX: unified.focalX,
+                                      focalY: unified.focalY,
+                                      zoom: unified.zoom,
+                                      panX: unified.panX,
+                                      panY: unified.panY,
+                                      cropRect: unified.cropRect,
+                                    });
+                                  })
+                                }
+                                className={cn(
+                                  'py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border cursor-pointer',
+                                  resolvedFit === fitMode
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : isLight
+                                    ? 'bg-white border-slate-300 text-slate-700'
+                                    : 'bg-white/5 border-white/10 text-white/75'
+                                )}
+                              >
+                                {fitMode === 'contain' ? 'Fit (No Crop)' : 'Fill (Cover)'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {showImageEditor && (
+                      <CarouselImageEditor
+                        imageConfig={activeImageConfig}
+                        slideIndex={selectedSlideIndex}
+                        viewport={previewViewport}
+                        isDark={isDark}
+                        onViewportChange={(vp) => setPreviewViewport(vp)}
+                        onChange={(nextImg) => updateActiveImageConfig(() => nextImg)}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
+                        Banner Size Preset
+                      </label>
+                      <select
+                        value={activeImageConfig.preset}
+                        onChange={(e) => handleApplyPreset(e.target.value as AdvertImageSizePreset)}
+                        className={cn('w-full border rounded-xl py-2 px-3 text-xs font-bold outline-none cursor-pointer', inputSurface)}
+                      >
+                        {Object.entries(ADVERT_IMAGE_PRESET_SPECS).map(([key, spec]) => (
+                          <option key={key} value={key}>
+                            {spec.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
+                        Container Fit Mode
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['cover', 'contain'] as const).map((fitMode) => (
+                          <button
+                            key={fitMode}
+                            type="button"
+                            onClick={() =>
+                              updateActiveImageConfig((img) => ({ ...img, objectFit: fitMode }))
+                            }
+                            className={cn(
+                              'py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border cursor-pointer',
+                              activeImageConfig.objectFit === fitMode
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : isLight
+                                ? 'bg-white border-slate-300 text-slate-700'
+                                : 'bg-white/5 border-white/10 text-white/75'
+                            )}
+                          >
+                            {fitMode === 'cover' ? 'Fill (Cover)' : 'Fit (Contain)'}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
-                {showImageEditor && (
+                {showImageEditor && draft.format !== 'carousel' && (
                   <div className={cn('p-4 rounded-2xl border space-y-4', isLight ? 'bg-white border-slate-200' : 'bg-black/30 border-white/10')}>
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5">
@@ -1902,10 +2090,24 @@ export default function AdvertManager({
             </div>
           ) : (
             <div className={cn('p-5 border rounded-3xl space-y-4', subSurface)}>
-              <h4 className="text-xs font-black uppercase tracking-wider flex items-center gap-2">
-                <Layers size={14} className={isLight ? 'text-emerald-600' : 'text-aura-lime'} />
-                In-App Carousel Settings & Responsive Height
-              </h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-black uppercase tracking-wider flex items-center gap-2">
+                  <Layers size={14} className={isLight ? 'text-emerald-600' : 'text-aura-lime'} />
+                  In-App Carousel Settings & Transitions
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setCarouselPreviewTrigger((n) => n + 1)}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border inline-flex items-center gap-1 cursor-pointer transition-colors',
+                    isLight
+                      ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                      : 'bg-white/5 border-white/10 text-white hover:bg-white/10'
+                  )}
+                >
+                  <Play size={10} /> Preview Transition
+                </button>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
@@ -1935,7 +2137,7 @@ export default function AdvertManager({
 
                 <div className="space-y-1">
                   <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
-                    Direction
+                    Auto Direction
                   </label>
                   <select
                     value={draft.carousel.direction}
@@ -1947,14 +2149,14 @@ export default function AdvertManager({
                     }
                     className={cn('w-full border rounded-xl py-2.5 px-3 text-xs font-bold', inputSurface)}
                   >
-                    <option value="left">Slide Left (Next)</option>
-                    <option value="right">Slide Right (Reverse)</option>
+                    <option value="left">Forward (Next)</option>
+                    <option value="right">Reverse (Previous)</option>
                   </select>
                 </div>
 
                 <div className="space-y-1">
                   <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
-                    Speed Interval
+                    Slide Stay Interval
                   </label>
                   <select
                     value={String(draft.carousel.intervalMs)}
@@ -1975,45 +2177,101 @@ export default function AdvertManager({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              {/* Admin-Controlled Carousel Transition Effect & Independent Duration */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
-                    Desktop Banner Height ({draft.carousel.desktopHeightPx}px)
+                    Carousel Transition Effect
                   </label>
-                  <input
-                    type="range"
-                    min="72"
-                    max="260"
-                    step="4"
-                    value={draft.carousel.desktopHeightPx}
-                    onChange={(e) =>
+                  <select
+                    value={draft.carousel.transitionEffect || 'slide-left'}
+                    onChange={(e) => {
                       updateDraft((p) => ({
                         ...p,
-                        carousel: { ...p.carousel, desktopHeightPx: Number(e.target.value) },
-                      }))
-                    }
-                    className="w-full accent-emerald-600"
-                  />
+                        carousel: {
+                          ...p.carousel,
+                          transitionEffect: e.target.value as AdvertCarouselTransitionEffect,
+                        },
+                      }));
+                      setCarouselPreviewTrigger((n) => n + 1);
+                    }}
+                    className={cn('w-full border rounded-xl py-2.5 px-3 text-xs font-bold', inputSurface)}
+                  >
+                    <option value="slide-left">Slide Left</option>
+                    <option value="slide-right">Slide Right</option>
+                    <option value="slide-up">Slide Up</option>
+                    <option value="slide-down">Slide Down</option>
+                    <option value="fade">Fade</option>
+                    <option value="zoom-in">Zoom In</option>
+                    <option value="zoom-out">Zoom Out</option>
+                    <option value="none">Instant (None)</option>
+                  </select>
                 </div>
+
                 <div className="space-y-1">
                   <label className={cn('text-[9px] font-black uppercase tracking-widest', mutedText)}>
-                    Mobile Banner Height ({draft.carousel.mobileHeightPx}px)
+                    Transition Duration ({draft.carousel.transitionDurationMs || 500}ms)
                   </label>
-                  <input
-                    type="range"
-                    min="60"
-                    max="180"
-                    step="4"
-                    value={draft.carousel.mobileHeightPx}
-                    onChange={(e) =>
-                      updateDraft((p) => ({
-                        ...p,
-                        carousel: { ...p.carousel, mobileHeightPx: Number(e.target.value) },
-                      }))
-                    }
-                    className="w-full accent-emerald-600"
-                  />
+                  <div className="flex gap-2">
+                    <select
+                      value={
+                        [300, 500, 700, 1000].includes(draft.carousel.transitionDurationMs || 500)
+                          ? String(draft.carousel.transitionDurationMs || 500)
+                          : 'custom'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value === 'custom') return;
+                        updateDraft((p) => ({
+                          ...p,
+                          carousel: {
+                            ...p.carousel,
+                            transitionDurationMs: Number(e.target.value) || 500,
+                          },
+                        }));
+                        setCarouselPreviewTrigger((n) => n + 1);
+                      }}
+                      className={cn('flex-1 border rounded-xl py-2.5 px-3 text-xs font-bold', inputSurface)}
+                    >
+                      <option value="300">300ms (Snappy)</option>
+                      <option value="500">500ms (Balanced)</option>
+                      <option value="700">700ms (Smooth)</option>
+                      <option value="1000">1000ms (Editorial)</option>
+                      <option value="custom">Custom ms</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={150}
+                      max={3000}
+                      step={50}
+                      value={draft.carousel.transitionDurationMs || 500}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10);
+                        const clamped = Number.isFinite(raw) ? Math.min(3000, Math.max(150, raw)) : 500;
+                        updateDraft((p) => ({
+                          ...p,
+                          carousel: { ...p.carousel, transitionDurationMs: clamped },
+                        }));
+                      }}
+                      aria-label="Custom transition duration in milliseconds"
+                      className={cn('w-20 border rounded-xl py-2 px-2.5 text-xs font-mono text-center', inputSurface)}
+                    />
+                  </div>
                 </div>
+              </div>
+
+              {/* Unified Responsive Aspect Ratio Readout (replaces divergent fixed pixel heights) */}
+              <div
+                className={cn(
+                  'p-3 rounded-2xl border text-[11px] flex flex-wrap items-center justify-between gap-2',
+                  isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-black/25 border-white/10 text-slate-300'
+                )}
+              >
+                <span className="font-bold">
+                  Responsive Scaling: <span className="text-emerald-500 font-black">6.4:1 (1920 × 300 px)</span>
+                </span>
+                <span className={cn('text-[10px]', mutedText)}>
+                  Scales proportionally across mobile, tablet & desktop without cropping
+                </span>
               </div>
 
               <div className="flex flex-wrap gap-3 text-xs">
@@ -2043,7 +2301,7 @@ export default function AdvertManager({
                     }
                     className="accent-emerald-600"
                   />
-                  <span className="font-bold">Desktop arrows</span>
+                  <span className="font-bold">Desktop & tablet arrows</span>
                 </label>
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
@@ -2063,43 +2321,111 @@ export default function AdvertManager({
             </div>
           )}
 
-          {/* 5. Scheduling & Page Targeting */}
+          {/* 5. Advertisement Display Frequency & Page Targeting */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className={cn('p-4 border rounded-2xl space-y-3', subSurface)}>
-              <h4 className="text-[10px] font-black uppercase tracking-widest">Scheduling</h4>
-              <select
-                value={draft.scheduling.type}
-                onChange={(e) =>
-                  updateDraft((p) => ({
-                    ...p,
-                    scheduling: { ...p.scheduling, type: e.target.value },
-                  }))
-                }
-                className={cn('w-full border rounded-xl py-2.5 px-3 text-xs font-bold', inputSurface)}
-              >
-                <option value="every-refresh">Show Every Refresh</option>
-                <option value="once-daily">Show Once Daily</option>
-                <option value="every-login">Show Every Session Login</option>
-                <option value="custom-interval">Recurring Interval (Minutes)</option>
-              </select>
+              <h4 className="text-[10px] font-black uppercase tracking-widest">
+                Advertisement Display Frequency
+              </h4>
 
-              {draft.scheduling.type === 'custom-interval' && (
-                <input
-                  type="number"
-                  min={1}
-                  value={draft.scheduling.intervalMinutes}
-                  onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      scheduling: {
-                        ...p.scheduling,
-                        intervalMinutes: parseInt(e.target.value, 10) || 30,
-                      },
-                    }))
-                  }
-                  placeholder="Minutes"
-                  className={cn('w-full border rounded-xl py-2 px-3 text-xs font-mono', inputSurface)}
-                />
+              {draft.format === 'carousel' ? (
+                <p className={cn('text-[11px] leading-snug', mutedText)}>
+                  Display frequency intervals apply only to floating popups. Carousel banners stay continuously visible while published.
+                </p>
+              ) : (
+                <>
+                  <select
+                    value={draft.scheduling.type}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      updateDraft((p) => ({
+                        ...p,
+                        scheduling: {
+                          ...p.scheduling,
+                          type: nextType,
+                          intervalValue: p.scheduling.intervalValue || p.scheduling.intervalMinutes || 30,
+                          intervalUnit: p.scheduling.intervalUnit || 'minutes',
+                        },
+                      }));
+                    }}
+                    className={cn('w-full border rounded-xl py-2.5 px-3 text-xs font-bold', inputSurface)}
+                  >
+                    <option value="every-refresh">Every page refresh</option>
+                    <option value="every-1h">Once every hour</option>
+                    <option value="every-3h">Once every 3 hours</option>
+                    <option value="every-6h">Once every 6 hours</option>
+                    <option value="every-12h">Once every 12 hours</option>
+                    <option value="once-daily">Once every 24 hours (once daily)</option>
+                    <option value="custom-interval">Custom interval</option>
+                  </select>
+
+                  {draft.scheduling.type === 'custom-interval' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={(draft.scheduling.intervalUnit || 'minutes') === 'hours' ? 720 : 1440}
+                        value={draft.scheduling.intervalValue ?? draft.scheduling.intervalMinutes ?? 30}
+                        onChange={(e) => {
+                          const unit: AdvertSchedulingUnit =
+                            draft.scheduling.intervalUnit === 'hours' ? 'hours' : 'minutes';
+                          const maxBound = unit === 'hours' ? 720 : 1440;
+                          const raw = parseInt(e.target.value, 10);
+                          const val = Number.isFinite(raw) ? Math.min(maxBound, Math.max(1, raw)) : 1;
+                          updateDraft((p) => ({
+                            ...p,
+                            scheduling: {
+                              ...p.scheduling,
+                              intervalValue: val,
+                              intervalUnit: unit,
+                              intervalMinutes: unit === 'hours' ? val * 60 : val,
+                            },
+                          }));
+                        }}
+                        placeholder="Value"
+                        className={cn('w-full border rounded-xl py-2 px-3 text-xs font-mono', inputSurface)}
+                      />
+                      <select
+                        value={draft.scheduling.intervalUnit || 'minutes'}
+                        onChange={(e) => {
+                          const nextUnit: AdvertSchedulingUnit =
+                            e.target.value === 'hours' ? 'hours' : 'minutes';
+                          const curVal = Math.max(
+                            1,
+                            draft.scheduling.intervalValue ?? draft.scheduling.intervalMinutes ?? 30
+                          );
+                          const clampedVal = Math.min(nextUnit === 'hours' ? 720 : 1440, curVal);
+                          updateDraft((p) => ({
+                            ...p,
+                            scheduling: {
+                              ...p.scheduling,
+                              intervalUnit: nextUnit,
+                              intervalValue: clampedVal,
+                              intervalMinutes: nextUnit === 'hours' ? clampedVal * 60 : clampedVal,
+                            },
+                          }));
+                        }}
+                        className={cn('w-full border rounded-xl py-2 px-3 text-xs font-bold', inputSurface)}
+                      >
+                        <option value="minutes">Minutes</option>
+                        <option value="hours">Hours</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <p className={cn('text-[10px]', mutedText)}>
+                    {(() => {
+                      const ms = computeSchedulingIntervalMs(draft.scheduling);
+                      if (ms <= 0) {
+                        return 'Re-appears on every full page refresh once closed.';
+                      }
+                      const hrs = ms / (60 * 60 * 1000);
+                      return hrs >= 1
+                        ? `Tracked per user/browser: shown at most once every ${Number(hrs.toFixed(2))} hour(s).`
+                        : `Tracked per user/browser: shown at most once every ${Math.round(ms / 60000)} minute(s).`;
+                    })()}
+                  </p>
+                </>
               )}
 
               <div className="grid grid-cols-2 gap-2">
@@ -2237,8 +2563,8 @@ export default function AdvertManager({
             </div>
 
             {/* Viewport + Theme Controls */}
-            <div className="flex items-center gap-2">
-              {draft.format === 'floating' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {draft.format === 'floating' ? (
                 <button
                   type="button"
                   onClick={() => setEffectReplayKey((k) => k + 1)}
@@ -2251,6 +2577,19 @@ export default function AdvertManager({
                 >
                   Replay Effect
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCarouselPreviewTrigger((k) => k + 1)}
+                  className={cn(
+                    'px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase border cursor-pointer inline-flex items-center gap-1',
+                    isLight
+                      ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                      : 'bg-white/5 border-white/10 text-white/80 hover:bg-white/10'
+                  )}
+                >
+                  <Play size={10} /> Preview Transition
+                </button>
               )}
 
               <div className={cn('inline-flex p-1 rounded-xl border', isLight ? 'bg-slate-100 border-slate-200' : 'bg-black/40 border-white/10')}>
@@ -2258,7 +2597,7 @@ export default function AdvertManager({
                   type="button"
                   onClick={() => setPreviewViewport('desktop')}
                   className={cn(
-                    'px-3 py-1.5 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 cursor-pointer transition-all',
+                    'px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 cursor-pointer transition-all',
                     previewViewport === 'desktop'
                       ? 'bg-emerald-600 text-white shadow'
                       : mutedText
@@ -2268,9 +2607,21 @@ export default function AdvertManager({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setPreviewViewport('tablet')}
+                  className={cn(
+                    'px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 cursor-pointer transition-all',
+                    previewViewport === 'tablet'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : mutedText
+                  )}
+                >
+                  <Tablet size={12} /> Tablet
+                </button>
+                <button
+                  type="button"
                   onClick={() => setPreviewViewport('mobile')}
                   className={cn(
-                    'px-3 py-1.5 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 cursor-pointer transition-all',
+                    'px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 cursor-pointer transition-all',
                     previewViewport === 'mobile'
                       ? 'bg-emerald-600 text-white shadow'
                       : mutedText
@@ -2311,6 +2662,8 @@ export default function AdvertManager({
                 effectivePreviewDark ? 'border-white/15' : 'border-slate-300',
                 previewViewport === 'mobile'
                   ? 'w-full max-w-[390px] h-[640px] rounded-[36px]'
+                  : previewViewport === 'tablet'
+                  ? 'w-full max-w-[768px] h-[560px] rounded-2xl'
                   : 'w-full h-[540px] rounded-2xl'
               )}
             >
@@ -2354,6 +2707,7 @@ export default function AdvertManager({
                     viewport={previewViewport}
                     isDark={effectivePreviewDark}
                     previewMode={true}
+                    previewReplayTrigger={carouselPreviewTrigger}
                   />
                 </div>
               )}
@@ -2417,31 +2771,44 @@ export default function AdvertManager({
 
                 {/* Safe Interactive Floating Stage (overlays content non-blockingly, clear of navbars) */}
                 {draft.format === 'floating' && (
-                  <div
-                    ref={previewViewport === 'mobile' ? mobileStageRef : desktopStageRef}
-                    className="absolute inset-3 pointer-events-none z-30"
-                  >
+                  <>
                     <div
-                      key={`preview-float-${previewViewport}-${effectReplayKey}`}
-                      className="w-full h-full pointer-events-none"
+                      aria-hidden="true"
+                      style={{
+                        backdropFilter: 'blur(2.5px)',
+                        WebkitBackdropFilter: 'blur(2.5px)',
+                        backgroundColor: effectivePreviewDark
+                          ? 'rgba(4, 7, 13, 0.12)'
+                          : 'rgba(248, 250, 252, 0.14)',
+                      }}
+                      className="absolute inset-0 pointer-events-none z-20"
+                    />
+                    <div
+                      ref={previewViewport === 'mobile' ? mobileStageRef : desktopStageRef}
+                      className="absolute inset-3 pointer-events-none z-30"
                     >
-                      <FloatingAdvertCard
-                        advert={draft}
-                        viewport={previewViewport}
-                        isDark={effectivePreviewDark}
-                        previewMode={true}
-                        isEditingPosition={true}
-                        stageRef={previewViewport === 'mobile' ? mobileStageRef : desktopStageRef}
-                        onPositionChange={(vp, coords) =>
-                          updateDraft((prev) =>
-                            vp === 'mobile'
-                              ? { ...prev, mobilePosition: coords }
-                              : { ...prev, desktopPosition: coords, position: coords.anchor }
-                          )
-                        }
-                      />
+                      <div
+                        key={`preview-float-${previewViewport}-${effectReplayKey}`}
+                        className="w-full h-full pointer-events-none"
+                      >
+                        <FloatingAdvertCard
+                          advert={draft}
+                          viewport={previewViewport === 'mobile' ? 'mobile' : 'desktop'}
+                          isDark={effectivePreviewDark}
+                          previewMode={true}
+                          isEditingPosition={true}
+                          stageRef={previewViewport === 'mobile' ? mobileStageRef : desktopStageRef}
+                          onPositionChange={(vp, coords) =>
+                            updateDraft((prev) =>
+                              vp === 'mobile'
+                                ? { ...prev, mobilePosition: coords }
+                                : { ...prev, desktopPosition: coords, position: coords.anchor }
+                            )
+                          }
+                        />
+                      </div>
                     </div>
-                  </div>
+                  </>
                 )}
               </div>
 

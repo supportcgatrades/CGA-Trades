@@ -121,6 +121,26 @@ service cloud.firestore {
              hasDelegatedAction('cretirement', 'edit');
     }
 
+    function isValidAdvertImpression(data, userId, advertId) {
+      return data.keys().hasAll([
+               'advertId', 'uid', 'lastDisplayedAtMs', 'nextEligibleAtMs',
+               'frequencyType', 'intervalMs', 'updatedAtMs'
+             ]) &&
+             data.keys().hasOnly([
+               'advertId', 'uid', 'lastDisplayedAtMs', 'nextEligibleAtMs',
+               'lastDismissedAtMs', 'frequencyType', 'intervalMs', 'updatedAtMs'
+             ]) &&
+             data.uid == userId &&
+             data.advertId == advertId &&
+             data.frequencyType is string &&
+             data.frequencyType.size() <= 40 &&
+             data.lastDisplayedAtMs is number &&
+             data.nextEligibleAtMs is number &&
+             data.intervalMs is number &&
+             data.updatedAtMs is number &&
+             (!('lastDismissedAtMs' in data) || data.lastDismissedAtMs is number);
+    }
+
     function isValidAdminAssignment(data, userId) {
       return data.keys().hasAll([
                'uid', 'userEmail', 'userName', 'status', 'fullAccess',
@@ -488,6 +508,17 @@ service cloud.firestore {
       match /beneficiaries/{benId} {
         allow get, list: if isSignedIn() && (request.auth.uid == userId || canAdmin('cuser', 'view'));
         allow write: if isSignedIn() && (request.auth.uid == userId || isPrimaryCipher()) && isStatusActive(userId);
+      }
+
+      match /advert_impressions/{advertId} {
+        allow get, list: if isOwner(userId) || isPrimaryCipher();
+        allow create: if ((isOwner(userId) && isStatusActive(userId)) || isPrimaryCipher()) &&
+                      isValidId(advertId) &&
+                      isValidAdvertImpression(incoming(), userId, advertId);
+        allow update: if ((isOwner(userId) && isStatusActive(userId)) || isPrimaryCipher()) &&
+                      isValidId(advertId) &&
+                      isValidAdvertImpression(incoming(), userId, advertId);
+        allow delete: if isPrimaryCipher();
       }
     }
 

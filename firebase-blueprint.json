@@ -861,6 +861,22 @@
           }
         }
       }
+    },
+    "AdvertImpression": {
+      "title": "User Advert Impression Ledger",
+      "description": "Per-user floating advertisement display and dismissal tracking keyed by advertId.",
+      "type": "object",
+      "properties": {
+        "advertId": { "type": "string" },
+        "uid": { "type": "string" },
+        "lastDisplayedAtMs": { "type": "number" },
+        "nextEligibleAtMs": { "type": "number" },
+        "lastDismissedAtMs": { "type": "number" },
+        "frequencyType": { "type": "string" },
+        "intervalMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["advertId", "uid", "lastDisplayedAtMs", "nextEligibleAtMs", "frequencyType", "intervalMs", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -1015,6 +1031,10 @@
     "/settings/adverts": {
       "schema": "AdvertDirectory",
       "description": "Admin-managed floating advertisements and in-app carousel banner configurations."
+    },
+    "/users/{uid}/advert_impressions/{advertId}": {
+      "schema": "AdvertImpression",
+      "description": "Per-user floating advertisement display timestamps and dismissal state."
     }
   }
 }

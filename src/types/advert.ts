@@ -27,17 +27,86 @@ export type AdvertImageSizePreset =
 
 export type AdvertAspectRatio =
   | 'original'
+  | '6.4:1'
   | '21:9'
   | '16:9'
   | '4:3'
   | '1:1'
   | 'custom';
 
+export const CAROUSEL_STANDARD_WIDTH = 1920;
+export const CAROUSEL_STANDARD_HEIGHT = 300;
+export const CAROUSEL_STANDARD_ASPECT_RATIO = CAROUSEL_STANDARD_WIDTH / CAROUSEL_STANDARD_HEIGHT; // 6.4
+export const CAROUSEL_STANDARD_ASPECT_CSS = '1920 / 300';
+
+export interface CarouselDimensionInspection {
+  status: 'recommended' | 'different' | 'unknown';
+  isRecommended: boolean;
+  width?: number;
+  height?: number;
+  aspectRatio?: number;
+  headline: string;
+  detail: string;
+}
+
+export function inspectCarouselImageDimensions(
+  width?: number,
+  height?: number
+): CarouselDimensionInspection {
+  const w = typeof width === 'number' && Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
+  const h = typeof height === 'number' && Number.isFinite(height) && height > 0 ? Math.round(height) : 0;
+  if (!w || !h) {
+    return {
+      status: 'unknown',
+      isRecommended: false,
+      headline: 'Dimensions unavailable',
+      detail: 'Recommended carousel banner size: 1920 × 300 pixels (6.4:1).',
+    };
+  }
+  const ratio = Number((w / h).toFixed(2));
+  if (w === CAROUSEL_STANDARD_WIDTH && h === CAROUSEL_STANDARD_HEIGHT) {
+    return {
+      status: 'recommended',
+      isRecommended: true,
+      width: w,
+      height: h,
+      aspectRatio: ratio,
+      headline: 'Recommended dimensions',
+      detail: 'The uploaded image matches 1920 × 300 and is ready to use.',
+    };
+  }
+  return {
+    status: 'different',
+    isRecommended: false,
+    width: w,
+    height: h,
+    aspectRatio: ratio,
+    headline: 'Different dimensions',
+    detail: `Uploaded image is ${w} × ${h} px (${ratio}:1), while recommended size is 1920 × 300 px (6.4:1). It can still be used without distortion; preview or adjust positioning before publishing.`,
+  };
+}
+
 export type AdvertSchedulingType =
   | 'every-refresh'
+  | 'every-1h'
+  | 'every-3h'
+  | 'every-6h'
+  | 'every-12h'
   | 'once-daily'
-  | 'every-login'
-  | 'custom-interval';
+  | 'custom-interval'
+  | 'every-login';
+
+export type AdvertSchedulingUnit = 'minutes' | 'hours';
+
+export type AdvertCarouselTransitionEffect =
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up'
+  | 'slide-down'
+  | 'fade'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'none';
 
 export type AdvertPageTargetingType =
   | 'all'
@@ -53,6 +122,17 @@ export interface AdvertCropRect {
   y: number; // 0..100 (%)
   width: number; // 10..100 (%)
   height: number; // 10..100 (%)
+}
+
+export interface AdvertImageViewportAdjust {
+  objectFit: 'cover' | 'contain';
+  focalX: number; // 0..100 (%)
+  focalY: number; // 0..100 (%)
+  zoom: number; // 0.5..3
+  panX: number; // -50..50 (%)
+  panY: number; // -50..50 (%)
+  cropRect: AdvertCropRect;
+  aspectRatio?: AdvertAspectRatio;
 }
 
 export interface AdvertImageConfig {
@@ -73,8 +153,12 @@ export interface AdvertImageConfig {
   objectFit: 'cover' | 'contain';
   focalX: number; // 0..100
   focalY: number; // 0..100
-  zoom: number; // 1..2.5
+  zoom: number; // 0.5..3
+  panX?: number; // -50..50 (%)
+  panY?: number; // -50..50 (%)
   cropRect?: AdvertCropRect;
+  mobileAdjust?: AdvertImageViewportAdjust;
+  desktopAdjust?: AdvertImageViewportAdjust;
   mobileHeightPx?: number;
   desktopHeightPx?: number;
 }
@@ -98,6 +182,8 @@ export interface AdvertCarouselConfig {
   autoSlide: boolean;
   direction: 'left' | 'right';
   intervalMs: number;
+  transitionEffect: AdvertCarouselTransitionEffect;
+  transitionDurationMs: number;
   pauseOnHover: boolean;
   showArrows: boolean;
   showDots: boolean;
@@ -135,6 +221,8 @@ export interface AdvertRecord {
   scheduling: {
     type: AdvertSchedulingType | string;
     intervalMinutes: number;
+    intervalValue?: number;
+    intervalUnit?: AdvertSchedulingUnit;
     startDate: string;
     endDate: string;
   };
@@ -162,38 +250,38 @@ export const ADVERT_IMAGE_PRESET_SPECS: Record<
 > = {
   'full-width': {
     label: 'Full-width Website Banner',
-    shortDesc: 'Edge-to-edge wide showcase banner',
+    shortDesc: 'Edge-to-edge sleek wide showcase banner',
     aspectRatio: '21:9',
     floatingHeightPx: 180,
-    carouselDesktopHeightPx: 190,
-    carouselMobileHeightPx: 120,
+    carouselDesktopHeightPx: 112,
+    carouselMobileHeightPx: 72,
     maxWidthClass: 'w-full',
   },
   'standard-landscape': {
     label: 'Standard Landscape Banner',
-    shortDesc: 'Balanced 16:9 horizontal hero strip',
+    shortDesc: 'Sleek balanced horizontal strip',
     aspectRatio: '16:9',
     floatingHeightPx: 160,
-    carouselDesktopHeightPx: 150,
-    carouselMobileHeightPx: 104,
+    carouselDesktopHeightPx: 92,
+    carouselMobileHeightPx: 64,
     maxWidthClass: 'max-w-7xl mx-auto',
   },
   'medium-banner': {
     label: 'Medium Banner',
-    shortDesc: 'Clean mid-profile promo container',
+    shortDesc: 'Clean slim promo container',
     aspectRatio: '16:9',
     floatingHeightPx: 140,
-    carouselDesktopHeightPx: 124,
-    carouselMobileHeightPx: 92,
+    carouselDesktopHeightPx: 84,
+    carouselMobileHeightPx: 58,
     maxWidthClass: 'max-w-5xl mx-auto',
   },
   'compact-banner': {
     label: 'Compact Banner',
-    shortDesc: 'Slim alert strip preserving screen space',
+    shortDesc: 'Ultra-slim alert strip preserving screen space',
     aspectRatio: '21:9',
     floatingHeightPx: 108,
-    carouselDesktopHeightPx: 88,
-    carouselMobileHeightPx: 72,
+    carouselDesktopHeightPx: 68,
+    carouselMobileHeightPx: 50,
     maxWidthClass: 'max-w-4xl mx-auto',
   },
   custom: {
@@ -201,11 +289,21 @@ export const ADVERT_IMAGE_PRESET_SPECS: Record<
     shortDesc: 'Define exact width, height & aspect ratio',
     aspectRatio: 'custom',
     floatingHeightPx: 150,
-    carouselDesktopHeightPx: 140,
-    carouselMobileHeightPx: 96,
+    carouselDesktopHeightPx: 96,
+    carouselMobileHeightPx: 64,
     maxWidthClass: 'max-w-7xl mx-auto',
   },
 };
+
+export const DEFAULT_ADVERT_VIEWPORT_ADJUST = (): AdvertImageViewportAdjust => ({
+  objectFit: 'cover',
+  focalX: 50,
+  focalY: 50,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  cropRect: { x: 0, y: 0, width: 100, height: 100 },
+});
 
 export const DEFAULT_ADVERT_IMAGE_CONFIG = (): AdvertImageConfig => ({
   sourceType: 'none',
@@ -218,6 +316,24 @@ export const DEFAULT_ADVERT_IMAGE_CONFIG = (): AdvertImageConfig => ({
   focalX: 50,
   focalY: 50,
   zoom: 1,
+  panX: 0,
+  panY: 0,
+  cropRect: { x: 0, y: 0, width: 100, height: 100 },
+});
+
+export const DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG = (): AdvertImageConfig => ({
+  sourceType: 'none',
+  url: '',
+  preset: 'full-width',
+  aspectRatio: '6.4:1',
+  customWidth: '',
+  customHeight: '',
+  objectFit: 'contain',
+  focalX: 50,
+  focalY: 50,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
   cropRect: { x: 0, y: 0, width: 100, height: 100 },
 });
 
@@ -225,11 +341,13 @@ export const DEFAULT_ADVERT_CAROUSEL_CONFIG = (): AdvertCarouselConfig => ({
   autoSlide: true,
   direction: 'left',
   intervalMs: 5000,
+  transitionEffect: 'slide-left',
+  transitionDurationMs: 500,
   pauseOnHover: true,
   showArrows: true,
   showDots: true,
-  mobileHeightPx: 96,
-  desktopHeightPx: 136,
+  mobileHeightPx: 64,
+  desktopHeightPx: 92,
   mobilePreset: 'standard-landscape',
   desktopPreset: 'standard-landscape',
 });
@@ -302,6 +420,128 @@ export function sanitizeFirestoreValue<T>(value: T): T {
   return value;
 }
 
+function clampNum(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n * 100) / 100));
+}
+
+function normalizeCropRect(rawCrop: any): AdvertCropRect {
+  if (!rawCrop || typeof rawCrop !== 'object') {
+    return { x: 0, y: 0, width: 100, height: 100 };
+  }
+  const x = clampNum(rawCrop.x, 0, 90, 0);
+  const y = clampNum(rawCrop.y, 0, 90, 0);
+  const width = clampNum(rawCrop.width, 10, 100 - x, 100);
+  const height = clampNum(rawCrop.height, 10, 100 - y, 100);
+  return { x, y, width, height };
+}
+
+export function normalizeViewportAdjust(
+  raw: any,
+  fallbackBase?: Partial<AdvertImageViewportAdjust>
+): AdvertImageViewportAdjust {
+  const base = { ...DEFAULT_ADVERT_VIEWPORT_ADJUST(), ...(fallbackBase || {}) };
+  const result: AdvertImageViewportAdjust = {
+    objectFit: raw?.objectFit === 'contain' ? 'contain' : raw?.objectFit === 'cover' ? 'cover' : base.objectFit,
+    focalX: clampNum(raw?.focalX, 0, 100, base.focalX),
+    focalY: clampNum(raw?.focalY, 0, 100, base.focalY),
+    zoom: clampNum(raw?.zoom, 0.5, 3, base.zoom),
+    panX: clampNum(raw?.panX, -50, 50, base.panX),
+    panY: clampNum(raw?.panY, -50, 50, base.panY),
+    cropRect: normalizeCropRect(raw?.cropRect || base.cropRect),
+  };
+  if (raw?.aspectRatio || base.aspectRatio) {
+    result.aspectRatio = (raw?.aspectRatio || base.aspectRatio) as AdvertAspectRatio;
+  }
+  return sanitizeFirestoreValue(result);
+}
+
+export function resolveViewportImageConfig(
+  imageConfig: AdvertImageConfig | undefined,
+  viewport: 'mobile' | 'desktop' = 'desktop'
+): AdvertImageConfig {
+  const base = imageConfig || DEFAULT_ADVERT_IMAGE_CONFIG();
+  const vpAdjust = viewport === 'mobile' ? base.mobileAdjust : base.desktopAdjust;
+  if (!vpAdjust) {
+    return {
+      ...base,
+      panX: typeof base.panX === 'number' && Number.isFinite(base.panX) ? base.panX : 0,
+      panY: typeof base.panY === 'number' && Number.isFinite(base.panY) ? base.panY : 0,
+    };
+  }
+  return {
+    ...base,
+    objectFit: vpAdjust.objectFit || base.objectFit,
+    focalX: typeof vpAdjust.focalX === 'number' ? vpAdjust.focalX : base.focalX,
+    focalY: typeof vpAdjust.focalY === 'number' ? vpAdjust.focalY : base.focalY,
+    zoom: typeof vpAdjust.zoom === 'number' ? vpAdjust.zoom : base.zoom,
+    panX: typeof vpAdjust.panX === 'number' ? vpAdjust.panX : base.panX ?? 0,
+    panY: typeof vpAdjust.panY === 'number' ? vpAdjust.panY : base.panY ?? 0,
+    cropRect: vpAdjust.cropRect || base.cropRect,
+    aspectRatio: vpAdjust.aspectRatio || base.aspectRatio,
+  };
+}
+
+/**
+ * Resolves a single unified image framing configuration for carousel slides so
+ * mobile, tablet, laptop, and desktop render the exact same composition without
+ * viewport-specific auto-crops.
+ */
+export function resolveCarouselImageConfig(
+  imageConfig: AdvertImageConfig | undefined
+): AdvertImageConfig {
+  const base = imageConfig || DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG();
+  const cropRect = normalizeCropRect(base.cropRect);
+  return {
+    ...base,
+    objectFit: base.objectFit === 'cover' ? 'cover' : 'contain',
+    focalX: clampNum(base.focalX, 0, 100, 50),
+    focalY: clampNum(base.focalY, 0, 100, 50),
+    zoom: clampNum(base.zoom, 0.5, 3, 1),
+    panX: clampNum(base.panX, -50, 50, 0),
+    panY: clampNum(base.panY, -50, 50, 0),
+    cropRect,
+    aspectRatio: '6.4:1',
+  };
+}
+
+export function computeSchedulingIntervalMs(scheduling?: {
+  type?: string;
+  intervalMinutes?: number;
+  intervalValue?: number;
+  intervalUnit?: string;
+}): number {
+  const type = String(scheduling?.type || 'every-refresh');
+  switch (type) {
+    case 'every-1h':
+      return 1 * 60 * 60 * 1000;
+    case 'every-3h':
+      return 3 * 60 * 60 * 1000;
+    case 'every-6h':
+      return 6 * 60 * 60 * 1000;
+    case 'every-12h':
+      return 12 * 60 * 60 * 1000;
+    case 'once-daily':
+      return 24 * 60 * 60 * 1000;
+    case 'custom-interval': {
+      const unit = scheduling?.intervalUnit === 'hours' ? 'hours' : 'minutes';
+      const hasVal = typeof scheduling?.intervalValue === 'number' && Number.isFinite(scheduling.intervalValue) && scheduling.intervalValue > 0;
+      const rawMinutes = hasVal
+        ? unit === 'hours'
+          ? scheduling!.intervalValue! * 60
+          : scheduling!.intervalValue!
+        : Number(scheduling?.intervalMinutes) || 30;
+      const clampedMinutes = Math.min(43200, Math.max(1, rawMinutes));
+      return clampedMinutes * 60 * 1000;
+    }
+    case 'every-login':
+    case 'every-refresh':
+    default:
+      return 0;
+  }
+}
+
 export function normalizeImageConfig(raw: any, fallbackUrl = ''): AdvertImageConfig {
   const defaults = DEFAULT_ADVERT_IMAGE_CONFIG();
   const url = String(raw?.url || fallbackUrl || '').trim();
@@ -315,28 +555,69 @@ export function normalizeImageConfig(raw: any, fallbackUrl = ''): AdvertImageCon
       : 'none';
 
   const rawClean = raw && typeof raw === 'object' ? sanitizeFirestoreValue(raw) : {};
+  const baseFocalX = clampNum(raw?.focalX, 0, 100, 50);
+  const baseFocalY = clampNum(raw?.focalY, 0, 100, 50);
+  const baseZoom = clampNum(raw?.zoom, 0.5, 3, 1);
+  const basePanX = clampNum(raw?.panX, -50, 50, 0);
+  const basePanY = clampNum(raw?.panY, -50, 50, 0);
+  const baseCropRect = normalizeCropRect(raw?.cropRect);
+  const baseFit = raw?.objectFit === 'contain' ? 'contain' : 'cover';
+  const baseRatio = (raw?.aspectRatio || defaults.aspectRatio) as AdvertAspectRatio;
+
   const merged: AdvertImageConfig = {
     ...defaults,
     ...rawClean,
     sourceType,
     url,
     preset: (raw?.preset || defaults.preset) as AdvertImageSizePreset,
-    aspectRatio: (raw?.aspectRatio || defaults.aspectRatio) as AdvertAspectRatio,
-    objectFit: raw?.objectFit === 'contain' ? 'contain' : 'cover',
-    focalX: typeof raw?.focalX === 'number' && Number.isFinite(raw.focalX) ? Math.min(100, Math.max(0, raw.focalX)) : 50,
-    focalY: typeof raw?.focalY === 'number' && Number.isFinite(raw.focalY) ? Math.min(100, Math.max(0, raw.focalY)) : 50,
-    zoom: typeof raw?.zoom === 'number' && Number.isFinite(raw.zoom) ? Math.min(2.5, Math.max(1, raw.zoom)) : 1,
-    cropRect: raw?.cropRect && typeof raw.cropRect === 'object'
-      ? {
-          x: Math.min(90, Math.max(0, Number(raw.cropRect.x) || 0)),
-          y: Math.min(90, Math.max(0, Number(raw.cropRect.y) || 0)),
-          width: Math.min(100, Math.max(10, Number(raw.cropRect.width) || 100)),
-          height: Math.min(100, Math.max(10, Number(raw.cropRect.height) || 100)),
-        }
-      : defaults.cropRect,
+    aspectRatio: baseRatio,
+    objectFit: baseFit,
+    focalX: baseFocalX,
+    focalY: baseFocalY,
+    zoom: baseZoom,
+    panX: basePanX,
+    panY: basePanY,
+    cropRect: baseCropRect,
   };
+
+  if (raw?.desktopAdjust && typeof raw.desktopAdjust === 'object') {
+    merged.desktopAdjust = normalizeViewportAdjust(raw.desktopAdjust, {
+      objectFit: baseFit,
+      focalX: baseFocalX,
+      focalY: baseFocalY,
+      zoom: baseZoom,
+      panX: basePanX,
+      panY: basePanY,
+      cropRect: baseCropRect,
+      aspectRatio: baseRatio,
+    });
+  }
+  if (raw?.mobileAdjust && typeof raw.mobileAdjust === 'object') {
+    merged.mobileAdjust = normalizeViewportAdjust(raw.mobileAdjust, {
+      objectFit: baseFit,
+      focalX: baseFocalX,
+      focalY: baseFocalY,
+      zoom: baseZoom,
+      panX: basePanX,
+      panY: basePanY,
+      cropRect: baseCropRect,
+      aspectRatio: baseRatio,
+    });
+  }
+
   return sanitizeFirestoreValue(merged);
 }
+
+const VALID_TRANSITION_EFFECTS: ReadonlySet<AdvertCarouselTransitionEffect> = new Set([
+  'slide-left',
+  'slide-right',
+  'slide-up',
+  'slide-down',
+  'fade',
+  'zoom-in',
+  'zoom-out',
+  'none',
+]);
 
 export function normalizeAdvertRecord(raw: any): AdvertRecord {
   const format: AdvertFormat = raw?.format === 'carousel' ? 'carousel' : 'floating';
@@ -368,40 +649,69 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
   const imageConfig = normalizeImageConfig(raw?.imageConfig, raw?.imageUrl);
   const slidesRaw = Array.isArray(raw?.slides) ? raw.slides : [];
   const slides: AdvertSlide[] = slidesRaw
-    .slice(0, 5)
+    .filter((s: any) => s && typeof s === 'object')
     .map((s: any, idx: number) => ({
       id: String(s?.id || `slide_${idx + 1}`),
       title: typeof s?.title === 'string' ? s.title : '',
       message: typeof s?.message === 'string' ? s.message : '',
       ctaText: typeof s?.ctaText === 'string' ? s.ctaText : '',
       redirectLink: typeof s?.redirectLink === 'string' ? s.redirectLink : '',
-      image: normalizeImageConfig(s?.image, s?.imageUrl || ''),
+      image: normalizeImageConfig(
+        {
+          objectFit: 'contain',
+          aspectRatio: '6.4:1',
+          ...(s?.image && typeof s.image === 'object' ? s.image : {}),
+        },
+        s?.imageUrl || ''
+      ),
     }));
 
   const defaultCarousel = DEFAULT_ADVERT_CAROUSEL_CONFIG();
+  const rawTransition = raw?.carousel?.transitionEffect;
+  const transitionEffect: AdvertCarouselTransitionEffect = VALID_TRANSITION_EFFECTS.has(rawTransition)
+    ? rawTransition
+    : defaultCarousel.transitionEffect;
+
   const carousel: AdvertCarouselConfig = {
     autoSlide: raw?.carousel?.autoSlide !== undefined ? Boolean(raw.carousel.autoSlide) : defaultCarousel.autoSlide,
     direction: raw?.carousel?.direction === 'right' ? 'right' : 'left',
     intervalMs:
       typeof raw?.carousel?.intervalMs === 'number' && raw.carousel.intervalMs >= 1500
-        ? raw.carousel.intervalMs
+        ? Math.min(30000, raw.carousel.intervalMs)
         : defaultCarousel.intervalMs,
+    transitionEffect,
+    transitionDurationMs:
+      typeof raw?.carousel?.transitionDurationMs === 'number' && Number.isFinite(raw.carousel.transitionDurationMs)
+        ? Math.min(3000, Math.max(150, Math.round(raw.carousel.transitionDurationMs)))
+        : defaultCarousel.transitionDurationMs,
     pauseOnHover:
       raw?.carousel?.pauseOnHover !== undefined ? Boolean(raw.carousel.pauseOnHover) : defaultCarousel.pauseOnHover,
     showArrows:
       raw?.carousel?.showArrows !== undefined ? Boolean(raw.carousel.showArrows) : defaultCarousel.showArrows,
     showDots: raw?.carousel?.showDots !== undefined ? Boolean(raw.carousel.showDots) : defaultCarousel.showDots,
     mobileHeightPx:
-      typeof raw?.carousel?.mobileHeightPx === 'number' && raw.carousel.mobileHeightPx >= 56
+      typeof raw?.carousel?.mobileHeightPx === 'number' && raw.carousel.mobileHeightPx >= 40
         ? Math.min(360, raw.carousel.mobileHeightPx)
         : defaultCarousel.mobileHeightPx,
     desktopHeightPx:
-      typeof raw?.carousel?.desktopHeightPx === 'number' && raw.carousel.desktopHeightPx >= 64
+      typeof raw?.carousel?.desktopHeightPx === 'number' && raw.carousel.desktopHeightPx >= 52
         ? Math.min(480, raw.carousel.desktopHeightPx)
         : defaultCarousel.desktopHeightPx,
     mobilePreset: (raw?.carousel?.mobilePreset || defaultCarousel.mobilePreset) as AdvertImageSizePreset,
     desktopPreset: (raw?.carousel?.desktopPreset || defaultCarousel.desktopPreset) as AdvertImageSizePreset,
   };
+
+  const schedUnit: AdvertSchedulingUnit = raw?.scheduling?.intervalUnit === 'hours' ? 'hours' : 'minutes';
+  const rawMinutes =
+    typeof raw?.scheduling?.intervalMinutes === 'number' && Number.isFinite(raw.scheduling.intervalMinutes)
+      ? Math.max(1, Math.round(raw.scheduling.intervalMinutes))
+      : 30;
+  const rawVal =
+    typeof raw?.scheduling?.intervalValue === 'number' && Number.isFinite(raw.scheduling.intervalValue)
+      ? Math.max(1, Math.round(raw.scheduling.intervalValue))
+      : schedUnit === 'hours'
+      ? Math.max(1, Math.round(rawMinutes / 60))
+      : rawMinutes;
 
   const normalized: AdvertRecord = {
     id: String(raw?.id || `adv_${Date.now().toString(36)}`),
@@ -429,7 +739,9 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
     carousel,
     scheduling: {
       type: String(raw?.scheduling?.type || 'every-refresh'),
-      intervalMinutes: Number(raw?.scheduling?.intervalMinutes) || 30,
+      intervalMinutes: schedUnit === 'hours' ? rawVal * 60 : rawVal,
+      intervalValue: rawVal,
+      intervalUnit: schedUnit,
       startDate: String(raw?.scheduling?.startDate || ''),
       endDate: String(raw?.scheduling?.endDate || ''),
     },
@@ -489,10 +801,7 @@ export function validateAdvertRecordForSave(
   } else {
     const validSlides = (record.slides || []).filter((s) => Boolean(s?.image?.url?.trim()));
     if (validSlides.length === 0) {
-      return 'Please upload or add 1 to 5 images for the In-App Carousel Banner.';
-    }
-    if (validSlides.length > 5) {
-      return 'In-App Carousel Banners allow a maximum of 5 images.';
+      return 'Please upload or add at least 1 image for the In-App Carousel Banner.';
     }
     if (options?.isPublishing && validSlides.some((s) => !s.image.url.trim())) {
       return 'Wait for all carousel images to finish uploading before publishing.';
