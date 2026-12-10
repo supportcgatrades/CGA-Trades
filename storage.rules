@@ -49,15 +49,12 @@ service firebase.storage {
     function isAuthorizedAdvertAdmin() {
       return isSignedIn() && (
         request.auth.uid == '3yV3rfcUzob5v9ltfVcMw0PL6tQ2' ||
-        (
-          request.auth.token.email_verified == true &&
-          request.auth.token.email in [
-            'support@tavariwave.network',
-            'contact.cga.usa@gmail.com',
-            'tavariwavenetwork@gmail.com',
-            'unusualactivitiesteam@gmail.com'
-          ]
-        ) ||
+        request.auth.token.get('email', '').lower() in [
+          'support@tavariwave.network',
+          'contact.cga.usa@gmail.com',
+          'tavariwavenetwork@gmail.com',
+          'unusualactivitiesteam@gmail.com'
+        ] ||
         request.auth.token.get('role', '') == 'cipher' ||
         request.auth.token.get('admin', false) == true ||
         request.auth.token.get('isAdmin', false) == true ||

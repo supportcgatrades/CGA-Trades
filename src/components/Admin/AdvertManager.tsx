@@ -371,6 +371,7 @@ export default function AdvertManager({
           throw new AdvertUploadError(check.error || 'Unsupported file.', 'invalid_file', false);
         }
         const uploaded = await uploadAdvertImage(targetAdvertId, file, {
+          allowServerFallback: currentFormat !== 'carousel',
           signal: abortController.signal,
           onProgress: (pct, stage) => {
             const overall = Math.round(((i + pct / 100) / totalCount) * 92);
@@ -520,7 +521,9 @@ export default function AdvertManager({
     setUrlVerifiedInfo(null);
 
     try {
+      const currentFormat = latestDraftRef.current.format;
       const uploaded = await uploadAdvertImage(targetAdvertId, file, {
+        allowServerFallback: currentFormat !== 'carousel',
         signal: abortController.signal,
         onProgress: (pct, stage) => {
           setUploadProgress(Math.min(92, pct));

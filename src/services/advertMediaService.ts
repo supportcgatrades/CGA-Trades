@@ -30,6 +30,7 @@ export interface AdvertUploadOptions {
   cropRect?: AdvertCropRect;
   aspectRatio?: AdvertAspectRatio;
   maxWidthPx?: number;
+  allowServerFallback?: boolean;
   onProgress?: (percent: number, stage: AdvertUploadStage) => void;
   signal?: AbortSignal;
 }
@@ -84,7 +85,9 @@ export function classifyFirebaseStorageError(
   const rawMessage = String(err?.message || '').toLowerCase();
   const serverText = String(err?.serverResponse || err?.customData?.serverResponse || '');
   const bucketLabel = bucketName ? `"${bucketName}"` : 'configured Firebase Storage bucket';
-  let serverStatus: number | null = null;
+  const rawHttpStatus = Number(err?.status_ ?? err?.customData?.httpStatus);
+  let serverStatus: number | null =
+    Number.isFinite(rawHttpStatus) && rawHttpStatus > 0 ? rawHttpStatus : null;
   let serverMsg = '';
 
   if (serverText) {
@@ -764,8 +767,17 @@ export async function uploadAdvertImage(
       throw new AdvertUploadError(classified.message, classified.code, true);
     }
 
-    if (!classified.canFallbackToServer) {
-      throw new AdvertUploadError(classified.message, classified.code, classified.retryable);
+    const rawErrCode = String(storageErr?.code || classified.code || '').trim();
+    const shouldAllowFallback = options?.allowServerFallback !== false;
+
+    if (!shouldAllowFallback || !classified.canFallbackToServer) {
+      const codeSuffix =
+        rawErrCode && !classified.message.includes(rawErrCode) ? ` [${rawErrCode}]` : '';
+      throw new AdvertUploadError(
+        `${classified.message}${codeSuffix}`,
+        classified.code,
+        classified.retryable
+      );
     }
 
     console.warn(
