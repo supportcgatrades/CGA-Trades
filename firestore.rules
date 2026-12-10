@@ -1168,11 +1168,14 @@ service cloud.firestore {
     }
 
     match /settings/{settingId} {
-      allow read: if true;
+      allow read: if settingId == 'adverts_admin'
+        ? (isPrimaryCipher() || canAdmin('cadverts', 'view') || canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage'))
+        : (settingId == 'adverts' ? isSignedIn() : true);
       allow write: if isPrimaryCipher() ||
         (settingId == 'system' && (canAdmin('csettings', 'edit') || canAdmin('csettings', 'manage') || canAdmin('caimarketplace', 'edit'))) ||
         (settingId == 'roi_config' && canAdmin('cuser', 'manage')) ||
-        (settingId == 'adverts' && (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage'))) ||
+        (settingId == 'adverts' && (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage')) && incoming().keys().hasAll(['adverts']) && incoming().adverts is list) ||
+        (settingId == 'adverts_admin' && (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage')) && incoming().keys().hasAll(['adverts']) && incoming().adverts is list) ||
         (settingId == 'ui_config' && (canAdmin('cui_editor', 'edit') || canAdmin('cui_editor', 'manage'))) ||
         (settingId == 'market_holiday_overrides' && (canAdmin('cuser', 'manage') || canAdmin('csecurities', 'edit'))) ||
         (settingId == 'support_inactivity_config' && canAdmin('csupport_tickets', 'manage'));

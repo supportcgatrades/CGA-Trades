@@ -63,16 +63,17 @@ service firebase.storage {
     }
 
     match /adverts/{advertId}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isAuthorizedAdvertAdmin() &&
-                   advertId.size() >= 3 &&
-                   advertId.size() <= 128 &&
-                   fileName.size() >= 3 &&
-                   fileName.size() <= 180 &&
-                   request.resource != null &&
-                   request.resource.size > 0 &&
-                   request.resource.size <= 10 * 1024 * 1024 &&
-                   isAllowedAdvertImageMime();
+      allow get: if isSignedIn();
+      allow list: if isAuthorizedAdvertAdmin();
+      allow create, update: if isAuthorizedAdvertAdmin() &&
+                            advertId.size() >= 3 &&
+                            advertId.size() <= 128 &&
+                            fileName.size() >= 3 &&
+                            fileName.size() <= 180 &&
+                            request.resource != null &&
+                            request.resource.size > 0 &&
+                            request.resource.size <= 10 * 1024 * 1024 &&
+                            isAllowedAdvertImageMime();
       allow delete: if isAuthorizedAdvertAdmin() &&
                     advertId.size() >= 3 &&
                     fileName.size() >= 3;

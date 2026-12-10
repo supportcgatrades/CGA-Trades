@@ -214,7 +214,7 @@ export interface AdvertRecord {
   mobilePosition: AdvertPositionCoords;
   imageUrl: string;
   imageConfig: AdvertImageConfig;
-  // Carousel format configuration (1..5 slides)
+  // Carousel format configuration (supports 15+ slides)
   slides: AdvertSlide[];
   carousel: AdvertCarouselConfig;
   // Scheduling & Page targeting (preserved)
@@ -825,6 +825,30 @@ export function buildSanitizedAdvertPayload(
   if (meta?.updatedByUid) payload.updatedByUid = meta.updatedByUid;
   if (meta?.updatedByEmail) payload.updatedByEmail = meta.updatedByEmail;
   return sanitizeFirestoreValue(payload);
+}
+
+/**
+ * Produces the public-safe list written to `settings/adverts` containing ONLY
+ * published active campaigns with administrator audit identifiers stripped.
+ */
+export function buildPublishedPublicAdvertsList(rawAdverts: any[]): any[] {
+  const list = Array.isArray(rawAdverts)
+    ? rawAdverts.filter((item) => item && typeof item === 'object')
+    : [];
+
+  return sanitizeFirestoreValue(
+    list
+      .filter((item) => {
+        const status = item?.status;
+        const isPublished =
+          status === 'published' || (status === undefined && item?.active !== false);
+        return isPublished && item?.active !== false;
+      })
+      .map((item) => {
+        const { updatedByUid: _uid, updatedByEmail: _email, ...publicItem } = item;
+        return sanitizeFirestoreValue(publicItem);
+      })
+  );
 }
 
 /**

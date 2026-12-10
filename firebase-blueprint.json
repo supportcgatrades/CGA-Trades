@@ -1030,7 +1030,11 @@
     },
     "/settings/adverts": {
       "schema": "AdvertDirectory",
-      "description": "Admin-managed floating advertisements and in-app carousel banner configurations."
+      "description": "Published floating advertisements and in-app carousel banner configurations readable by signed-in users."
+    },
+    "/settings/adverts_admin": {
+      "schema": "AdvertDirectory",
+      "description": "Full administrator catalog of draft, paused, and published advertisement campaigns."
     },
     "/users/{uid}/advert_impressions/{advertId}": {
       "schema": "AdvertImpression",

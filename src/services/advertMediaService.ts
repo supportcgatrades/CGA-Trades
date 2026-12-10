@@ -368,8 +368,8 @@ export async function prepareAdvertImageBlob(
   const crop = options?.cropRect;
   const needsCrop = crop && !hasFullCrop(crop);
 
-  // Preserve compact uncropped images cleanly
-  if (!needsCrop && file.size <= TARGET_OPTIMIZED_BYTES) {
+  // Preserve original uncropped image files directly within the 10 MB Storage limit
+  if (!needsCrop && file.size <= MAX_RAW_ADVERT_IMAGE_BYTES) {
     const ext = extensionForMime(originalMime);
     return {
       blob: file,

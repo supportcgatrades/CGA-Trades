@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 import { auth, db } from '../../lib/firebase';
 import { useTheme } from '../../contexts/ThemeContext';
 import { cn } from '../../lib/utils';
@@ -56,6 +56,7 @@ import {
   DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG,
   anchorToCoords,
   buildPostUploadAdvertRecord,
+  buildPublishedPublicAdvertsList,
   buildSanitizedAdvertPayload,
   buildTargetedStatusUpdateList,
   clampPositionCoords,
@@ -145,9 +146,38 @@ export default function AdvertManager({
   canAct,
 }: AdvertManagerProps) {
   const { isDark, isLight } = useTheme();
+  const [adminCatalogAdverts, setAdminCatalogAdverts] = useState<any[] | null>(null);
+  const canViewAdverts = canAct('cadverts', 'view');
+
+  useEffect(() => {
+    if (!canViewAdverts) {
+      setAdminCatalogAdverts(null);
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'settings', 'adverts_admin'),
+      (snap) => {
+        if (snap.exists() && Array.isArray(snap.data()?.adverts)) {
+          setAdminCatalogAdverts(snap.data()!.adverts);
+        } else {
+          setAdminCatalogAdverts(null);
+        }
+      },
+      (err) => {
+        console.warn('Admin adverts catalog sync warning:', err?.message || err);
+      }
+    );
+    return () => unsub();
+  }, [canViewAdverts]);
+
+  const effectiveAdverts = useMemo(
+    () => (adminCatalogAdverts !== null ? adminCatalogAdverts : adverts || []),
+    [adminCatalogAdverts, adverts]
+  );
+
   const normalizedAdverts = useMemo(
-    () => (adverts || []).map(normalizeAdvertRecord),
-    [adverts]
+    () => effectiveAdverts.map(normalizeAdvertRecord),
+    [effectiveAdverts]
   );
 
   const [draft, setDraft] = useState<AdvertRecord>(createEmptyAdvertDraft);
@@ -243,7 +273,7 @@ export default function AdvertManager({
     const staleRefs = [...unsavedUploadedAssetsRef.current];
     unsavedUploadedAssetsRef.current = [];
     if (staleRefs.length === 0) return;
-    const activeReferenceList = existingList || adverts || [];
+    const activeReferenceList = existingList || effectiveAdverts;
     for (const refItem of staleRefs) {
       await deleteUnusedAdvertAsset(refItem, activeReferenceList);
     }
@@ -302,28 +332,50 @@ export default function AdvertManager({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const loadAuthoritativeAdvertsList = async (): Promise<any[]> => {
+    const adminRef = doc(db, 'settings', 'adverts_admin');
+    const adminSnap = await getDoc(adminRef);
+    if (adminSnap.exists() && Array.isArray(adminSnap.data()?.adverts)) {
+      return adminSnap.data()!.adverts;
+    }
+    const publicRef = doc(db, 'settings', 'adverts');
+    const publicSnap = await getDoc(publicRef);
+    if (publicSnap.exists() && Array.isArray(publicSnap.data()?.adverts)) {
+      return publicSnap.data()!.adverts;
+    }
+    return effectiveAdverts;
+  };
+
+  const persistAdvertsCatalogToFirestore = async (
+    nextList: any[],
+    updatedAtIso?: string
+  ): Promise<any[]> => {
+    const stamp = updatedAtIso || new Date().toISOString();
+    const sanitizedFull = sanitizeFirestoreValue(nextList);
+    const adminPayload = sanitizeFirestoreValue({
+      adverts: sanitizedFull,
+      updatedAt: stamp,
+    });
+    await setDoc(doc(db, 'settings', 'adverts_admin'), adminPayload, { merge: false });
+
+    const publicPayload = sanitizeFirestoreValue({
+      adverts: buildPublishedPublicAdvertsList(sanitizedFull),
+      updatedAt: stamp,
+    });
+    await setDoc(doc(db, 'settings', 'adverts'), publicPayload, { merge: false });
+
+    return sanitizedFull;
+  };
+
   const persistAdvertRecordToFirestore = async (
     recordToSave: Record<string, any>
   ): Promise<any[]> => {
-    const advertsRef = doc(db, 'settings', 'adverts');
-    const snap = await getDoc(advertsRef);
-    const existingRaw: any[] =
-      snap.exists() && Array.isArray(snap.data()?.adverts)
-        ? snap.data()!.adverts
-        : adverts || [];
-
+    const existingRaw = await loadAuthoritativeAdvertsList();
     const nextList = upsertAdvertRecordInList(existingRaw, recordToSave);
-    const docPayload = sanitizeFirestoreValue({
-      adverts: nextList,
-      updatedAt: recordToSave.updatedAt || new Date().toISOString(),
-    });
-
-    if (snap.exists()) {
-      await updateDoc(advertsRef, docPayload);
-    } else {
-      await setDoc(advertsRef, docPayload, { merge: true });
-    }
-    return nextList;
+    return persistAdvertsCatalogToFirestore(
+      nextList,
+      recordToSave.updatedAt || new Date().toISOString()
+    );
   };
 
   const clearPersistedAssetRefs = (persistedUrls: string[]) => {
@@ -438,8 +490,8 @@ export default function AdvertManager({
       clearPersistedAssetRefs(uploadedResults.map((r) => r.downloadURL));
       if (!editingId) {
         setEditingId(String(firestoreRecord.id));
-        setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
       }
+      setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
       setPendingFirestoreSync(null);
       setFailedUploadInfo(null);
 
@@ -583,8 +635,8 @@ export default function AdvertManager({
       clearPersistedAssetRefs([uploaded.downloadURL]);
       if (!editingId) {
         setEditingId(String(firestoreRecord.id));
-        setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
       }
+      setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
       if (previousSlideUrl || previousSlidePath) {
         void deleteUnusedAdvertAsset(
           { url: previousSlideUrl, storagePath: previousSlidePath },
@@ -662,8 +714,8 @@ export default function AdvertManager({
       clearPersistedAssetRefs(pendingFirestoreSync.uploadedAssets.map((a) => a.downloadURL));
       if (!editingId) {
         setEditingId(String(firestoreRecord.id));
-        setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
       }
+      setOriginalRefsBeforeEdit(collectAdvertMediaRefs(firestoreRecord));
       setDraft(candidateRecord);
       setPendingFirestoreSync(null);
       setUrlError(null);
@@ -933,11 +985,7 @@ export default function AdvertManager({
     const nowIso = new Date().toISOString();
 
     try {
-      const advertsRef = doc(db, 'settings', 'adverts');
-      const snap = await getDoc(advertsRef);
-      const rawList: any[] = snap.exists() && Array.isArray(snap.data()?.adverts)
-        ? snap.data()!.adverts
-        : adverts || [];
+      const rawList = await loadAuthoritativeAdvertsList();
 
       const { updatedList, found } = buildTargetedStatusUpdateList(rawList, adv.id, nextStatus, {
         updatedAt: nowIso,
@@ -962,16 +1010,7 @@ export default function AdvertManager({
             )
           );
 
-      const updatePayload = sanitizeFirestoreValue({
-        adverts: finalAdverts,
-        updatedAt: nowIso,
-      });
-
-      if (snap.exists()) {
-        await updateDoc(advertsRef, updatePayload);
-      } else {
-        await setDoc(advertsRef, updatePayload, { merge: true });
-      }
+      await persistAdvertsCatalogToFirestore(finalAdverts, nowIso);
 
       toast.success(nextStatus === 'published' ? 'Campaign activated & published.' : 'Campaign paused.');
     } catch (err: any) {
@@ -991,25 +1030,12 @@ export default function AdvertManager({
 
     try {
       const refsToCheck = collectAdvertMediaRefs(adv);
-      const advertsRef = doc(db, 'settings', 'adverts');
-      const snap = await getDoc(advertsRef);
-      const rawList: any[] = snap.exists() && Array.isArray(snap.data()?.adverts)
-        ? snap.data()!.adverts
-        : adverts || [];
+      const rawList = await loadAuthoritativeAdvertsList();
 
       const nextList = sanitizeFirestoreValue(
         rawList.filter((a: any) => String(a?.id || '') !== adv.id)
       );
-      const payload = sanitizeFirestoreValue({
-        adverts: nextList,
-        updatedAt: new Date().toISOString(),
-      });
-
-      if (snap.exists()) {
-        await updateDoc(advertsRef, payload);
-      } else {
-        await setDoc(advertsRef, payload, { merge: true });
-      }
+      await persistAdvertsCatalogToFirestore(nextList, new Date().toISOString());
 
       for (const assetRef of refsToCheck) {
         await deleteUnusedAdvertAsset(assetRef, nextList);
@@ -1292,7 +1318,7 @@ export default function AdvertManager({
                 </h4>
                 <p className={cn('text-[10px] mt-0.5', mutedText)}>
                   {draft.format === 'carousel'
-                    ? 'Upload multiple PNG, JPG, JPEG, or WebP slides (up to 10 MB each · auto-optimized ≤ 5 MB) or link verified image URLs'
+                    ? 'Upload multiple PNG, JPG, JPEG, or WebP slides (up to 10 MB each · original quality preserved) or link verified image URLs'
                     : 'Upload PNG, JPG, JPEG, or WebP from your device or link a verified image URL'}
                 </p>
               </div>
@@ -1336,7 +1362,7 @@ export default function AdvertManager({
                   Uploading at 1920 × 300 fits the carousel banner completely without unwanted cropping (unless manually adjusted). Images with different dimensions remain valid and scale proportionally inside the 6.4:1 frame.
                 </p>
                 <p className={cn('text-[10px] font-semibold', mutedText)}>
-                  Supported formats: PNG, JPG, JPEG, WEBP · Max 10 MB upload (auto-optimized ≤ 5 MB) · Unlimited slides supported
+                  Supported formats: PNG, JPG, JPEG, WEBP · Max 10 MB upload (original quality preserved) · Unlimited slides supported
                 </p>
               </div>
             )}
