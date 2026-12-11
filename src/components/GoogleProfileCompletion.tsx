@@ -4,7 +4,6 @@ import {
   Lock, 
   Eye, 
   EyeOff, 
-  Search, 
   X, 
   Check, 
   Globe, 
@@ -26,6 +25,7 @@ import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 
 import { COUNTRIES, Country } from '../constants/countries';
+import { CountrySelectorModal } from './CountrySelectorPanel';
 import { normalizePhoneNumber } from '../utils/phone';
 import { readConfirmedSignupCountry, cachePhoneEmailPair } from '../utils/userProfileSync';
 import { db, upsertUserDocRest } from '../lib/firebase';
@@ -149,7 +149,6 @@ export default function GoogleProfileCompletion({
 
   const [selectedCountry, setSelectedCountry] = useState<Country>(foundInitialCountry);
   const [showCountryModal, setShowCountryModal] = useState(false);
-  const [countrySearch, setCountrySearch] = useState('');
 
   // Phone State
   const [phone, setPhone] = useState(profile?.phone || '');
@@ -167,12 +166,6 @@ export default function GoogleProfileCompletion({
   // Default avatar fallback
   const defaultAvatar = getDefaultUserAvatar(profile, user);
   const displayAvatar = photoURL || resolveUserProfilePhoto(profile, user) || defaultAvatar;
-
-  // Filter countries for modal
-  const filteredCountries = COUNTRIES.filter(c => 
-    c.name.toLowerCase().includes(countrySearch.toLowerCase()) ||
-    c.code.toLowerCase().includes(countrySearch.toLowerCase())
-  );
 
   // Handle Photo Update
   const updatePhoto = async (url: string) => {
@@ -515,7 +508,7 @@ export default function GoogleProfileCompletion({
                   {selectedCountry.flag}
                 </span>
                 <span className="font-bold text-xs">{selectedCountry.name}</span>
-                <span className="text-[10px] font-mono text-slate-400">({selectedCountry.code})</span>
+                <span className="text-[10px] font-mono text-slate-400">({selectedCountry.displayCode})</span>
               </div>
               <span className="text-[10px] font-bold text-[#009e42] uppercase tracking-wider flex items-center gap-1">
                 Change <ChevronRight size={12} />
@@ -770,101 +763,16 @@ export default function GoogleProfileCompletion({
       </AnimatePresence>
 
       {/* Country Selection Modal */}
-      <AnimatePresence>
-        {showCountryModal && (
-          <div className="fixed inset-0 z-[1200] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowCountryModal(false)}
-              className="absolute inset-0 bg-black/70 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className={cn(
-                "relative z-10 w-full max-w-lg rounded-3xl border p-6 max-h-[85vh] flex flex-col shadow-2xl overflow-hidden",
-                isDark ? "bg-[#11141b] border-white/10 text-white" : "bg-white border-slate-200 text-slate-900"
-              )}
-            >
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-white/5">
-                <div>
-                  <h3 className="text-base font-black uppercase tracking-tight">Select Country</h3>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-widest mt-0.5">
-                    Choose your country for regional verification
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowCountryModal(false)}
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/5 dark:hover:bg-white/10 transition-colors"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              {/* Country Search */}
-              <div className="relative my-4">
-                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={countrySearch}
-                  onChange={(e) => setCountrySearch(e.target.value)}
-                  placeholder="Search countries by name or code..."
-                  autoFocus
-                  className={cn(
-                    "w-full h-11 pl-10 pr-4 rounded-xl text-xs font-bold outline-none border transition-all",
-                    isDark 
-                      ? "bg-white/5 border-white/10 text-white focus:border-[#009e42] placeholder:text-white/20" 
-                      : "bg-slate-50 border-slate-200 text-slate-900 focus:border-[#009e42] placeholder:text-slate-400"
-                  )}
-                />
-              </div>
-
-              {/* Country List */}
-              <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                {filteredCountries.length > 0 ? (
-                  filteredCountries.map((c) => (
-                    <button
-                      key={c.code}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCountry(c);
-                        setShowCountryModal(false);
-                        setCountrySearch('');
-                      }}
-                      className={cn(
-                        "w-full flex items-center justify-between p-3 rounded-xl border text-left transition-all cursor-pointer",
-                        selectedCountry.code === c.code
-                          ? "bg-[#009e42]/10 border-[#009e42] text-[#009e42]"
-                          : isDark
-                          ? "bg-white/[0.02] border-white/5 hover:bg-white/5 hover:border-white/10 text-white"
-                          : "bg-slate-50/50 border-slate-200/60 hover:bg-slate-100 hover:border-slate-300 text-slate-900"
-                      )}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="text-2xl leading-none select-none" role="img" aria-label={c.name}>
-                          {c.flag}
-                        </span>
-                        <span className="text-xs font-bold">{c.name}</span>
-                      </div>
-                      <span className="text-[10px] font-mono font-bold text-slate-400">
-                        {c.code}
-                      </span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="py-8 text-center text-xs text-slate-400">
-                    No country matches "{countrySearch}"
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      <CountrySelectorModal
+        isOpen={showCountryModal}
+        onClose={() => setShowCountryModal(false)}
+        selectedCode={selectedCountry.code}
+        onSelect={(country) => {
+          setSelectedCountry(country);
+          setShowCountryModal(false);
+        }}
+        zIndexClassName="z-[1200]"
+      />
     </div>
   );
 }

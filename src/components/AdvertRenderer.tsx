@@ -21,6 +21,7 @@ import {
   AdvertStyleTemplate,
   CAROUSEL_STANDARD_ASPECT_CSS,
   clampPositionCoords,
+  isInvalidEmbeddedAdvertUrl,
   resolveCarouselImageConfig,
   resolveViewportImageConfig,
 } from '../types/advert';
@@ -218,6 +219,9 @@ export function AdvertImageFrame({
     [imageConfig, viewport]
   );
   const url = String(resolved?.url || '').trim();
+  const isRenderableUrl = Boolean(
+    url && !isInvalidEmbeddedAdvertUrl(url) && !/^(javascript|vbscript):/i.test(url)
+  );
 
   useEffect(() => {
     setFailed(false);
@@ -242,7 +246,7 @@ export function AdvertImageFrame({
     );
   }
 
-  if (failed) {
+  if (failed || !isRenderableUrl) {
     if (!showPlaceholderOnError) return null;
     return (
       <div
@@ -314,6 +318,7 @@ export function AdvertImageFrame({
       className={cn('relative overflow-hidden select-none', roundedClass, className)}
     >
       <img
+        key={url}
         src={url}
         alt={alt}
         referrerPolicy="no-referrer"
@@ -737,13 +742,17 @@ export function InAppCarouselBanner({
 }: InAppCarouselBannerProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const slides: AdvertSlide[] = useMemo(() => {
-    const validSlides = (advert.slides || []).filter((s) => Boolean(s?.image?.url?.trim()));
+    const validSlides = (advert.slides || [])
+      .filter((s) => Boolean(s?.image?.url?.trim()))
+      .slice()
+      .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
     if (validSlides.length > 0) return validSlides;
     const fallbackUrl = advert.imageConfig?.url || advert.imageUrl;
     if (fallbackUrl) {
       return [
         {
           id: 'slide_fallback',
+          displayOrder: 0,
           title: advert.title,
           message: advert.message,
           ctaText: advert.ctaText,
@@ -768,7 +777,7 @@ export function InAppCarouselBanner({
 
   useEffect(() => {
     setActiveIndex((prev) => (slides.length > 0 ? Math.min(prev, slides.length - 1) : 0));
-  }, [slides.length]);
+  }, [slides]);
 
   const count = slides.length;
 
@@ -860,7 +869,7 @@ export function InAppCarouselBanner({
     : 'w-full max-w-7xl mx-auto px-2 sm:px-4 lg:px-8';
 
   const activeSlideKey = currentSlide
-    ? `${currentSlide.id || activeIndex}-${activeIndex}-${replayNonce}`
+    ? `${currentSlide.id || activeIndex}-${activeIndex}-${currentSlide.image?.url || ''}-${replayNonce}`
     : `empty-${replayNonce}`;
 
   return (

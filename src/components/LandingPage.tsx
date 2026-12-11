@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { broadcastActivity } from '../lib/activity_logger';
 import { 
   createUserWithEmailAndPassword, 
@@ -60,11 +60,11 @@ import {
   Zap,
   Sun,
   Moon,
-  Monitor,
-  Search
+  Monitor
 } from 'lucide-react';
 import { REVIEWS } from '../constants/landingData';
-import { COUNTRIES, Country } from '../constants/countries';
+import { Country } from '../constants/countries';
+import { CountrySelectorPanel } from './CountrySelectorPanel';
 import PhoneInput from 'react-phone-input-2';
 import 'react-phone-input-2/lib/style.css';
 import { toast } from 'sonner';
@@ -425,17 +425,6 @@ export default function LandingPage() {
     return true;
   });
 
-  const [countrySearchTerm, setCountrySearchTerm] = useState('');
-  const filteredCountries = useMemo(() => {
-    const term = countrySearchTerm.trim().toLowerCase();
-    if (!term) return COUNTRIES;
-    return COUNTRIES.filter(
-      (c) =>
-        c.name.toLowerCase().includes(term) ||
-        c.code.toLowerCase().includes(term)
-    );
-  }, [countrySearchTerm]);
-
   const [isModalOpen, setIsModalOpen] = useState(() => {
     if (isSignupPath && isCountryConfirmedInSession()) {
       return true;
@@ -707,6 +696,7 @@ export default function LandingPage() {
       countryName: country.name,
       countryCode: country.code,
       countryFlag: country.flag,
+      displayCode: country.displayCode,
       name: country.name,
       code: country.code,
       flag: country.flag
@@ -753,7 +743,6 @@ export default function LandingPage() {
     const ref = params.get('ref') || params.get('invite') || params.get('referral') || referralCode;
     const targetUrl = ref ? `/country-selection?ref=${encodeURIComponent(ref)}` : '/country-selection';
     window.history.pushState(null, '', targetUrl);
-    setCountrySearchTerm('');
     setShowCountrySelection(true);
     setIsModalOpen(false);
   };
@@ -1944,148 +1933,32 @@ export default function LandingPage() {
           </div>
 
           {/* Main Content Area */}
-          <main className="relative z-10 flex-1 max-w-xl w-full mx-auto px-4 pt-8 pb-16">
+          <main className="relative z-10 flex-1 w-full max-w-[500px] mx-auto px-4 pt-7 pb-12 flex flex-col items-center justify-center">
             {/* Minimal CGA Branding */}
-            <div className="flex flex-col items-center text-center mb-6">
-              <div 
-                className="relative mb-3 group cursor-pointer" 
-                onClick={() => {
-                  if (isCountryConfirmedInSession()) {
-                    setShowCountrySelection(false);
-                  } else {
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                }}
-              >
-                <img
-                  src="https://i.imgur.com/nRbbYnS.png"
-                  alt="CGA Logo"
-                  className="h-12 w-auto object-contain drop-shadow-[0_4px_20px_rgba(0,158,66,0.25)] transition-transform active:scale-95"
-                />
-              </div>
-
-              <h1 className="text-2xl font-black uppercase tracking-tight leading-tight">
-                Choose your country
-              </h1>
+            <div
+              className="mb-4 group cursor-pointer"
+              onClick={() => {
+                if (isCountryConfirmedInSession()) {
+                  setShowCountrySelection(false);
+                } else {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+            >
+              <img
+                src="https://i.imgur.com/nRbbYnS.png"
+                alt="CGA Logo"
+                className="h-11 w-auto object-contain drop-shadow-[0_4px_20px_rgba(0,158,66,0.25)] transition-transform active:scale-95"
+              />
             </div>
 
-            {/* Search Field */}
-            <div className="relative mb-4">
-              <div className="relative flex items-center">
-                <Search
-                  size={16}
-                  className={cn(
-                    "absolute left-4 pointer-events-none transition-colors",
-                    isDark ? "text-white/40" : "text-slate-400"
-                  )}
-                />
-                <input
-                  type="text"
-                  value={countrySearchTerm}
-                  onChange={(e) => setCountrySearchTerm(e.target.value)}
-                  placeholder="Search your country"
-                  autoFocus
-                  className={cn(
-                    "w-full h-12 pl-11 pr-10 rounded-xl text-sm font-medium transition-all outline-none shadow-sm",
-                    isDark
-                      ? "bg-white/[0.04] border border-white/10 text-white placeholder:text-white/30 focus:border-primary/60 focus:bg-white/[0.07]"
-                      : "bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-primary/70"
-                  )}
-                />
-                {countrySearchTerm && (
-                  <button
-                    onClick={() => setCountrySearchTerm('')}
-                    className={cn(
-                      "absolute right-3.5 p-1 rounded-full transition-colors",
-                      isDark ? "text-white/40 hover:text-white hover:bg-white/10" : "text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-                    )}
-                    aria-label="Clear search"
-                  >
-                    <X size={15} />
-                  </button>
-                )}
-              </div>
-              {countrySearchTerm && (
-                <div
-                  className={cn(
-                    "mt-1.5 text-[10px] font-semibold uppercase tracking-wider pl-1.5",
-                    isDark ? "text-aura-muted" : "text-slate-500"
-                  )}
-                >
-                  Found {filteredCountries.length} {filteredCountries.length === 1 ? 'country' : 'countries'}
-                </div>
-              )}
-            </div>
-
-            {/* Complete Country List */}
-            <div className="space-y-1.5">
-              {filteredCountries.length > 0 ? (
-                filteredCountries.map((country) => (
-                  <button
-                    key={country.code}
-                    onClick={() => handleSelectCountry(country)}
-                    type="button"
-                    className={cn(
-                      "w-full flex items-center justify-between p-3 rounded-xl border transition-all text-left group select-none cursor-pointer touch-manipulation active:scale-[0.99]",
-                      isDark
-                        ? "bg-white/[0.02] border-white/5 hover:border-primary/40 hover:bg-white/[0.06] active:bg-white/[0.08]"
-                        : "bg-white border-slate-200 hover:border-primary/50 hover:bg-slate-50 active:bg-slate-100 shadow-sm"
-                    )}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="text-2xl leading-none shrink-0 select-none w-7 text-center"
-                        role="img"
-                        aria-label={`${country.name} flag`}
-                      >
-                        {country.flag}
-                      </span>
-                      <div className="truncate">
-                        <span
-                          className={cn(
-                            "text-sm font-bold tracking-tight block truncate group-hover:text-primary transition-colors",
-                            isDark ? "text-white" : "text-slate-900"
-                          )}
-                        >
-                          {country.name}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 pl-2">
-                      <span
-                        className={cn(
-                          "text-[10px] font-mono font-bold uppercase tracking-widest px-1.5 py-0.5 rounded",
-                          isDark
-                            ? "bg-white/5 border border-white/10 text-white/50"
-                            : "bg-slate-100 border border-slate-200 text-slate-500"
-                        )}
-                      >
-                        {country.code}
-                      </span>
-                    </div>
-                  </button>
-                ))
-              ) : (
-                <div
-                  className={cn(
-                    "py-12 text-center rounded-xl border flex flex-col items-center justify-center gap-2",
-                    isDark ? "bg-white/[0.02] border-white/5 text-aura-muted" : "bg-white border-slate-200 text-slate-500"
-                  )}
-                >
-                  <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center text-lg">
-                    🌍
-                  </div>
-                  <div className="text-xs font-bold uppercase tracking-wider">No country found</div>
-                  <button
-                    onClick={() => setCountrySearchTerm('')}
-                    className="mt-1 text-xs font-bold text-primary hover:underline uppercase tracking-wider"
-                  >
-                    Clear Search
-                  </button>
-                </div>
-              )}
-            </div>
+            <CountrySelectorPanel
+              selectedCode={selectedCountry?.countryCode || selectedCountry?.code}
+              onSelect={handleSelectCountry}
+              onClose={isCountryConfirmedInSession() ? () => setShowCountrySelection(false) : undefined}
+              className="max-h-[74dvh]"
+              listClassName="max-h-[55dvh]"
+            />
           </main>
           <Footer />
         </div>
@@ -2991,152 +2864,40 @@ export default function LandingPage() {
             </div>
 
             {/* Main Content Area */}
-            <main className="relative z-10 flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 pt-12 sm:pt-16 pb-20">
+            <main className="relative z-10 flex-1 w-full max-w-[520px] mx-auto px-4 sm:px-6 pt-8 sm:pt-12 pb-14 flex flex-col items-center justify-center">
               {/* Minimal CGA Branding */}
-              <div className="flex flex-col items-center text-center mb-8 sm:mb-10">
-                <div 
-                  className="relative mb-5 group cursor-pointer" 
-                  onClick={() => {
-                    if (isCountryConfirmedInSession()) {
-                      setShowCountrySelection(false);
-                      setIsModalOpen(true);
-                    } else {
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }
-                  }}
-                >
-                  <img
-                    src="https://i.imgur.com/nRbbYnS.png"
-                    alt="CGA Logo"
-                    className="h-14 sm:h-16 w-auto object-contain drop-shadow-[0_4px_20px_rgba(0,158,66,0.25)] transition-transform duration-300 group-hover:scale-105"
-                  />
-                </div>
-
-                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black uppercase tracking-tight leading-tight">
-                  Choose your country
-                </h1>
+              <div
+                className="mb-5 sm:mb-6 group cursor-pointer"
+                onClick={() => {
+                  if (isCountryConfirmedInSession()) {
+                    setShowCountrySelection(false);
+                    setIsModalOpen(true);
+                  } else {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+              >
+                <img
+                  src="https://i.imgur.com/nRbbYnS.png"
+                  alt="CGA Logo"
+                  className="h-12 sm:h-14 w-auto object-contain drop-shadow-[0_4px_20px_rgba(0,158,66,0.25)] transition-transform duration-300 group-hover:scale-105"
+                />
               </div>
 
-              {/* Search Field */}
-              <div className="relative mb-6 sm:mb-8">
-                <div className="relative flex items-center">
-                  <Search
-                    size={18}
-                    className={cn(
-                      "absolute left-4.5 pointer-events-none transition-colors",
-                      isDark ? "text-white/40" : "text-slate-400"
-                    )}
-                  />
-                  <input
-                    type="text"
-                    value={countrySearchTerm}
-                    onChange={(e) => setCountrySearchTerm(e.target.value)}
-                    placeholder="Search your country"
-                    autoFocus
-                    className={cn(
-                      "w-full h-14 pl-12 pr-11 rounded-2xl text-sm sm:text-base font-medium transition-all outline-none shadow-sm",
-                      isDark
-                        ? "bg-white/[0.04] border border-white/10 text-white placeholder:text-white/30 focus:border-primary/60 focus:bg-white/[0.07] focus:ring-4 focus:ring-primary/10"
-                        : "bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-primary/70 focus:ring-4 focus:ring-primary/10"
-                    )}
-                  />
-                  {countrySearchTerm && (
-                    <button
-                      onClick={() => setCountrySearchTerm('')}
-                      className={cn(
-                        "absolute right-4 p-1 rounded-full transition-colors",
-                        isDark ? "text-white/40 hover:text-white hover:bg-white/10" : "text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-                      )}
-                      aria-label="Clear search"
-                    >
-                      <X size={16} />
-                    </button>
-                  )}
-                </div>
-                {countrySearchTerm && (
-                  <div
-                    className={cn(
-                      "mt-2 text-[11px] font-semibold uppercase tracking-wider pl-2",
-                      isDark ? "text-aura-muted" : "text-slate-500"
-                    )}
-                  >
-                    Found {filteredCountries.length} {filteredCountries.length === 1 ? 'country' : 'countries'}
-                  </div>
-                )}
-              </div>
-
-              {/* Complete Country List */}
-              <div className="space-y-2">
-                {filteredCountries.length > 0 ? (
-                  filteredCountries.map((country) => (
-                    <button
-                      key={country.code}
-                      onClick={() => handleSelectCountry(country)}
-                      type="button"
-                      className={cn(
-                        "w-full flex items-center justify-between p-3.5 sm:p-4 rounded-2xl border transition-all text-left group select-none cursor-pointer",
-                        isDark
-                          ? "bg-white/[0.02] border-white/5 hover:border-primary/40 hover:bg-white/[0.06] active:bg-white/[0.08]"
-                          : "bg-white border-slate-200 hover:border-primary/50 hover:bg-slate-50 active:bg-slate-100 shadow-sm"
-                      )}
-                    >
-                      <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-                        <span
-                          className="text-2xl sm:text-3xl leading-none shrink-0 select-none w-9 text-center"
-                          role="img"
-                          aria-label={`${country.name} flag`}
-                        >
-                          {country.flag}
-                        </span>
-                        <div className="truncate">
-                          <span
-                            className={cn(
-                              "text-sm sm:text-base font-bold tracking-tight block truncate group-hover:text-primary transition-colors",
-                              isDark ? "text-white" : "text-slate-900"
-                            )}
-                          >
-                            {country.name}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2.5 shrink-0 pl-3">
-                        <span
-                          className={cn(
-                            "text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-0.5 rounded-md",
-                            isDark
-                              ? "bg-white/5 border border-white/10 text-white/50"
-                              : "bg-slate-100 border border-slate-200 text-slate-500"
-                          )}
-                        >
-                          {country.code}
-                        </span>
-                      </div>
-                    </button>
-                  ))
-                ) : (
-                  <div
-                    className={cn(
-                      "py-16 text-center rounded-2xl border flex flex-col items-center justify-center gap-3",
-                      isDark ? "bg-white/[0.02] border-white/5 text-aura-muted" : "bg-white border-slate-200 text-slate-500"
-                    )}
-                  >
-                    <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center text-xl">
-                      🌍
-                    </div>
-                    <div className="text-sm font-bold uppercase tracking-wider">No country found</div>
-                    <p className="text-xs max-w-xs text-center font-medium opacity-75">
-                      We couldn't find any country matching "{countrySearchTerm}". Please check your spelling.
-                    </p>
-                    <button
-                      onClick={() => setCountrySearchTerm('')}
-                      className="mt-2 text-xs font-bold text-primary hover:underline uppercase tracking-wider"
-                    >
-                      Clear Search
-                    </button>
-                  </div>
-                )}
-              </div>
+              <CountrySelectorPanel
+                selectedCode={selectedCountry?.countryCode || selectedCountry?.code}
+                onSelect={handleSelectCountry}
+                onClose={
+                  isCountryConfirmedInSession()
+                    ? () => {
+                        setShowCountrySelection(false);
+                        setIsModalOpen(true);
+                      }
+                    : undefined
+                }
+                className="max-h-[72dvh] sm:max-h-[74vh]"
+                listClassName="max-h-[54dvh] sm:max-h-[56vh]"
+              />
             </main>
 
             <Footer />

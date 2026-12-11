@@ -1174,8 +1174,18 @@ service cloud.firestore {
       allow write: if isPrimaryCipher() ||
         (settingId == 'system' && (canAdmin('csettings', 'edit') || canAdmin('csettings', 'manage') || canAdmin('caimarketplace', 'edit'))) ||
         (settingId == 'roi_config' && canAdmin('cuser', 'manage')) ||
-        (settingId == 'adverts' && (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage')) && incoming().keys().hasAll(['adverts']) && incoming().adverts is list) ||
-        (settingId == 'adverts_admin' && (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage')) && incoming().keys().hasAll(['adverts']) && incoming().adverts is list) ||
+        (settingId == 'adverts' &&
+          (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage')) &&
+          incoming().keys().hasAll(['adverts']) &&
+          incoming().keys().hasOnly(['adverts', 'updatedAt']) &&
+          incoming().adverts is list &&
+          (!incoming().keys().hasAny(['updatedAt']) || (incoming().updatedAt is string && incoming().updatedAt.size() <= 64))) ||
+        (settingId == 'adverts_admin' &&
+          (canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'manage')) &&
+          incoming().keys().hasAll(['adverts']) &&
+          incoming().keys().hasOnly(['adverts', 'updatedAt']) &&
+          incoming().adverts is list &&
+          (!incoming().keys().hasAny(['updatedAt']) || (incoming().updatedAt is string && incoming().updatedAt.size() <= 64))) ||
         (settingId == 'ui_config' && (canAdmin('cui_editor', 'edit') || canAdmin('cui_editor', 'manage'))) ||
         (settingId == 'market_holiday_overrides' && (canAdmin('cuser', 'manage') || canAdmin('csecurities', 'edit'))) ||
         (settingId == 'support_inactivity_config' && canAdmin('csupport_tickets', 'manage'));

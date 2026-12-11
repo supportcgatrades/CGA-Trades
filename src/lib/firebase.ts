@@ -9,13 +9,21 @@ import {
 import { getStorage } from 'firebase/storage';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
+const cleanEnvVal = (val: unknown): string =>
+  String(val || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+
 export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseConfigJson.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfigJson.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseConfigJson.projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfigJson.storageBucket,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseConfigJson.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseConfigJson.appId
+  apiKey: cleanEnvVal(import.meta.env.VITE_FIREBASE_API_KEY) || firebaseConfigJson.apiKey,
+  authDomain: cleanEnvVal(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) || firebaseConfigJson.authDomain,
+  projectId: cleanEnvVal(import.meta.env.VITE_FIREBASE_PROJECT_ID) || firebaseConfigJson.projectId,
+  storageBucket: (cleanEnvVal(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) || firebaseConfigJson.storageBucket || '')
+    .replace(/^gs:\/\//i, '')
+    .replace(/\/+$/, ''),
+  messagingSenderId: cleanEnvVal(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) || firebaseConfigJson.messagingSenderId,
+  appId: cleanEnvVal(import.meta.env.VITE_FIREBASE_APP_ID) || firebaseConfigJson.appId
 };
 
 const envDbId = import.meta.env.VITE_FIREBASE_DATABASE_ID;
@@ -57,8 +65,7 @@ try {
 export const db = firestoreDb;
 
 export const auth = getAuth(app);
-const normalizedStorageBucket = String(firebaseConfig.storageBucket || '')
-  .trim()
+const normalizedStorageBucket = cleanEnvVal(firebaseConfig.storageBucket)
   .replace(/^gs:\/\//i, '')
   .replace(/\/+$/, '');
 export const configuredStorageBucket = normalizedStorageBucket;

@@ -1,4 +1,4 @@
-import { auth, configuredStorageBucket, storage } from '../lib/firebase';
+import { auth, configuredStorageBucket, firebaseConfig, storage } from '../lib/firebase';
 import {
   deleteObject,
   getDownloadURL,
@@ -21,16 +21,14 @@ export const ALLOWED_ADVERT_IMAGE_MIMES = new Set([
 ]);
 
 export const MAX_RAW_ADVERT_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB raw upload limit
-export const MAX_STORED_ADVERT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB processed storage limit
-export const TARGET_OPTIMIZED_BYTES = 2 * 1024 * 1024;
+export const MAX_STORED_ADVERT_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB processed storage limit
 
-export type AdvertUploadStage = 'validating' | 'preparing' | 'uploading' | 'fallback' | 'verifying' | 'done';
+export type AdvertUploadStage = 'validating' | 'preparing' | 'uploading' | 'verifying' | 'done';
 
 export interface AdvertUploadOptions {
   cropRect?: AdvertCropRect;
   aspectRatio?: AdvertAspectRatio;
   maxWidthPx?: number;
-  allowServerFallback?: boolean;
   onProgress?: (percent: number, stage: AdvertUploadStage) => void;
   signal?: AbortSignal;
 }
@@ -44,9 +42,7 @@ export interface UploadedAdvertMediaResult {
   fileSize: number;
   width: number;
   height: number;
-  backend: 'firebase_storage' | 'server_storage';
-  storageErrorCode?: string;
-  storageFallbackReason?: string;
+  createdAt: string;
 }
 
 export interface ImageUrlValidationResult {
@@ -74,7 +70,8 @@ export interface ClassifiedStorageError {
   code: string;
   message: string;
   retryable: boolean;
-  canFallbackToServer: boolean;
+  httpStatus: number | null;
+  serverMessage: string;
 }
 
 export function classifyFirebaseStorageError(
@@ -84,6 +81,7 @@ export function classifyFirebaseStorageError(
   const rawCode = String(err?.code || '').toLowerCase().trim();
   const rawMessage = String(err?.message || '').toLowerCase();
   const serverText = String(err?.serverResponse || err?.customData?.serverResponse || '');
+  const projectId = firebaseConfig.projectId || 'configured Firebase project';
   const bucketLabel = bucketName ? `"${bucketName}"` : 'configured Firebase Storage bucket';
   const rawHttpStatus = Number(err?.status_ ?? err?.customData?.httpStatus);
   let serverStatus: number | null =
@@ -95,18 +93,20 @@ export function classifyFirebaseStorageError(
       const parsed = JSON.parse(serverText);
       const codeNum = Number(parsed?.error?.code);
       if (Number.isFinite(codeNum)) serverStatus = codeNum;
-      serverMsg = String(parsed?.error?.message || '').toLowerCase();
+      serverMsg = String(parsed?.error?.message || '').trim();
     } catch {
-      serverMsg = serverText.toLowerCase();
+      serverMsg = serverText.trim();
     }
   }
+  const serverMsgLower = serverMsg.toLowerCase();
 
   if (rawCode.includes('storage/canceled') || err?.name === 'AbortError') {
     return {
       code: 'storage/canceled',
       message: 'Image upload was canceled.',
       retryable: true,
-      canFallbackToServer: false,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
@@ -115,7 +115,38 @@ export function classifyFirebaseStorageError(
       code: 'storage/unauthenticated',
       message: 'Authentication required. Please sign in again as an administrator.',
       retryable: false,
-      canFallbackToServer: false,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
+    };
+  }
+
+  if (
+    serverMsgLower.includes('app check') ||
+    serverMsgLower.includes('appcheck') ||
+    rawMessage.includes('app-check') ||
+    rawMessage.includes('appcheck')
+  ) {
+    return {
+      code: 'storage/app-check-failed',
+      message: `Firebase App Check rejected the Storage request for ${bucketLabel}. Verify App Check enforcement/site key configuration in Firebase Console.`,
+      retryable: false,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
+    };
+  }
+
+  if (
+    serverMsgLower.includes('billing') ||
+    serverMsgLower.includes('account is disabled') ||
+    serverMsgLower.includes('has not been used in project') ||
+    serverMsgLower.includes('service is not enabled')
+  ) {
+    return {
+      code: 'storage/service-unavailable',
+      message: `Google Cloud / Firebase Storage API reported a billing or service restriction on project "${projectId}" (${serverMsg || 'check billing & Firebase Storage API status'}).`,
+      retryable: false,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
@@ -123,14 +154,15 @@ export function classifyFirebaseStorageError(
     rawCode.includes('storage/bucket-not-found') ||
     rawCode.includes('storage/project-not-found') ||
     serverStatus === 404 ||
-    serverMsg.includes('does not exist') ||
-    (rawCode.includes('storage/unknown') && serverMsg.includes('not found'))
+    serverMsgLower.includes('does not exist') ||
+    serverMsgLower.includes('not found')
   ) {
     return {
       code: 'storage/bucket-not-found',
-      message: `Firebase Storage bucket ${bucketLabel} does not exist or is not provisioned yet.`,
+      message: `Firebase Storage returned 404 for bucket ${bucketLabel} in project "${projectId}". Verify the active project ID and exact Storage bucket name in deployment config (VITE_FIREBASE_PROJECT_ID / VITE_FIREBASE_STORAGE_BUCKET) match the provisioned bucket in Firebase Console, and confirm storage.rules is deployed.`,
       retryable: true,
-      canFallbackToServer: true,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
@@ -142,7 +174,8 @@ export function classifyFirebaseStorageError(
       code: 'storage/invalid-bucket',
       message: `Firebase Storage bucket configuration (${bucketLabel}) is invalid or missing.`,
       retryable: false,
-      canFallbackToServer: true,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
@@ -150,18 +183,20 @@ export function classifyFirebaseStorageError(
     return {
       code: 'storage/unauthorized',
       message:
-        'Permission denied by Firebase Storage rules. Verify administrator credentials and deployed storage.rules.',
+        'Permission denied by Firebase Storage rules (403). Verify you are signed in with an authorized administrator account and that storage.rules is deployed to this bucket.',
       retryable: false,
-      canFallbackToServer: true,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
-  if (rawCode.includes('storage/quota-exceeded') || serverStatus === 429 || serverMsg.includes('quota')) {
+  if (rawCode.includes('storage/quota-exceeded') || serverStatus === 429 || serverMsgLower.includes('quota')) {
     return {
       code: 'storage/quota-exceeded',
-      message: 'Storage quota or rate limit exceeded. Please try again later.',
+      message: 'Firebase Storage quota or rate limit exceeded. Please try again later.',
       retryable: true,
-      canFallbackToServer: true,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
@@ -172,9 +207,10 @@ export function classifyFirebaseStorageError(
   ) {
     return {
       code: rawCode,
-      message: 'Invalid image file or storage path reference.',
+      message: 'Invalid image file or Firebase Storage path reference.',
       retryable: false,
-      canFallbackToServer: false,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
@@ -187,18 +223,20 @@ export function classifyFirebaseStorageError(
   ) {
     return {
       code: 'storage/network-error',
-      message: `Unable to reach Firebase Storage (${bucketLabel}) due to network timeout or CORS configuration.`,
+      message: `Unable to reach Firebase Storage (${bucketLabel}) due to network timeout or bucket CORS configuration.`,
       retryable: true,
-      canFallbackToServer: true,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
   if (rawCode.includes('storage/unknown')) {
     return {
       code: 'storage/unknown',
-      message: `Firebase Storage (${bucketLabel}) rejected the upload. Verify the bucket is provisioned, CORS allows this domain, and storage.rules is deployed.`,
+      message: `Firebase Storage bucket ${bucketLabel} rejected the upload${serverMsg ? ` (${serverMsg})` : ''}. Confirm the bucket name, CORS policy for this origin, and deployed storage.rules.`,
       retryable: true,
-      canFallbackToServer: true,
+      httpStatus: serverStatus,
+      serverMessage: serverMsg,
     };
   }
 
@@ -206,7 +244,8 @@ export function classifyFirebaseStorageError(
     code: rawCode || 'storage/error',
     message: err?.message || 'Unable to complete image upload to Firebase Storage.',
     retryable: true,
-    canFallbackToServer: false,
+    httpStatus: serverStatus,
+    serverMessage: serverMsg,
   };
 }
 
@@ -236,7 +275,7 @@ export function validateAdvertImageFile(file: File): {
     return {
       valid: false,
       mimeType: '',
-      error: 'Unsupported file extension. Allowed formats: JPG, JPEG, PNG, and WEBP.',
+      error: 'Unsupported file extension. Allowed formats: PNG, JPG, JPEG, and WEBP.',
     };
   }
   const mimeType = inferAdvertImageMime(file);
@@ -264,6 +303,14 @@ function extensionForMime(mimeType: 'image/jpeg' | 'image/png' | 'image/webp'): 
   if (mimeType === 'image/png') return 'png';
   if (mimeType === 'image/webp') return 'webp';
   return 'jpg';
+}
+
+function generateUniqueFileName(ext: 'jpg' | 'png' | 'webp'): string {
+  const entropy =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 10)
+      : `${Math.random().toString(36).slice(2, 8)}${Math.random().toString(36).slice(2, 6)}`;
+  return `adv_${Date.now()}_${entropy}.${ext}`;
 }
 
 export function loadImageElement(src: string): Promise<HTMLImageElement> {
@@ -304,7 +351,7 @@ async function readLocalImageFile(file: File | Blob): Promise<HTMLImageElement> 
     return await loadImageElement(objectUrl);
   } catch {
     throw new AdvertUploadError(
-      'Image file appears corrupted or cannot be decoded as PNG, JPG, or WEBP.',
+      'Image file appears corrupted or cannot be decoded as PNG, JPG, JPEG, or WEBP.',
       'corrupted_image',
       false
     );
@@ -368,14 +415,14 @@ export async function prepareAdvertImageBlob(
   const crop = options?.cropRect;
   const needsCrop = crop && !hasFullCrop(crop);
 
-  // Preserve original uncropped image files directly within the 10 MB Storage limit
+  // Preserve original uncropped image files directly within the 10 MB Firebase Storage limit
   if (!needsCrop && file.size <= MAX_RAW_ADVERT_IMAGE_BYTES) {
     const ext = extensionForMime(originalMime);
     return {
       blob: file,
       mimeType: originalMime,
       extension: ext,
-      fileName: `adv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`,
+      fileName: generateUniqueFileName(ext),
       fileSize: file.size,
       width: natW,
       height: natH,
@@ -408,16 +455,16 @@ export async function prepareAdvertImageBlob(
   const outputMime: 'image/jpeg' | 'image/png' | 'image/webp' =
     originalMime === 'image/png' ? 'image/webp' : originalMime;
 
-  let processed = await canvasToBlob(canvas, outputMime, 0.9);
+  let processed = await canvasToBlob(canvas, outputMime, 0.92);
   if (processed.size > MAX_STORED_ADVERT_IMAGE_BYTES) {
-    processed = await canvasToBlob(canvas, 'image/webp', 0.78);
+    processed = await canvasToBlob(canvas, 'image/webp', 0.82);
   }
   if (processed.size > MAX_STORED_ADVERT_IMAGE_BYTES) {
-    processed = await canvasToBlob(canvas, 'image/jpeg', 0.75);
+    processed = await canvasToBlob(canvas, 'image/jpeg', 0.78);
   }
   if (processed.size > MAX_STORED_ADVERT_IMAGE_BYTES) {
     throw new AdvertUploadError(
-      'Processed image remains larger than 5 MB. Please crop closer or choose a smaller file.',
+      'Processed image remains larger than 8 MB. Please crop closer or choose a smaller file.',
       'file_too_large',
       false
     );
@@ -435,7 +482,7 @@ export async function prepareAdvertImageBlob(
     blob: processed,
     mimeType: finalMime,
     extension: ext,
-    fileName: `adv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`,
+    fileName: generateUniqueFileName(ext),
     fileSize: processed.size,
     width: outW,
     height: outH,
@@ -446,148 +493,6 @@ function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new AdvertUploadError('Image upload was canceled.', 'storage/canceled', true);
   }
-}
-
-function uploadViaServerXhr(params: {
-  idToken: string;
-  advertId: string;
-  prepared: Awaited<ReturnType<typeof prepareAdvertImageBlob>>;
-  onProgress?: (percent: number, stage: AdvertUploadStage) => void;
-  signal?: AbortSignal;
-  storageReason?: string;
-}): Promise<{
-  url: string;
-  storagePath: string;
-  fileName: string;
-  contentType: string;
-  backend: 'firebase_storage' | 'server_storage';
-  storageFallbackReason?: string;
-}> {
-  const { idToken, advertId, prepared, onProgress, signal, storageReason } = params;
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new AdvertUploadError('Image upload was canceled.', 'storage/canceled', true));
-      return;
-    }
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/adverts/upload-image', true);
-    xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
-    xhr.setRequestHeader('Content-Type', prepared.mimeType);
-    xhr.setRequestHeader('X-Mime-Type', prepared.mimeType);
-    xhr.setRequestHeader('X-Advert-Id', advertId);
-    xhr.setRequestHeader('X-File-Name', encodeURIComponent(prepared.fileName));
-    xhr.timeout = 45000;
-
-    const handleAbort = () => {
-      try {
-        xhr.abort();
-      } catch {}
-    };
-    signal?.addEventListener('abort', handleAbort, { once: true });
-
-    xhr.upload.onprogress = (evt) => {
-      if (evt.lengthComputable && evt.total > 0) {
-        const pct = Math.min(92, Math.max(20, Math.round((evt.loaded / evt.total) * 90)));
-        onProgress?.(pct, 'fallback');
-      }
-    };
-
-    xhr.onload = () => {
-      signal?.removeEventListener('abort', handleAbort);
-      const rawText = String(xhr.responseText || '');
-      const contentTypeHeader = String(xhr.getResponseHeader('content-type') || '').toLowerCase();
-      const trimmedLower = rawText.trim().slice(0, 120).toLowerCase();
-      const looksLikeHtml =
-        contentTypeHeader.includes('text/html') ||
-        trimmedLower.startsWith('<!doctype') ||
-        trimmedLower.startsWith('<html');
-
-      if (looksLikeHtml) {
-        reject(
-          new AdvertUploadError(
-            `${storageReason ? `${storageReason} ` : ''}The /api/adverts/upload-image server fallback endpoint is unavailable in this static deployment. Enable Firebase Storage for the project and deploy storage.rules.`,
-            'endpoint_unavailable',
-            false
-          )
-        );
-        return;
-      }
-
-      let data: any = {};
-      try {
-        data = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        data = {};
-      }
-
-      if (xhr.status >= 200 && xhr.status < 300 && data?.url) {
-        onProgress?.(100, 'done');
-        const resolvedBackend: 'firebase_storage' | 'server_storage' =
-          data?.backend === 'firebase_storage' ? 'firebase_storage' : 'server_storage';
-        resolve({
-          url: String(data.url),
-          storagePath: String(
-            data.storagePath ||
-              (resolvedBackend === 'firebase_storage'
-                ? `adverts/${advertId}/${prepared.fileName}`
-                : `server_adverts/${advertId}/${prepared.fileName}`)
-          ),
-          fileName: String(data.fileName || prepared.fileName),
-          contentType: String(data.contentType || prepared.mimeType),
-          backend: resolvedBackend,
-          storageFallbackReason:
-            resolvedBackend === 'server_storage'
-              ? String(data?.storageError || storageReason || '')
-              : undefined,
-        });
-        return;
-      }
-
-      if (xhr.status === 401) {
-        reject(new AdvertUploadError(data?.error || 'Admin authentication expired. Sign in again.', 'unauthenticated', false));
-      } else if (xhr.status === 403) {
-        reject(new AdvertUploadError(data?.error || 'You do not have administrator permission to upload advert media.', 'unauthorized', false));
-      } else if (xhr.status === 413) {
-        reject(new AdvertUploadError(data?.error || 'Image exceeds the 5 MB upload limit.', 'file_too_large', false));
-      } else if (xhr.status === 415) {
-        reject(new AdvertUploadError(data?.error || 'Unsupported or corrupted image file.', 'invalid_file', false));
-      } else if (xhr.status === 503 || xhr.status === 404) {
-        reject(
-          new AdvertUploadError(
-            `${storageReason ? `${storageReason} ` : ''}${data?.error || `Media upload endpoint returned HTTP ${xhr.status}.`}`,
-            `http_${xhr.status}`,
-            false
-          )
-        );
-      } else {
-        reject(
-          new AdvertUploadError(
-            data?.error || `Media upload failed (HTTP ${xhr.status}). Please retry.`,
-            `http_${xhr.status}`,
-            xhr.status >= 500
-          )
-        );
-      }
-    };
-
-    xhr.onerror = () => {
-      signal?.removeEventListener('abort', handleAbort);
-      reject(new AdvertUploadError('Network connection lost during advert image upload. Please retry.', 'network_error', true));
-    };
-
-    xhr.ontimeout = () => {
-      signal?.removeEventListener('abort', handleAbort);
-      reject(new AdvertUploadError('Image upload timed out. Check your connection and retry.', 'timeout', true));
-    };
-
-    xhr.onabort = () => {
-      signal?.removeEventListener('abort', handleAbort);
-      reject(new AdvertUploadError('Image upload was canceled.', 'storage/canceled', true));
-    };
-
-    xhr.send(prepared.blob);
-  });
 }
 
 export async function uploadAdvertImage(
@@ -618,22 +523,14 @@ export async function uploadAdvertImage(
     );
   }
 
-  let idToken: string;
-  try {
-    idToken = await currentUser.getIdToken();
-  } catch {
-    throw new AdvertUploadError(
-      'Admin authentication token expired. Please sign in again.',
-      'storage/unauthenticated',
-      false
-    );
-  }
-
   onProgress?.(10, 'preparing');
   const prepared = await prepareAdvertImageBlob(file, options);
   throwIfAborted(signal);
 
-  const activeBucket = configuredStorageBucket || String(storage?.app?.options?.storageBucket || '').trim();
+  const activeBucket =
+    String((storage as any)?.bucket || '').trim() ||
+    configuredStorageBucket ||
+    String(storage?.app?.options?.storageBucket || '').trim();
   if (!activeBucket) {
     throw new AdvertUploadError(
       'Firebase Storage bucket is not configured in the application.',
@@ -665,6 +562,7 @@ export async function uploadAdvertImage(
         customMetadata: {
           advertId: safeAdvertId,
           uploadedBy: currentUser.uid,
+          fileName: prepared.fileName,
         },
       });
 
@@ -759,70 +657,33 @@ export async function uploadAdvertImage(
       fileSize: prepared.fileSize,
       width: prepared.width,
       height: prepared.height,
-      backend: 'firebase_storage',
+      createdAt: new Date().toISOString(),
     };
   } catch (storageErr: any) {
     const classified = classifyFirebaseStorageError(storageErr, activeBucket);
-    if (classified.code === 'storage/canceled') {
-      throw new AdvertUploadError(classified.message, classified.code, true);
-    }
-
     const rawErrCode = String(storageErr?.code || classified.code || '').trim();
-    const shouldAllowFallback = options?.allowServerFallback !== false;
-
-    if (!shouldAllowFallback || !classified.canFallbackToServer) {
-      const codeSuffix =
-        rawErrCode && !classified.message.includes(rawErrCode) ? ` [${rawErrCode}]` : '';
-      throw new AdvertUploadError(
-        `${classified.message}${codeSuffix}`,
-        classified.code,
-        classified.retryable
-      );
-    }
-
-    console.warn(
-      `[AdvertMedia] Firebase Storage primary upload unavailable (${classified.code}): ${classified.message}. Attempting authenticated server media endpoint.`
-    );
-
-    onProgress?.(20, 'fallback');
-    throwIfAborted(signal);
-
-    try {
-      const serverRes = await uploadViaServerXhr({
-        idToken,
-        advertId: safeAdvertId,
-        prepared,
-        onProgress,
-        signal,
-        storageReason: classified.message,
+    if (classified.code !== 'storage/canceled') {
+      console.error('[AdvertStorageDiagnostic]', {
+        operation: 'uploadAdvertImage',
+        projectId: firebaseConfig.projectId || null,
+        configuredStorageBucket: activeBucket,
+        appOptionBucket: storage?.app?.options?.storageBucket || null,
+        storagePath,
+        hasAuthenticatedUser: Boolean(auth.currentUser),
+        rawCode: rawErrCode || null,
+        classifiedCode: classified.code,
+        httpStatus: classified.httpStatus,
+        serverMessage: classified.serverMessage || null,
+        sdkMessage: storageErr?.message || null,
       });
-
-      return {
-        downloadURL: serverRes.url,
-        storagePath: serverRes.storagePath,
-        fileName: serverRes.fileName,
-        contentType: prepared.mimeType,
-        mimeType: prepared.mimeType,
-        fileSize: prepared.fileSize,
-        width: prepared.width,
-        height: prepared.height,
-        backend: serverRes.backend,
-        storageErrorCode: serverRes.backend === 'server_storage' ? classified.code : undefined,
-        storageFallbackReason:
-          serverRes.backend === 'server_storage'
-            ? serverRes.storageFallbackReason || classified.message
-            : undefined,
-      };
-    } catch (fallbackErr: any) {
-      if (fallbackErr instanceof AdvertUploadError) {
-        throw fallbackErr;
-      }
-      throw new AdvertUploadError(
-        `${classified.message} Fallback upload also failed: ${fallbackErr?.message || 'Unknown error.'}`,
-        classified.code,
-        true
-      );
     }
+    const codeSuffix =
+      rawErrCode && !classified.message.includes(rawErrCode) ? ` [${rawErrCode}]` : '';
+    throw new AdvertUploadError(
+      `${classified.message}${codeSuffix}`,
+      classified.code,
+      classified.retryable
+    );
   }
 }
 
@@ -843,29 +704,22 @@ export async function deleteUnusedAdvertAsset(
     try {
       await deleteObject(ref(storage, rawPath));
     } catch (err: any) {
-      const code = String(err?.code || '').toLowerCase();
-      if (!code.includes('object-not-found') && !code.includes('unauthorized')) {
-        console.warn('Could not delete unused Firebase Storage advert asset:', err?.message || err);
+      const classified = classifyFirebaseStorageError(err, configuredStorageBucket);
+      if (
+        !classified.code.includes('object-not-found') &&
+        !classified.code.includes('bucket-not-found') &&
+        !classified.code.includes('unauthorized')
+      ) {
+        console.warn('[AdvertStorageDiagnostic]', {
+          operation: 'deleteUnusedAdvertAsset',
+          projectId: firebaseConfig.projectId || null,
+          configuredStorageBucket,
+          storagePath: rawPath,
+          code: err?.code || classified.code,
+          httpStatus: classified.httpStatus,
+          message: err?.message || null,
+        });
       }
-    }
-    return;
-  }
-
-  if (rawPath.startsWith('server_adverts/') || rawUrl.startsWith('/api/adverts/image/')) {
-    try {
-      const currentUser = auth.currentUser;
-      const idToken = currentUser ? await currentUser.getIdToken() : '';
-      if (!idToken) return;
-      await fetch('/api/adverts/image', {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ storagePath: rawPath, url: rawUrl }),
-      });
-    } catch {
-      // Non-blocking cleanup
     }
   }
 }
@@ -875,9 +729,6 @@ export function normalizeExternalImageUrl(rawInput: string): string {
   if (!trimmed) return '';
   if (trimmed.startsWith('//')) {
     trimmed = `https:${trimmed}`;
-  }
-  if (trimmed.startsWith('/api/adverts/image/') || trimmed.startsWith('/')) {
-    return trimmed;
   }
 
   let parsed: URL;
@@ -932,21 +783,17 @@ export async function validateAdvertImageUrl(rawUrl: string): Promise<ImageUrlVa
     return { valid: false, url: '', originalUrl, error: 'Unsupported URL protocol.' };
   }
 
-  if (originalUrl.startsWith('data:')) {
+  if (originalUrl.startsWith('data:') || originalUrl.startsWith('advert-media://')) {
     return {
       valid: false,
       url: '',
       originalUrl,
-      error: 'Please upload local images using the File Upload control rather than pasting Base64 data URLs.',
+      error: 'Please upload local images to Firebase Storage using the File Upload control rather than pasting Base64 or embedded URIs.',
     };
   }
 
   const normalized = normalizeExternalImageUrl(originalUrl);
-  if (
-    !normalized.startsWith('/api/adverts/image/') &&
-    !normalized.startsWith('/') &&
-    !/^https?:\/\//i.test(normalized)
-  ) {
+  if (!/^https?:\/\//i.test(normalized)) {
     return {
       valid: false,
       url: normalized,
@@ -955,7 +802,6 @@ export async function validateAdvertImageUrl(rawUrl: string): Promise<ImageUrlVa
     };
   }
 
-  // 1. Direct browser image load test
   try {
     const img = await loadImageElement(normalized);
     return {
@@ -966,42 +812,6 @@ export async function validateAdvertImageUrl(rawUrl: string): Promise<ImageUrlVa
       height: img.naturalHeight || img.height,
     };
   } catch {
-    // 2. If user pasted a webpage link (e.g. unsplash page / imgur album), try server og:image resolution
-    if (/^https?:\/\//i.test(normalized) && auth.currentUser) {
-      try {
-        const idToken = await auth.currentUser.getIdToken();
-        const res = await fetch('/api/adverts/resolve-image-url', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ url: originalUrl }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data?.resolvedUrl && data.resolvedUrl !== normalized) {
-          const resolvedImg = await loadImageElement(data.resolvedUrl);
-          return {
-            valid: true,
-            url: data.resolvedUrl,
-            originalUrl,
-            width: resolvedImg.naturalWidth || resolvedImg.width,
-            height: resolvedImg.naturalHeight || resolvedImg.height,
-          };
-        }
-        if (!res.ok && data?.error) {
-          return {
-            valid: false,
-            url: normalized,
-            originalUrl,
-            error: data.error,
-          };
-        }
-      } catch {
-        // Fall through to descriptive message
-      }
-    }
-
     return {
       valid: false,
       url: normalized,

@@ -1,5 +1,7 @@
 export type AdvertFormat = 'floating' | 'carousel';
 
+export type AdvertCategory = 'carousel_banner' | 'floating_advert';
+
 export type AdvertStatus = 'draft' | 'published' | 'paused';
 
 export type AdvertDisplayEffect = 'fade' | 'slide' | 'scale' | 'none';
@@ -146,6 +148,7 @@ export interface AdvertImageConfig {
   fileSize?: number;
   naturalWidth?: number;
   naturalHeight?: number;
+  uploadedAt?: string;
   preset: AdvertImageSizePreset;
   aspectRatio: AdvertAspectRatio;
   customWidth?: string;
@@ -165,6 +168,8 @@ export interface AdvertImageConfig {
 
 export interface AdvertSlide {
   id: string;
+  displayOrder: number;
+  createdAt?: string;
   title?: string;
   message?: string;
   ctaText?: string;
@@ -196,6 +201,8 @@ export interface AdvertCarouselConfig {
 export interface AdvertRecord {
   id: string;
   format: AdvertFormat;
+  advertCategory: AdvertCategory;
+  displayOrder: number;
   status: AdvertStatus;
   active: boolean;
   title: string;
@@ -214,7 +221,7 @@ export interface AdvertRecord {
   mobilePosition: AdvertPositionCoords;
   imageUrl: string;
   imageConfig: AdvertImageConfig;
-  // Carousel format configuration (supports 15+ slides)
+  // Carousel format configuration (supports unlimited slides)
   slides: AdvertSlide[];
   carousel: AdvertCarouselConfig;
   // Scheduling & Page targeting (preserved)
@@ -549,7 +556,7 @@ export function normalizeImageConfig(raw: any, fallbackUrl = ''): AdvertImageCon
     raw?.sourceType === 'upload' || raw?.sourceType === 'url'
       ? raw.sourceType
       : url
-      ? url.includes('firebasestorage.googleapis.com') || url.startsWith('/api/adverts/image/')
+      ? url.includes('firebasestorage.googleapis.com')
         ? 'upload'
         : 'url'
       : 'none';
@@ -619,8 +626,10 @@ const VALID_TRANSITION_EFFECTS: ReadonlySet<AdvertCarouselTransitionEffect> = ne
   'none',
 ]);
 
-export function normalizeAdvertRecord(raw: any): AdvertRecord {
+export function normalizeAdvertRecord(raw: any, indexFallback = 0): AdvertRecord {
   const format: AdvertFormat = raw?.format === 'carousel' ? 'carousel' : 'floating';
+  const advertCategory: AdvertCategory =
+    format === 'carousel' ? 'carousel_banner' : 'floating_advert';
   const status: AdvertStatus =
     raw?.status === 'draft' || raw?.status === 'paused' || raw?.status === 'published'
       ? raw.status
@@ -652,6 +661,13 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
     .filter((s: any) => s && typeof s === 'object')
     .map((s: any, idx: number) => ({
       id: String(s?.id || `slide_${idx + 1}`),
+      displayOrder:
+        typeof s?.displayOrder === 'number' && Number.isFinite(s.displayOrder)
+          ? Math.max(0, Math.round(s.displayOrder))
+          : idx,
+      ...(typeof s?.createdAt === 'string' && s.createdAt.trim()
+        ? { createdAt: s.createdAt.trim() }
+        : {}),
       title: typeof s?.title === 'string' ? s.title : '',
       message: typeof s?.message === 'string' ? s.message : '',
       ctaText: typeof s?.ctaText === 'string' ? s.ctaText : '',
@@ -664,7 +680,9 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
         },
         s?.imageUrl || ''
       ),
-    }));
+    }))
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((s, idx) => ({ ...s, displayOrder: idx }));
 
   const defaultCarousel = DEFAULT_ADVERT_CAROUSEL_CONFIG();
   const rawTransition = raw?.carousel?.transitionEffect;
@@ -713,9 +731,16 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
       ? Math.max(1, Math.round(rawMinutes / 60))
       : rawMinutes;
 
+  const displayOrder =
+    typeof raw?.displayOrder === 'number' && Number.isFinite(raw.displayOrder)
+      ? Math.max(0, Math.round(raw.displayOrder))
+      : Math.max(0, Math.round(indexFallback));
+
   const normalized: AdvertRecord = {
     id: String(raw?.id || `adv_${Date.now().toString(36)}`),
     format,
+    advertCategory,
+    displayOrder,
     status,
     active,
     title: String(raw?.title || ''),
@@ -767,6 +792,11 @@ export function normalizeAdvertRecord(raw: any): AdvertRecord {
   return sanitizeFirestoreValue(normalized);
 }
 
+export function isInvalidEmbeddedAdvertUrl(url?: string): boolean {
+  const val = String(url || '').trim().toLowerCase();
+  return Boolean(val && (val.startsWith('data:') || val.startsWith('advert-media://')));
+}
+
 export function validateAdvertRecordForSave(
   record: AdvertRecord,
   options?: { isPublishing?: boolean }
@@ -781,13 +811,12 @@ export function validateAdvertRecordForSave(
     return 'Invalid campaign status.';
   }
 
-  const checkNotDataUrl = (url?: string) => Boolean(url && /^data:/i.test(url.trim()));
-  if (checkNotDataUrl(record.imageUrl) || checkNotDataUrl(record.imageConfig?.url)) {
-    return 'Images must be uploaded to Storage or referenced by URL rather than saved as Base64 data in Firestore.';
+  if (isInvalidEmbeddedAdvertUrl(record.imageUrl) || isInvalidEmbeddedAdvertUrl(record.imageConfig?.url)) {
+    return 'Images must be stored in Firebase Storage or referenced by HTTPS URL rather than saved as Base64 data in Firestore.';
   }
   for (const slide of record.slides || []) {
-    if (checkNotDataUrl(slide?.image?.url)) {
-      return 'Carousel slide images must be uploaded to Storage or referenced by URL rather than saved as Base64 data in Firestore.';
+    if (isInvalidEmbeddedAdvertUrl(slide?.image?.url)) {
+      return 'Carousel slide images must be stored in Firebase Storage or referenced by HTTPS URL rather than saved as Base64 data in Firestore.';
     }
   }
 
@@ -819,6 +848,7 @@ export function buildSanitizedAdvertPayload(
   const nowIso = new Date().toISOString();
   const payload: Record<string, any> = {
     ...normalized,
+    advertCategory: normalized.format === 'carousel' ? 'carousel_banner' : 'floating_advert',
     createdAt: normalized.createdAt || nowIso,
     updatedAt: normalized.updatedAt || nowIso,
   };
@@ -872,7 +902,15 @@ export function upsertAdvertRecordInList(
       ? list.map((item, idx) => (idx === existingIdx ? targetRecord : item))
       : [...list, targetRecord];
 
-  return sanitizeFirestoreValue(nextList);
+  return sanitizeFirestoreValue(
+    nextList.map((item, idx) => ({
+      ...item,
+      displayOrder:
+        typeof item?.displayOrder === 'number' && Number.isFinite(item.displayOrder)
+          ? item.displayOrder
+          : idx,
+    }))
+  );
 }
 
 export interface UploadedMediaDescriptor {
@@ -884,12 +922,13 @@ export interface UploadedMediaDescriptor {
   fileSize: number;
   width: number;
   height: number;
+  createdAt?: string;
 }
 
 /**
- * Produces the updated AdvertRecord and Firestore payload right after media upload completes.
+ * Produces the updated AdvertRecord and Firestore payload right after Firebase Storage upload completes.
  * Unsaved new campaigns are persisted as 'draft' (active: false) so uploading images never
- * prematurely publishes incomplete campaigns while still persisting slides durably to Firestore.
+ * prematurely publishes incomplete campaigns while still persisting metadata durably to Firestore.
  */
 export function buildPostUploadAdvertRecord(params: {
   draft: AdvertRecord;
@@ -938,6 +977,7 @@ export function buildPostUploadAdvertRecord(params: {
           fileSize: res.fileSize,
           naturalWidth: res.width,
           naturalHeight: res.height,
+          uploadedAt: res.createdAt || nowIso,
           cropRect: { x: 0, y: 0, width: 100, height: 100 },
           zoom: 1,
           focalX: 50,
@@ -948,6 +988,7 @@ export function buildPostUploadAdvertRecord(params: {
     nextDraft = normalizeAdvertRecord({
       ...draft,
       id: targetId,
+      advertCategory: 'floating_advert',
       status: targetStatus,
       active: targetActive,
       imageUrl: nextImg.url,
@@ -961,6 +1002,8 @@ export function buildPostUploadAdvertRecord(params: {
       const res = uploadedMedia[0];
       nextSlides[activeSlideIndex] = {
         ...nextSlides[activeSlideIndex],
+        displayOrder: activeSlideIndex,
+        createdAt: nextSlides[activeSlideIndex].createdAt || res.createdAt || nowIso,
         image: normalizeImageConfig({
           ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
           sourceType: 'upload',
@@ -973,13 +1016,17 @@ export function buildPostUploadAdvertRecord(params: {
           fileSize: res.fileSize,
           naturalWidth: res.width,
           naturalHeight: res.height,
+          uploadedAt: res.createdAt || nowIso,
         }),
       };
       nextSelectedSlideIndex = activeSlideIndex;
     } else {
       for (const res of uploadedMedia) {
+        const orderIdx = nextSlides.length;
         nextSlides.push({
           id: `slide_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          displayOrder: orderIdx,
+          createdAt: res.createdAt || nowIso,
           title: '',
           message: '',
           ctaText: '',
@@ -996,6 +1043,7 @@ export function buildPostUploadAdvertRecord(params: {
             fileSize: res.fileSize,
             naturalWidth: res.width,
             naturalHeight: res.height,
+            uploadedAt: res.createdAt || nowIso,
           }),
         });
       }
@@ -1005,10 +1053,11 @@ export function buildPostUploadAdvertRecord(params: {
     nextDraft = normalizeAdvertRecord({
       ...draft,
       id: targetId,
+      advertCategory: 'carousel_banner',
       status: targetStatus,
       active: targetActive,
       imageUrl: nextSlides[0]?.image?.url || '',
-      slides: nextSlides,
+      slides: nextSlides.map((s, idx) => ({ ...s, displayOrder: idx })),
       createdAt: draft.createdAt || nowIso,
       updatedAt: nowIso,
     });
@@ -1064,7 +1113,7 @@ export function buildTargetedStatusUpdateList(
 export function extractStoragePathFromUrl(url?: string | null): string {
   const val = String(url || '').trim();
   if (!val) return '';
-  if (val.startsWith('adverts/') || val.startsWith('server_adverts/')) {
+  if (val.startsWith('adverts/')) {
     return val;
   }
   if (val.includes('/o/')) {
@@ -1076,10 +1125,6 @@ export function extractStoragePathFromUrl(url?: string | null): string {
         return match[1];
       }
     }
-  }
-  const srvMatch = val.match(/^\/api\/adverts\/image\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9._-]+)$/);
-  if (srvMatch) {
-    return `server_adverts/${srvMatch[1]}/${srvMatch[2]}`;
   }
   return '';
 }

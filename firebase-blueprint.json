@@ -831,7 +831,7 @@
     },
     "AdvertDirectory": {
       "title": "Marketing & Announcement Adverts Directory",
-      "description": "Admin-managed floating advertisements and in-app top carousel banners with responsive positioning and targeting.",
+      "description": "Admin-managed floating advertisements and in-app top carousel banners with Firebase Storage asset references, display order, and targeting.",
       "type": "object",
       "properties": {
         "adverts": {
@@ -841,6 +841,8 @@
             "properties": {
               "id": { "type": "string" },
               "format": { "type": "string", "enum": ["floating", "carousel"] },
+              "advertCategory": { "type": "string", "enum": ["carousel_banner", "floating_advert"] },
+              "displayOrder": { "type": "number" },
               "status": { "type": "string", "enum": ["draft", "published", "paused"] },
               "active": { "type": "boolean" },
               "title": { "type": "string" },
@@ -856,11 +858,15 @@
               "slides": { "type": "array" },
               "carousel": { "type": "object" },
               "scheduling": { "type": "object" },
-              "pageTargeting": { "type": "object" }
+              "pageTargeting": { "type": "object" },
+              "createdAt": { "type": "string", "format": "date-time" },
+              "updatedAt": { "type": "string", "format": "date-time" }
             }
           }
-        }
-      }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adverts"]
     },
     "AdvertImpression": {
       "title": "User Advert Impression Ledger",

@@ -76,7 +76,9 @@ service firebase.storage {
                             isAllowedAdvertImageMime();
       allow delete: if isAuthorizedAdvertAdmin() &&
                     advertId.size() >= 3 &&
-                    fileName.size() >= 3;
+                    advertId.size() <= 128 &&
+                    fileName.size() >= 3 &&
+                    fileName.size() <= 180;
     }
 
     match /{allPaths=**} {

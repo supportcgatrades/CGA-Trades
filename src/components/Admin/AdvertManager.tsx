@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../../lib/firebase';
 import { useTheme } from '../../contexts/ThemeContext';
 import { cn } from '../../lib/utils';
@@ -176,7 +176,7 @@ export default function AdvertManager({
   );
 
   const normalizedAdverts = useMemo(
-    () => effectiveAdverts.map(normalizeAdvertRecord),
+    () => effectiveAdverts.map((a, idx) => normalizeAdvertRecord(a, idx)),
     [effectiveAdverts]
   );
 
@@ -215,7 +215,6 @@ export default function AdvertManager({
     uploadedAssets: UploadedAdvertMediaResult[];
   } | null>(null);
   const [isRetryingFirestoreSync, setIsRetryingFirestoreSync] = useState(false);
-  const [storageFallbackNotice, setStorageFallbackNotice] = useState<string | null>(null);
   const [togglingCampaignId, setTogglingCampaignId] = useState<string | null>(null);
   const [isDragOverUpload, setIsDragOverUpload] = useState(false);
   const [showImageEditor, setShowImageEditor] = useState(false);
@@ -302,7 +301,6 @@ export default function AdvertManager({
     setUrlVerifiedInfo(null);
     setFailedUploadInfo(null);
     setPendingFirestoreSync(null);
-    setStorageFallbackNotice(null);
     setUploadProgress(null);
     setUploadStage(null);
     setShowImageEditor(false);
@@ -316,16 +314,15 @@ export default function AdvertManager({
     setOriginalRefsBeforeEdit(collectAdvertMediaRefs(normalized));
     setDraft(normalized);
     setSelectedSlideIndex(0);
-    setUrlInput(
+    const initialUrl =
       normalized.format === 'carousel'
         ? normalized.slides[0]?.image?.url || ''
-        : normalized.imageConfig?.url || normalized.imageUrl || ''
-    );
+        : normalized.imageConfig?.url || normalized.imageUrl || '';
+    setUrlInput(initialUrl);
     setUrlError(null);
     setUrlVerifiedInfo(null);
     setFailedUploadInfo(null);
     setPendingFirestoreSync(null);
-    setStorageFallbackNotice(null);
     setUploadProgress(null);
     setUploadStage(null);
     setShowImageEditor(normalized.format === 'carousel');
@@ -356,13 +353,15 @@ export default function AdvertManager({
       adverts: sanitizedFull,
       updatedAt: stamp,
     });
-    await setDoc(doc(db, 'settings', 'adverts_admin'), adminPayload, { merge: false });
-
     const publicPayload = sanitizeFirestoreValue({
       adverts: buildPublishedPublicAdvertsList(sanitizedFull),
       updatedAt: stamp,
     });
-    await setDoc(doc(db, 'settings', 'adverts'), publicPayload, { merge: false });
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'settings', 'adverts_admin'), adminPayload);
+    batch.set(doc(db, 'settings', 'adverts'), publicPayload);
+    await batch.commit();
 
     return sanitizedFull;
   };
@@ -423,7 +422,6 @@ export default function AdvertManager({
           throw new AdvertUploadError(check.error || 'Unsupported file.', 'invalid_file', false);
         }
         const uploaded = await uploadAdvertImage(targetAdvertId, file, {
-          allowServerFallback: currentFormat !== 'carousel',
           signal: abortController.signal,
           onProgress: (pct, stage) => {
             const overall = Math.round(((i + pct / 100) / totalCount) * 92);
@@ -456,13 +454,6 @@ export default function AdvertManager({
       const last = uploadedResults[uploadedResults.length - 1];
       setUrlInput(last.downloadURL);
 
-      const fallbackResults = uploadedResults.filter((r) => r.backend === 'server_storage');
-      const fallbackWarning =
-        fallbackResults.length > 0
-          ? fallbackResults[0].storageFallbackReason ||
-            'Firebase Storage bucket was unavailable; image stored on server fallback storage.'
-          : null;
-
       setUploadProgress(96);
       setUploadStage('verifying');
 
@@ -475,9 +466,6 @@ export default function AdvertManager({
           errorMessage: fsMsg,
           uploadedAssets: uploadedResults,
         });
-        if (fallbackWarning) {
-          setStorageFallbackNotice(fallbackWarning);
-        }
         setUrlError(
           `Image uploaded (${last.width}×${last.height}), but saving campaign metadata to Firestore failed: ${fsMsg}. Use "Retry Save to Database" below without re-uploading.`
         );
@@ -495,23 +483,11 @@ export default function AdvertManager({
       setPendingFirestoreSync(null);
       setFailedUploadInfo(null);
 
-      if (fallbackWarning) {
-        setStorageFallbackNotice(
-          `${fallbackWarning} Media was served via fallback server storage instead of Firebase Storage.`
-        );
-        toast.warning(
-          uploadedResults.length > 1
-            ? `${uploadedResults.length} images saved via server fallback (Firebase Storage unavailable).`
-            : 'Image saved via server fallback (Firebase Storage unavailable).'
-        );
-      } else {
-        setStorageFallbackNotice(null);
-        toast.success(
-          uploadedResults.length > 1
-            ? `${uploadedResults.length} banner images uploaded and saved to Firestore.`
-            : 'Banner image uploaded and saved to Firestore.'
-        );
-      }
+      toast.success(
+        uploadedResults.length > 1
+          ? `${uploadedResults.length} banner images uploaded to Firebase Storage and saved.`
+          : 'Banner image uploaded to Firebase Storage and saved.'
+      );
 
       if (nextDraft.format === 'floating') {
         setUrlVerifiedInfo(`Uploaded & saved (${last.width}×${last.height})`);
@@ -519,7 +495,7 @@ export default function AdvertManager({
         const dimStatus = inspectCarouselImageDimensions(last.width, last.height);
         setUrlVerifiedInfo(
           uploadedResults.length > 1
-            ? `Saved ${uploadedResults.length} slides to Firestore (latest: ${last.width}×${last.height} — ${dimStatus.headline})`
+            ? `Saved ${uploadedResults.length} slides (latest: ${last.width}×${last.height} — ${dimStatus.headline})`
             : `Uploaded & saved (${last.width}×${last.height} — ${dimStatus.headline})`
         );
       }
@@ -544,7 +520,7 @@ export default function AdvertManager({
     }
   };
 
-  // Replace current carousel slide's image via file (Storage upload followed by Firestore persistence)
+  // Replace current carousel slide's image via file (Firebase Storage upload followed by Firestore persistence)
   const handleReplaceActiveSlideFile = async (file: File) => {
     if (!canCreateOrEdit) return;
     if (isUploadingLockRef.current) {
@@ -573,9 +549,7 @@ export default function AdvertManager({
     setUrlVerifiedInfo(null);
 
     try {
-      const currentFormat = latestDraftRef.current.format;
       const uploaded = await uploadAdvertImage(targetAdvertId, file, {
-        allowServerFallback: currentFormat !== 'carousel',
         signal: abortController.signal,
         onProgress: (pct, stage) => {
           setUploadProgress(Math.min(92, pct));
@@ -601,12 +575,6 @@ export default function AdvertManager({
       latestDraftRef.current = nextDraft;
       setUrlInput(uploaded.downloadURL);
 
-      const fallbackWarning =
-        uploaded.backend === 'server_storage'
-          ? uploaded.storageFallbackReason ||
-            'Firebase Storage bucket was unavailable; image stored on server fallback storage.'
-          : null;
-
       setUploadProgress(96);
       setUploadStage('verifying');
 
@@ -620,9 +588,6 @@ export default function AdvertManager({
           errorMessage: fsMsg,
           uploadedAssets: [uploaded],
         });
-        if (fallbackWarning) {
-          setStorageFallbackNotice(fallbackWarning);
-        }
         setUrlError(
           `Replacement image uploaded (${uploaded.width}×${uploaded.height}), but saving to Firestore failed: ${fsMsg}. Use "Retry Save to Database" below without re-uploading.`
         );
@@ -653,16 +618,7 @@ export default function AdvertManager({
           ? `Replaced & saved (${uploaded.width}×${uploaded.height} — ${replaceDimStatus.headline})`
           : `Replaced & saved (${uploaded.width}×${uploaded.height})`
       );
-
-      if (fallbackWarning) {
-        setStorageFallbackNotice(
-          `${fallbackWarning} Replacement saved via fallback server storage instead of Firebase Storage.`
-        );
-        toast.warning('Slide image saved via server fallback (Firebase Storage unavailable).');
-      } else {
-        setStorageFallbackNotice(null);
-        toast.success('Slide image replaced and saved to Firestore.');
-      }
+      toast.success('Slide image replaced and saved.');
     } catch (err: any) {
       if (err instanceof AdvertUploadError && err.code === 'storage/canceled') {
         setUrlError(null);
@@ -803,6 +759,8 @@ export default function AdvertManager({
             ...prev.slides,
             {
               id: `slide_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              displayOrder: prev.slides.length,
+              createdAt: new Date().toISOString(),
               title: '',
               message: '',
               ctaText: '',
@@ -846,10 +804,13 @@ export default function AdvertManager({
 
     if (draft.slides.length > 0) {
       updateDraft((prev) => {
-        const nextSlides = prev.slides.filter((_, idx) => idx !== selectedSlideIndex);
+        const nextSlides = prev.slides
+          .filter((_, idx) => idx !== selectedSlideIndex)
+          .map((s, idx) => ({ ...s, displayOrder: idx }));
         const nextIdx = Math.max(0, Math.min(selectedSlideIndex, nextSlides.length - 1));
         setSelectedSlideIndex(nextIdx);
-        setUrlInput(nextSlides[nextIdx]?.image?.url || '');
+        const nextUrl = nextSlides[nextIdx]?.image?.url || '';
+        setUrlInput(nextUrl);
         return { ...prev, slides: nextSlides };
       });
       setUrlError(null);
@@ -865,7 +826,10 @@ export default function AdvertManager({
       const temp = next[index];
       next[index] = next[target];
       next[target] = temp;
-      return { ...prev, slides: next };
+      return {
+        ...prev,
+        slides: next.map((s, idx) => ({ ...s, displayOrder: idx })),
+      };
     });
     setSelectedSlideIndex(target);
   };
@@ -955,7 +919,6 @@ export default function AdvertManager({
       }
 
       setPendingFirestoreSync(null);
-      setStorageFallbackNotice(null);
 
       toast.success(
         targetStatus === 'draft'
@@ -1400,7 +1363,8 @@ export default function AdvertManager({
                           type="button"
                           onClick={() => {
                             setSelectedSlideIndex(idx);
-                            setUrlInput(slide.image.url || '');
+                            const slideUrl = slide.image.url || '';
+                            setUrlInput(slideUrl);
                             setUrlError(null);
                             setShowImageEditor(true);
                           }}
@@ -1455,7 +1419,9 @@ export default function AdvertManager({
                             type="button"
                             onClick={() => {
                               updateDraft((prev) => {
-                                const next = prev.slides.filter((_, sIdx) => sIdx !== idx);
+                                const next = prev.slides
+                                  .filter((_, sIdx) => sIdx !== idx)
+                                  .map((s, orderIdx) => ({ ...s, displayOrder: orderIdx }));
                                 setSelectedSlideIndex((cur) => Math.max(0, Math.min(cur, next.length - 1)));
                                 return { ...prev, slides: next };
                               });
@@ -1536,11 +1502,9 @@ export default function AdvertManager({
                         {uploadStage === 'validating'
                           ? 'Validating image...'
                           : uploadStage === 'preparing'
-                          ? 'Optimizing banner...'
-                          : uploadStage === 'fallback'
-                          ? 'Uploading via media service...'
+                          ? 'Preparing image...'
                           : uploadStage === 'verifying'
-                          ? 'Verifying download URL...'
+                          ? 'Syncing campaign metadata...'
                           : 'Uploading to Firebase Storage...'}
                       </span>
                       <span>{uploadProgress !== null ? `${uploadProgress}%` : ''}</span>
@@ -1708,13 +1672,6 @@ export default function AdvertManager({
                       <RefreshCw size={11} /> Retry Upload
                     </button>
                   )}
-                </div>
-              )}
-
-              {storageFallbackNotice && (
-                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 text-[11px] font-semibold">
-                  <AlertCircle size={14} className="shrink-0 mt-0.5" />
-                  <span>{storageFallbackNotice}</span>
                 </div>
               )}
 
@@ -3080,25 +3037,27 @@ export default function AdvertManager({
               </thead>
               <tbody className={cn('divide-y text-xs', isLight ? 'divide-slate-100' : 'divide-white/[0.04]')}>
                 {filteredDirectory.map((adv) => {
-                  const thumbUrl =
+                  const thumbConfig =
                     adv.format === 'carousel'
-                      ? adv.slides[0]?.image?.url || adv.imageUrl
-                      : adv.imageConfig?.url || adv.imageUrl;
+                      ? adv.slides[0]?.image || {
+                          ...DEFAULT_CAROUSEL_SLIDE_IMAGE_CONFIG(),
+                          url: adv.imageUrl || '',
+                        }
+                      : {
+                          ...adv.imageConfig,
+                          url: adv.imageConfig?.url || adv.imageUrl || '',
+                        };
                   return (
                     <tr key={adv.id}>
                       <td className="py-3.5 pr-3">
-                        {thumbUrl ? (
-                          <img
-                            src={thumbUrl}
-                            referrerPolicy="no-referrer"
-                            alt=""
-                            className="w-12 h-9 object-cover rounded-lg border border-white/10"
-                          />
-                        ) : (
-                          <div className={cn('w-12 h-9 rounded-lg border flex items-center justify-center', subSurface)}>
-                            <ImageIcon size={14} className="opacity-40" />
-                          </div>
-                        )}
+                        <AdvertImageFrame
+                          imageConfig={thumbConfig}
+                          viewport={adv.format === 'carousel' ? 'shared' : 'desktop'}
+                          alt={adv.title || 'Advert thumbnail'}
+                          showPlaceholderOnError
+                          roundedClass="rounded-lg"
+                          className="w-12 h-9 shrink-0 border border-white/10"
+                        />
                       </td>
                       <td className="py-3.5 pr-4">
                         <p className="font-bold uppercase">{adv.title || 'Untitled Banner'}</p>

@@ -16,6 +16,7 @@ import {
   AdvertImageViewportAdjust,
   CAROUSEL_STANDARD_ASPECT_CSS,
   inspectCarouselImageDimensions,
+  isInvalidEmbeddedAdvertUrl,
   normalizeViewportAdjust,
   resolveCarouselImageConfig,
   sanitizeFirestoreValue,
@@ -63,6 +64,14 @@ export function CarouselImageEditor({
   });
 
   const [isInteracting, setIsInteracting] = useState(false);
+  const [previewImgFailed, setPreviewImgFailed] = useState(false);
+  const rawPreviewUrl = String(imageConfig.url || '').trim();
+  const displayPreviewUrl =
+    rawPreviewUrl && !isInvalidEmbeddedAdvertUrl(rawPreviewUrl) ? rawPreviewUrl : '';
+
+  useEffect(() => {
+    setPreviewImgFailed(false);
+  }, [displayPreviewUrl]);
 
   const resolved = useMemo(
     () => resolveCarouselImageConfig(imageConfig),
@@ -389,13 +398,21 @@ export function CarouselImageEditor({
             isInteracting ? 'cursor-grabbing ring-2 ring-[#009e42]' : 'cursor-grab hover:ring-1 hover:ring-[#009e42]/60'
           )}
         >
-          <img
-            src={imageConfig.url}
-            alt={`Slide ${slideIndex + 1} interactive framing preview`}
-            referrerPolicy="no-referrer"
-            draggable={false}
-            style={previewImgStyle}
-          />
+          {displayPreviewUrl && !previewImgFailed ? (
+            <img
+              key={displayPreviewUrl}
+              src={displayPreviewUrl}
+              alt={`Slide ${slideIndex + 1} interactive framing preview`}
+              referrerPolicy="no-referrer"
+              draggable={false}
+              onError={() => setPreviewImgFailed(true)}
+              style={previewImgStyle}
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-[10px] font-bold uppercase opacity-60">
+              {previewImgFailed ? 'Preview image could not load' : 'No preview image selected'}
+            </div>
+          )}
 
           {isInteracting && (
             <div className="pointer-events-none absolute inset-0 border border-[#a8fb3c]/40">

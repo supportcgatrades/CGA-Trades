@@ -763,9 +763,17 @@ export default function Layout() {
 
   // --- GLOBAL ADVERTS SUBSCRIPTION & OBSERVER SYSTEM ---
   useEffect(() => {
+    if (!user) {
+      setLayoutAdverts([]);
+      setActiveLayoutAd(null);
+      setActiveCarouselAd(null);
+      return;
+    }
     const unsubscribe = onSnapshot(doc(db, 'settings', 'adverts'), (snap) => {
-      if (snap.exists()) {
-        setLayoutAdverts(snap.data().adverts || []);
+      if (snap.exists() && Array.isArray(snap.data()?.adverts)) {
+        setLayoutAdverts(snap.data()!.adverts);
+      } else {
+        setLayoutAdverts([]);
       }
     }, (err) => {
       console.warn("Global layout adverts block loading failed:", err);
@@ -846,7 +854,9 @@ export default function Layout() {
       return false;
     };
 
-    const normalizedList = layoutAdverts.map(normalizeAdvertRecord);
+    const normalizedList = layoutAdverts
+      .map((item, idx) => normalizeAdvertRecord(item, idx))
+      .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
 
     // Carousel banners display whenever active/published & targeted (never gated by floating frequency or user dismiss)
     const matchingCarousel = normalizedList.find(
@@ -873,12 +883,18 @@ export default function Layout() {
     );
 
     if (matchingFloating) {
+      if (activeLayoutAdIdRef.current && activeLayoutAdIdRef.current !== matchingFloating.id) {
+        closePopup(`global-advert-${activeLayoutAdIdRef.current}`);
+      }
       requestPopup(
         `global-advert-${matchingFloating.id}`,
         () => setActiveLayoutAd(matchingFloating),
         () => setActiveLayoutAd(null)
       );
     } else {
+      if (activeLayoutAdIdRef.current) {
+        closePopup(`global-advert-${activeLayoutAdIdRef.current}`);
+      }
       setActiveLayoutAd(null);
     }
   }, [
