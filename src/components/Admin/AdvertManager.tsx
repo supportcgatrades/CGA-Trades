@@ -63,6 +63,7 @@ import {
   collectAdvertMediaRefs,
   computeSchedulingIntervalMs,
   inspectCarouselImageDimensions,
+  isAdvertMediaUri,
   normalizeAdvertRecord,
   normalizeImageConfig,
   resolveCarouselImageConfig,
@@ -75,6 +76,7 @@ import {
   type AdvertUploadStage,
   type UploadedAdvertMediaResult,
   deleteUnusedAdvertAsset,
+  preloadAdvertMediaUrls,
   uploadAdvertImage,
   validateAdvertImageFile,
   validateAdvertImageUrl,
@@ -179,6 +181,24 @@ export default function AdvertManager({
     () => effectiveAdverts.map((a, idx) => normalizeAdvertRecord(a, idx)),
     [effectiveAdverts]
   );
+
+  useEffect(() => {
+    const urls: Array<string | undefined> = [];
+    for (const adv of normalizedAdverts) {
+      urls.push(adv.imageConfig?.url, adv.imageUrl);
+      for (const slide of adv.slides || []) {
+        urls.push(slide?.image?.url);
+      }
+    }
+    if (urls.length > 0) {
+      void preloadAdvertMediaUrls(urls);
+    }
+  }, [normalizedAdverts]);
+
+  const toExternalUrlInput = (url?: string | null) => {
+    const trimmed = String(url || '').trim();
+    return trimmed && !isAdvertMediaUri(trimmed) ? trimmed : '';
+  };
 
   const [draft, setDraft] = useState<AdvertRecord>(createEmptyAdvertDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -318,7 +338,7 @@ export default function AdvertManager({
       normalized.format === 'carousel'
         ? normalized.slides[0]?.image?.url || ''
         : normalized.imageConfig?.url || normalized.imageUrl || '';
-    setUrlInput(initialUrl);
+    setUrlInput(toExternalUrlInput(initialUrl));
     setUrlError(null);
     setUrlVerifiedInfo(null);
     setFailedUploadInfo(null);
@@ -452,7 +472,7 @@ export default function AdvertManager({
         setSelectedSlideIndex(nextSelectedSlideIndex);
       }
       const last = uploadedResults[uploadedResults.length - 1];
-      setUrlInput(last.downloadURL);
+      setUrlInput(toExternalUrlInput(last.downloadURL));
 
       setUploadProgress(96);
       setUploadStage('verifying');
@@ -485,8 +505,8 @@ export default function AdvertManager({
 
       toast.success(
         uploadedResults.length > 1
-          ? `${uploadedResults.length} banner images uploaded to Firebase Storage and saved.`
-          : 'Banner image uploaded to Firebase Storage and saved.'
+          ? `${uploadedResults.length} banner images uploaded and saved.`
+          : 'Banner image uploaded and saved.'
       );
 
       if (nextDraft.format === 'floating') {
@@ -573,7 +593,7 @@ export default function AdvertManager({
 
       setDraft(nextDraft);
       latestDraftRef.current = nextDraft;
-      setUrlInput(uploaded.downloadURL);
+      setUrlInput(toExternalUrlInput(uploaded.downloadURL));
 
       setUploadProgress(96);
       setUploadStage('verifying');
@@ -810,7 +830,7 @@ export default function AdvertManager({
         const nextIdx = Math.max(0, Math.min(selectedSlideIndex, nextSlides.length - 1));
         setSelectedSlideIndex(nextIdx);
         const nextUrl = nextSlides[nextIdx]?.image?.url || '';
-        setUrlInput(nextUrl);
+        setUrlInput(toExternalUrlInput(nextUrl));
         return { ...prev, slides: nextSlides };
       });
       setUrlError(null);
@@ -1364,7 +1384,7 @@ export default function AdvertManager({
                           onClick={() => {
                             setSelectedSlideIndex(idx);
                             const slideUrl = slide.image.url || '';
-                            setUrlInput(slideUrl);
+                            setUrlInput(toExternalUrlInput(slideUrl));
                             setUrlError(null);
                             setShowImageEditor(true);
                           }}
@@ -1505,7 +1525,7 @@ export default function AdvertManager({
                           ? 'Preparing image...'
                           : uploadStage === 'verifying'
                           ? 'Syncing campaign metadata...'
-                          : 'Uploading to Firebase Storage...'}
+                          : 'Uploading image...'}
                       </span>
                       <span>{uploadProgress !== null ? `${uploadProgress}%` : ''}</span>
                     </div>

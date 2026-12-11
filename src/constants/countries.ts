@@ -9,7 +9,7 @@ export interface Country {
   aliases?: string[];
 }
 
-export const COUNTRIES: Country[] = [
+const ALL_COUNTRIES: Country[] = [
   { name: 'Afghanistan', flag: '🇦🇫', code: 'AF', displayCode: 'AFG' },
   { name: 'Albania', flag: '🇦🇱', code: 'AL', displayCode: 'ALB' },
   { name: 'Algeria', flag: '🇩🇿', code: 'DZ', displayCode: 'DZA' },
@@ -202,6 +202,23 @@ export const COUNTRIES: Country[] = [
   { name: 'Yemen', flag: '🇾🇪', code: 'YE', displayCode: 'YEM' },
   { name: 'Zambia', flag: '🇿🇲', code: 'ZM', displayCode: 'ZMB' },
   { name: 'Zimbabwe', flag: '🇿🇼', code: 'ZW', displayCode: 'ZWE' }
+];
+
+const PRIORITY_COUNTRY_CODES = ['US', 'CA', 'GB', 'AU', 'CH', 'FR', 'AE'] as const;
+
+const PRIORITY_COUNTRIES: Country[] = PRIORITY_COUNTRY_CODES
+  .map((code) => ALL_COUNTRIES.find((c) => c.code === code))
+  .filter((c): c is Country => Boolean(c));
+
+const PRIORITY_CODE_SET = new Set<string>(PRIORITY_COUNTRY_CODES);
+
+const REMAINING_COUNTRIES_ALPHABETICAL: Country[] = ALL_COUNTRIES
+  .filter((c) => !PRIORITY_CODE_SET.has(c.code))
+  .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+export const COUNTRIES: Country[] = [
+  ...PRIORITY_COUNTRIES,
+  ...REMAINING_COUNTRIES_ALPHABETICAL,
 ];
 
 /**

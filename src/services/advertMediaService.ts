@@ -1,4 +1,13 @@
-import { auth, configuredStorageBucket, firebaseConfig, storage } from '../lib/firebase';
+import { useEffect, useState } from 'react';
+import { auth, configuredStorageBucket, db, firebaseConfig, storage } from '../lib/firebase';
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
 import {
   deleteObject,
   getDownloadURL,
@@ -10,7 +19,9 @@ import {
   AdvertAspectRatio,
   AdvertCropRect,
   collectAllReferencedStorageKeys,
+  extractAdvertMediaAssetId,
   extractStoragePathFromUrl,
+  isAdvertMediaUri,
 } from '../types/advert';
 
 export const ALLOWED_ADVERT_IMAGE_MIMES = new Set([
@@ -21,7 +32,10 @@ export const ALLOWED_ADVERT_IMAGE_MIMES = new Set([
 ]);
 
 export const MAX_RAW_ADVERT_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB raw upload limit
-export const MAX_STORED_ADVERT_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB processed storage limit
+export const MAX_STORED_ADVERT_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB Firebase Storage processed limit
+const MAX_FIRESTORE_MEDIA_BINARY_BYTES = 660 * 1024; // Guarantees dataUrl + doc stays strictly < 1 MiB
+const MAX_FIRESTORE_MEDIA_DATAURL_CHARS = 900_000;
+const BUCKET_PROBE_TTL_MS = 60 * 1000;
 
 export type AdvertUploadStage = 'validating' | 'preparing' | 'uploading' | 'verifying' | 'done';
 
@@ -72,6 +86,161 @@ export interface ClassifiedStorageError {
   retryable: boolean;
   httpStatus: number | null;
   serverMessage: string;
+}
+
+const resolvedAdvertMediaCache = new Map<string, string>();
+const inflightAdvertMediaFetches = new Map<string, Promise<string>>();
+let bucketAvailabilityCache: { bucket: string; available: boolean; checkedAtMs: number } | null = null;
+
+export function primeAdvertMediaCache(mediaUri: string, dataUrl: string): void {
+  const key = String(mediaUri || '').trim();
+  const val = String(dataUrl || '').trim();
+  if (key && val) {
+    resolvedAdvertMediaCache.set(key, val);
+  }
+}
+
+export function getCachedAdvertMediaUrl(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (!isAdvertMediaUri(trimmed)) return trimmed;
+  return resolvedAdvertMediaCache.get(trimmed) || '';
+}
+
+export async function resolveAdvertMediaUrl(rawUrl?: string | null): Promise<string> {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (!isAdvertMediaUri(trimmed)) return trimmed;
+
+  const cached = resolvedAdvertMediaCache.get(trimmed);
+  if (cached) return cached;
+
+  const existingFetch = inflightAdvertMediaFetches.get(trimmed);
+  if (existingFetch) return existingFetch;
+
+  const assetId = extractAdvertMediaAssetId(trimmed);
+  if (!assetId) return '';
+
+  const promise = (async () => {
+    try {
+      const assetRef = doc(db, 'advert_media', assetId);
+      let snap = await getDoc(assetRef);
+      if (!snap.exists()) {
+        try {
+          snap = await getDocFromServer(assetRef);
+        } catch {
+          // Offline or unavailable
+        }
+      }
+      if (!snap.exists()) return '';
+      const dataUrl = String(snap.data()?.dataUrl || '').trim();
+      if (dataUrl && /^data:image\/(jpeg|png|webp);base64,/i.test(dataUrl)) {
+        resolvedAdvertMediaCache.set(trimmed, dataUrl);
+        return dataUrl;
+      }
+      return '';
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      if (msg.toLowerCase().includes('permission')) {
+        console.warn('[AdvertMedia] Firestore read permission notice for asset:', assetId, msg);
+      }
+      return '';
+    } finally {
+      inflightAdvertMediaFetches.delete(trimmed);
+    }
+  })();
+
+  inflightAdvertMediaFetches.set(trimmed, promise);
+  return promise;
+}
+
+export async function preloadAdvertMediaUrls(
+  urls: Array<string | undefined | null>
+): Promise<void> {
+  const unique = Array.from(
+    new Set(
+      (urls || [])
+        .map((u) => String(u || '').trim())
+        .filter((u) => isAdvertMediaUri(u) && !resolvedAdvertMediaCache.has(u))
+    )
+  );
+  if (unique.length === 0) return;
+  await Promise.allSettled(unique.map((u) => resolveAdvertMediaUrl(u)));
+}
+
+export function useResolvedAdvertMediaUrl(rawUrl?: string | null): {
+  resolvedUrl: string;
+  isResolving: boolean;
+  resolveError: boolean;
+} {
+  const trimmed = String(rawUrl || '').trim();
+  const needsFirestoreLookup = isAdvertMediaUri(trimmed);
+  const initialCached = needsFirestoreLookup
+    ? resolvedAdvertMediaCache.get(trimmed) || ''
+    : trimmed;
+
+  const [resolvedUrl, setResolvedUrl] = useState<string>(initialCached);
+  const [isResolving, setIsResolving] = useState<boolean>(
+    Boolean(trimmed && needsFirestoreLookup && !initialCached)
+  );
+  const [resolveError, setResolveError] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!trimmed) {
+      setResolvedUrl('');
+      setIsResolving(false);
+      setResolveError(false);
+      return;
+    }
+
+    if (!needsFirestoreLookup) {
+      setResolvedUrl(trimmed);
+      setIsResolving(false);
+      setResolveError(false);
+      return;
+    }
+
+    const cachedNow = resolvedAdvertMediaCache.get(trimmed);
+    if (cachedNow) {
+      setResolvedUrl(cachedNow);
+      setIsResolving(false);
+      setResolveError(false);
+      return;
+    }
+
+    let cancelled = false;
+    setResolvedUrl('');
+    setIsResolving(true);
+    setResolveError(false);
+
+    resolveAdvertMediaUrl(trimmed)
+      .then((url) => {
+        if (cancelled) return;
+        if (url) {
+          setResolvedUrl(url);
+          setResolveError(false);
+        } else {
+          setResolvedUrl('');
+          setResolveError(true);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setResolvedUrl('');
+        setResolveError(true);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsResolving(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trimmed, needsFirestoreLookup]);
+
+  return { resolvedUrl, isResolving, resolveError };
 }
 
 export function classifyFirebaseStorageError(
@@ -313,6 +482,14 @@ function generateUniqueFileName(ext: 'jpg' | 'png' | 'webp'): string {
   return `adv_${Date.now()}_${entropy}.${ext}`;
 }
 
+function generateMediaAssetId(): string {
+  const entropy =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : `${Math.random().toString(36).slice(2, 8)}${Math.random().toString(36).slice(2, 8)}`;
+  return `med_${Date.now().toString(36)}_${entropy}`;
+}
+
 export function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -373,6 +550,21 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: numb
       mimeType,
       quality
     );
+  });
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to encode processed image to Base64 data URL.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read processed image blob.'));
+    reader.readAsDataURL(blob);
   });
 }
 
@@ -495,6 +687,224 @@ function throwIfAborted(signal?: AbortSignal) {
   }
 }
 
+async function checkStorageBucketAvailable(
+  bucketName: string,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const cleanBucket = String(bucketName || '').trim();
+  if (!cleanBucket) return false;
+
+  const now = Date.now();
+  if (
+    bucketAvailabilityCache &&
+    bucketAvailabilityCache.bucket === cleanBucket &&
+    now - bucketAvailabilityCache.checkedAtMs < BUCKET_PROBE_TTL_MS
+  ) {
+    return bucketAvailabilityCache.available;
+  }
+
+  const probeController = new AbortController();
+  const timeout = window.setTimeout(() => probeController.abort(), 3000);
+  const onExternalAbort = () => probeController.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  try {
+    const res = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(cleanBucket)}/o?maxResults=1`,
+      { method: 'GET', signal: probeController.signal }
+    );
+    const available = res.status !== 404;
+    bucketAvailabilityCache = { bucket: cleanBucket, available, checkedAtMs: Date.now() };
+    return available;
+  } catch {
+    throwIfAborted(signal);
+    return true;
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function encodeCompactFirestoreAdvertMedia(
+  file: File,
+  prepared: {
+    blob: Blob;
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+    width: number;
+    height: number;
+  },
+  options?: AdvertUploadOptions
+): Promise<{
+  dataUrl: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  fileName: string;
+  fileSize: number;
+  width: number;
+  height: number;
+}> {
+  if (prepared.blob.size <= MAX_FIRESTORE_MEDIA_BINARY_BYTES) {
+    const rawDataUrl = await blobToDataUrl(prepared.blob);
+    if (
+      rawDataUrl.length <= MAX_FIRESTORE_MEDIA_DATAURL_CHARS &&
+      /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(rawDataUrl)
+    ) {
+      const ext = extensionForMime(prepared.mimeType);
+      return {
+        dataUrl: rawDataUrl,
+        mimeType: prepared.mimeType,
+        fileName: generateUniqueFileName(ext),
+        fileSize: prepared.blob.size,
+        width: prepared.width,
+        height: prepared.height,
+      };
+    }
+  }
+
+  const img = await readLocalImageFile(file);
+  const natW = img.naturalWidth || img.width || prepared.width || 800;
+  const natH = img.naturalHeight || img.height || prepared.height || 450;
+  const crop = options?.cropRect;
+  const needsCrop = crop && !hasFullCrop(crop);
+
+  const sx = needsCrop ? Math.max(0, Math.round((crop!.x / 100) * natW)) : 0;
+  const sy = needsCrop ? Math.max(0, Math.round((crop!.y / 100) * natH)) : 0;
+  const sw = needsCrop
+    ? Math.max(16, Math.min(natW - sx, Math.round((crop!.width / 100) * natW)))
+    : natW;
+  const sh = needsCrop
+    ? Math.max(16, Math.min(natH - sy, Math.round((crop!.height / 100) * natH)))
+    : natH;
+
+  const initialMaxDim = Math.min(options?.maxWidthPx || 1920, Math.max(sw, sh));
+  const maxDimSteps = Array.from(
+    new Set([initialMaxDim, Math.min(initialMaxDim, 1600), Math.min(initialMaxDim, 1280), 960, 720])
+  );
+  const attempts: Array<{ mime: 'image/webp' | 'image/jpeg'; quality: number }> = [
+    { mime: 'image/webp', quality: 0.9 },
+    { mime: 'image/webp', quality: 0.82 },
+    { mime: 'image/jpeg', quality: 0.84 },
+    { mime: 'image/webp', quality: 0.72 },
+    { mime: 'image/jpeg', quality: 0.74 },
+    { mime: 'image/webp', quality: 0.6 },
+    { mime: 'image/jpeg', quality: 0.62 },
+  ];
+
+  for (const maxDim of maxDimSteps) {
+    throwIfAborted(options?.signal);
+    const scale = Math.min(1, maxDim / Math.max(sw, sh));
+    const outW = Math.max(16, Math.round(sw * scale));
+    const outH = Math.max(16, Math.round(sh * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new AdvertUploadError('Could not initialize browser image processor.', 'canvas_error', true);
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+
+    for (const attempt of attempts) {
+      const candidateBlob = await canvasToBlob(canvas, attempt.mime, attempt.quality);
+      if (candidateBlob.size > MAX_FIRESTORE_MEDIA_BINARY_BYTES) continue;
+      const dataUrl = await blobToDataUrl(candidateBlob);
+      if (
+        dataUrl.length <= MAX_FIRESTORE_MEDIA_DATAURL_CHARS &&
+        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)
+      ) {
+        const finalMime: 'image/jpeg' | 'image/png' | 'image/webp' =
+          candidateBlob.type === 'image/webp'
+            ? 'image/webp'
+            : candidateBlob.type === 'image/png'
+            ? 'image/png'
+            : 'image/jpeg';
+        const ext = extensionForMime(finalMime);
+        return {
+          dataUrl,
+          mimeType: finalMime,
+          fileName: generateUniqueFileName(ext),
+          fileSize: candidateBlob.size,
+          width: outW,
+          height: outH,
+        };
+      }
+    }
+  }
+
+  throw new AdvertUploadError(
+    'Unable to optimize image within the cloud database media size limit. Please choose a smaller image file.',
+    'file_too_large',
+    false
+  );
+}
+
+async function saveAdvertImageToFirestoreMedia(
+  safeAdvertId: string,
+  currentUserUid: string,
+  file: File,
+  prepared: {
+    blob: Blob;
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+    width: number;
+    height: number;
+  },
+  options?: AdvertUploadOptions
+): Promise<UploadedAdvertMediaResult> {
+  const onProgress = options?.onProgress;
+  throwIfAborted(options?.signal);
+  onProgress?.(42, 'uploading');
+
+  const compact = await encodeCompactFirestoreAdvertMedia(file, prepared, options);
+  throwIfAborted(options?.signal);
+  onProgress?.(74, 'uploading');
+
+  const assetId = generateMediaAssetId();
+  const storagePath = `advert_media/${assetId}`;
+  const mediaUri = `advert-media://${assetId}`;
+
+  try {
+    await setDoc(doc(db, 'advert_media', assetId), {
+      id: assetId,
+      advertId: safeAdvertId,
+      fileName: compact.fileName,
+      contentType: compact.mimeType,
+      mimeType: compact.mimeType,
+      fileSize: compact.fileSize,
+      width: compact.width,
+      height: compact.height,
+      dataUrl: compact.dataUrl,
+      createdByUid: currentUserUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (fsErr: any) {
+    const rawMsg = String(fsErr?.message || 'Unable to store banner image in Firestore.');
+    const isPerm = rawMsg.toLowerCase().includes('permission');
+    throw new AdvertUploadError(
+      isPerm
+        ? 'Permission denied saving advert image to Firestore. Verify admin role/permissions and deployed firestore.rules.'
+        : `Failed to store advert image in Firestore: ${rawMsg}`,
+      isPerm ? 'firestore/permission-denied' : 'firestore/upload-failed',
+      !isPerm
+    );
+  }
+
+  primeAdvertMediaCache(mediaUri, compact.dataUrl);
+  onProgress?.(94, 'verifying');
+
+  return {
+    downloadURL: mediaUri,
+    storagePath,
+    fileName: compact.fileName,
+    contentType: compact.mimeType,
+    mimeType: compact.mimeType,
+    fileSize: compact.fileSize,
+    width: compact.width,
+    height: compact.height,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 export async function uploadAdvertImage(
   advertId: string,
   file: File,
@@ -531,24 +941,38 @@ export async function uploadAdvertImage(
     String((storage as any)?.bucket || '').trim() ||
     configuredStorageBucket ||
     String(storage?.app?.options?.storageBucket || '').trim();
-  if (!activeBucket) {
-    throw new AdvertUploadError(
-      'Firebase Storage bucket is not configured in the application.',
-      'storage/invalid-bucket',
-      false
+
+  const bucketReady = activeBucket
+    ? await checkStorageBucketAvailable(activeBucket, signal)
+    : false;
+  throwIfAborted(signal);
+
+  if (!bucketReady) {
+    const result = await saveAdvertImageToFirestoreMedia(
+      safeAdvertId,
+      currentUser.uid,
+      file,
+      prepared,
+      options
     );
+    onProgress?.(100, 'done');
+    return result;
   }
 
   const storagePath = `adverts/${safeAdvertId}/${prepared.fileName}`;
   let storageRef;
   try {
     storageRef = ref(storage, storagePath);
-  } catch (refErr: any) {
-    throw new AdvertUploadError(
-      `Invalid Firebase Storage reference (${storagePath}): ${refErr?.message || 'check bucket configuration'}`,
-      'storage/invalid-reference',
-      false
+  } catch {
+    const result = await saveAdvertImageToFirestoreMedia(
+      safeAdvertId,
+      currentUser.uid,
+      file,
+      prepared,
+      options
     );
+    onProgress?.(100, 'done');
+    return result;
   }
 
   onProgress?.(16, 'uploading');
@@ -661,29 +1085,30 @@ export async function uploadAdvertImage(
     };
   } catch (storageErr: any) {
     const classified = classifyFirebaseStorageError(storageErr, activeBucket);
-    const rawErrCode = String(storageErr?.code || classified.code || '').trim();
-    if (classified.code !== 'storage/canceled') {
-      console.error('[AdvertStorageDiagnostic]', {
-        operation: 'uploadAdvertImage',
-        projectId: firebaseConfig.projectId || null,
-        configuredStorageBucket: activeBucket,
-        appOptionBucket: storage?.app?.options?.storageBucket || null,
-        storagePath,
-        hasAuthenticatedUser: Boolean(auth.currentUser),
-        rawCode: rawErrCode || null,
-        classifiedCode: classified.code,
-        httpStatus: classified.httpStatus,
-        serverMessage: classified.serverMessage || null,
-        sdkMessage: storageErr?.message || null,
-      });
+    if (classified.code === 'storage/canceled') {
+      throw new AdvertUploadError(classified.message, classified.code, true);
     }
-    const codeSuffix =
-      rawErrCode && !classified.message.includes(rawErrCode) ? ` [${rawErrCode}]` : '';
-    throw new AdvertUploadError(
-      `${classified.message}${codeSuffix}`,
-      classified.code,
-      classified.retryable
+    if (classified.code === 'storage/unauthenticated') {
+      throw new AdvertUploadError(classified.message, classified.code, false);
+    }
+    if (classified.code === 'storage/bucket-not-found') {
+      bucketAvailabilityCache = {
+        bucket: activeBucket,
+        available: false,
+        checkedAtMs: Date.now(),
+      };
+    }
+
+    // Automatic durable fallback to real-time Firestore advert_media collection
+    const fallbackResult = await saveAdvertImageToFirestoreMedia(
+      safeAdvertId,
+      currentUser.uid,
+      file,
+      prepared,
+      options
     );
+    onProgress?.(100, 'done');
+    return fallbackResult;
   }
 }
 
@@ -698,6 +1123,19 @@ export async function deleteUnusedAdvertAsset(
   const activeRefs = collectAllReferencedStorageKeys(remainingAdverts);
   if ((rawPath && activeRefs.has(rawPath)) || (rawUrl && activeRefs.has(rawUrl))) {
     return; // Still referenced by another advert or slide
+  }
+
+  const mediaAssetId =
+    extractAdvertMediaAssetId(rawUrl) ||
+    (rawPath.startsWith('advert_media/') ? rawPath.slice('advert_media/'.length) : '');
+  if (mediaAssetId) {
+    try {
+      await deleteDoc(doc(db, 'advert_media', mediaAssetId));
+      resolvedAdvertMediaCache.delete(`advert-media://${mediaAssetId}`);
+    } catch {
+      // Non-fatal cleanup miss
+    }
+    return;
   }
 
   if (rawPath.startsWith('adverts/')) {

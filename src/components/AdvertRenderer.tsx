@@ -25,6 +25,10 @@ import {
   resolveCarouselImageConfig,
   resolveViewportImageConfig,
 } from '../types/advert';
+import {
+  preloadAdvertMediaUrls,
+  useResolvedAdvertMediaUrl,
+} from '../services/advertMediaService';
 
 function aspectRatioToCss(ratio: AdvertAspectRatio): string | undefined {
   switch (ratio) {
@@ -218,16 +222,19 @@ export function AdvertImageFrame({
         : resolveViewportImageConfig(imageConfig, viewport === 'mobile' ? 'mobile' : 'desktop'),
     [imageConfig, viewport]
   );
-  const url = String(resolved?.url || '').trim();
+  const rawUrl = String(resolved?.url || '').trim();
   const isRenderableUrl = Boolean(
-    url && !isInvalidEmbeddedAdvertUrl(url) && !/^(javascript|vbscript):/i.test(url)
+    rawUrl && !isInvalidEmbeddedAdvertUrl(rawUrl) && !/^(javascript|vbscript):/i.test(rawUrl)
+  );
+  const { resolvedUrl, isResolving, resolveError } = useResolvedAdvertMediaUrl(
+    isRenderableUrl ? rawUrl : ''
   );
 
   useEffect(() => {
     setFailed(false);
-  }, [url]);
+  }, [rawUrl, resolvedUrl]);
 
-  if (!url) {
+  if (!rawUrl) {
     if (!showPlaceholderOnError) return null;
     return (
       <div
@@ -246,7 +253,21 @@ export function AdvertImageFrame({
     );
   }
 
-  if (failed || !isRenderableUrl) {
+  if (isResolving && !resolvedUrl) {
+    return (
+      <div
+        style={style}
+        aria-busy="true"
+        className={cn(
+          'animate-pulse bg-slate-500/10 border border-slate-500/15',
+          roundedClass,
+          className
+        )}
+      />
+    );
+  }
+
+  if (failed || !isRenderableUrl || resolveError || !resolvedUrl) {
     if (!showPlaceholderOnError) return null;
     return (
       <div
@@ -318,8 +339,8 @@ export function AdvertImageFrame({
       className={cn('relative overflow-hidden select-none', roundedClass, className)}
     >
       <img
-        key={url}
-        src={url}
+        key={rawUrl || resolvedUrl}
+        src={resolvedUrl}
         alt={alt}
         referrerPolicy="no-referrer"
         loading={eager ? 'eager' : 'lazy'}
@@ -777,6 +798,9 @@ export function InAppCarouselBanner({
 
   useEffect(() => {
     setActiveIndex((prev) => (slides.length > 0 ? Math.min(prev, slides.length - 1) : 0));
+    if (slides.length > 0) {
+      void preloadAdvertMediaUrls(slides.map((s) => s?.image?.url));
+    }
   }, [slides]);
 
   const count = slides.length;

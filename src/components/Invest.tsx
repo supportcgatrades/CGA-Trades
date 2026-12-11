@@ -33,7 +33,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useUI } from '../contexts/UIContext';
 import { useUIConfig } from '../contexts/UIConfigContext';
 import { useNavigate, Link } from 'react-router-dom';
-import { COUNTRIES } from '../constants/countries';
+import { filterCountries } from '../constants/countries';
 import { detectUserLocation } from '../utils/geo';
 import { DynamicBalance } from './DynamicBalance';
 import SuccessModal from './SuccessModal';
@@ -1848,10 +1848,7 @@ export default function Invest() {
 
               {/* Grid Content */}
               <div className="flex-1 p-6 md:p-8 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[45vh]">
-                {COUNTRIES.filter(c => 
-                  c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                  c.code.toLowerCase().includes(searchQuery.toLowerCase())
-                ).map((c) => {
+                {filterCountries(searchQuery).map((c) => {
                   const isDetected = detectedCountry && (
                     c.name.toLowerCase() === detectedCountry.toLowerCase() || 
                     c.code.toLowerCase() === detectedCountry.toLowerCase()

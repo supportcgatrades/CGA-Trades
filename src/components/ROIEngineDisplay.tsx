@@ -19,6 +19,14 @@ interface ROIEngineStatsProps {
   isLoaded?: boolean;
 }
 
+// Tracks whether the one-time initial auto-swipe cycle (Bot -> Earnings -> Bot)
+// has completed for the current login / page load so SPA navigation does not replay it
+// until the app is refreshed or the user logs out and signs in again.
+const completedHomeAutoSwipeUids = new Set<string>();
+let completedHomeAutoSwipeAnon = false;
+
+type AutoSwipeStage = 'idle' | 'showing_earnings' | 'completed';
+
 export const ROIEngineStats = React.memo(
   ({
     investments,
@@ -79,19 +87,37 @@ export const ROIEngineStats = React.memo(
       return () => mql.removeListener(handleViewportChange);
     }, []);
 
+    const currentUid: string | null = user?.uid || null;
+    const isAlreadyCompletedForSession = currentUid
+      ? completedHomeAutoSwipeUids.has(currentUid)
+      : completedHomeAutoSwipeAnon;
+
     // Collapsible Home Card State (collapsed by default on mobile)
     const [isCollapsed, setIsCollapsed] = useState(true);
     const [collapsedSlide, setCollapsedSlide] = useState<0 | 1>(0);
+    const [autoSwipeStage, setAutoSwipeStage] = useState<AutoSwipeStage>(() =>
+      isAlreadyCompletedForSession ? 'completed' : 'idle'
+    );
     const [isPageVisible, setIsPageVisible] = useState(() =>
       typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true
     );
     const homeCardRef = useRef<HTMLDivElement | null>(null);
-    const hasAutoSwipedRef = useRef(false);
+    const prevUidRef = useRef<string | null>(currentUid);
+    const prevModeRef = useRef(mode);
     const swipeStartXRef = useRef<number | null>(null);
     const swipeDeltaXRef = useRef<number>(0);
 
     const effectiveCollapsed =
       variant === 'home' && !isDesktopViewport ? isCollapsed : false;
+
+    const markAutoSwipeCompleted = () => {
+      if (currentUid) {
+        completedHomeAutoSwipeUids.add(currentUid);
+      } else {
+        completedHomeAutoSwipeAnon = true;
+      }
+      setAutoSwipeStage('completed');
+    };
 
     useEffect(() => {
       if (typeof document === 'undefined') return;
@@ -103,43 +129,82 @@ export const ROIEngineStats = React.memo(
         document.removeEventListener('visibilitychange', handleVisibilityChange);
     }, []);
 
+    // Reset auto-swipe cycle only on logout/login user change
+    useEffect(() => {
+      if (variant !== 'home') return;
+      const prevUid = prevUidRef.current;
+      prevUidRef.current = currentUid;
+      if (prevUid === currentUid) return;
+
+      if (!currentUid) {
+        completedHomeAutoSwipeUids.clear();
+        completedHomeAutoSwipeAnon = false;
+        setCollapsedSlide(0);
+        setAutoSwipeStage('idle');
+      } else {
+        const done = completedHomeAutoSwipeUids.has(currentUid);
+        setCollapsedSlide(0);
+        setAutoSwipeStage(done ? 'completed' : 'idle');
+      }
+    }, [currentUid, variant]);
+
     // Always return to collapsed default on Slide 0 when switching between CGA Beta and CGA Lite
     useEffect(() => {
       if (variant !== 'home') return;
-      hasAutoSwipedRef.current = false;
+      if (prevModeRef.current === mode) return;
+      prevModeRef.current = mode;
       setIsCollapsed(true);
       setCollapsedSlide(0);
     }, [mode, variant]);
 
-    // Single 5-second auto-swipe from AI Bot/Live Trading (0) to Real-Time Earnings (1) on initial load/refresh
+    // One-time auto-swipe sequence on login / app refresh:
+    // 1) After 5s on AI Bot (0) -> swipe to Real-Time Earnings (1)
+    // 2) After 5s on Real-Time Earnings (1) -> swipe back to AI Bot (0) and stay permanently
     useEffect(() => {
       if (
         variant !== 'home' ||
         isDesktopViewport ||
         !effectiveCollapsed ||
         !isPageVisible ||
-        hasAutoSwipedRef.current ||
-        collapsedSlide !== 0
+        autoSwipeStage === 'completed'
       ) {
         return;
       }
-      const timeoutId = window.setTimeout(() => {
-        hasAutoSwipedRef.current = true;
-        setCollapsedSlide(1);
-      }, 5000);
-      return () => window.clearTimeout(timeoutId);
+
+      if (autoSwipeStage === 'idle' && collapsedSlide === 0) {
+        const toEarningsTimer = window.setTimeout(() => {
+          setAutoSwipeStage('showing_earnings');
+          setCollapsedSlide(1);
+        }, 5000);
+        return () => window.clearTimeout(toEarningsTimer);
+      }
+
+      if (autoSwipeStage === 'showing_earnings' && collapsedSlide === 1) {
+        const backToBotTimer = window.setTimeout(() => {
+          if (currentUid) {
+            completedHomeAutoSwipeUids.add(currentUid);
+          } else {
+            completedHomeAutoSwipeAnon = true;
+          }
+          setAutoSwipeStage('completed');
+          setCollapsedSlide(0);
+        }, 5000);
+        return () => window.clearTimeout(backToBotTimer);
+      }
     }, [
       variant,
       isDesktopViewport,
       effectiveCollapsed,
       isPageVisible,
+      autoSwipeStage,
       collapsedSlide,
-      mode,
+      currentUid,
     ]);
 
     const handleToggleCollapse = (e: React.MouseEvent | React.KeyboardEvent) => {
       e.stopPropagation();
       if (isDesktopViewport) return;
+      markAutoSwipeCompleted();
       setIsCollapsed((prev) => {
         const next = !prev;
         if (next) {
@@ -167,7 +232,7 @@ export const ROIEngineStats = React.memo(
       swipeDeltaXRef.current = 0;
 
       if (Math.abs(deltaX) > 36) {
-        hasAutoSwipedRef.current = true;
+        markAutoSwipeCompleted();
         setCollapsedSlide(deltaX < 0 ? 1 : 0);
       }
     };
@@ -1034,7 +1099,7 @@ export const ROIEngineStats = React.memo(
                     type="button"
                     aria-label="Show AI Bot and live trades"
                     onClick={() => {
-                      hasAutoSwipedRef.current = true;
+                      markAutoSwipeCompleted();
                       setCollapsedSlide(0);
                     }}
                     className={cn(
@@ -1050,7 +1115,7 @@ export const ROIEngineStats = React.memo(
                     type="button"
                     aria-label="Show earnings and cycle countdown"
                     onClick={() => {
-                      hasAutoSwipedRef.current = true;
+                      markAutoSwipeCompleted();
                       setCollapsedSlide(1);
                     }}
                     className={cn(

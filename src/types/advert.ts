@@ -556,7 +556,7 @@ export function normalizeImageConfig(raw: any, fallbackUrl = ''): AdvertImageCon
     raw?.sourceType === 'upload' || raw?.sourceType === 'url'
       ? raw.sourceType
       : url
-      ? url.includes('firebasestorage.googleapis.com')
+      ? url.includes('firebasestorage.googleapis.com') || isAdvertMediaUri(url)
         ? 'upload'
         : 'url'
       : 'none';
@@ -792,9 +792,24 @@ export function normalizeAdvertRecord(raw: any, indexFallback = 0): AdvertRecord
   return sanitizeFirestoreValue(normalized);
 }
 
+const VALID_ADVERT_MEDIA_URI_RE = /^advert-media:\/\/[a-zA-Z0-9_-]{3,128}$/;
+
+export function isAdvertMediaUri(url?: string | null): boolean {
+  return VALID_ADVERT_MEDIA_URI_RE.test(String(url || '').trim());
+}
+
+export function extractAdvertMediaAssetId(url?: string | null): string {
+  const trimmed = String(url || '').trim();
+  if (!VALID_ADVERT_MEDIA_URI_RE.test(trimmed)) return '';
+  return trimmed.slice('advert-media://'.length);
+}
+
 export function isInvalidEmbeddedAdvertUrl(url?: string): boolean {
   const val = String(url || '').trim().toLowerCase();
-  return Boolean(val && (val.startsWith('data:') || val.startsWith('advert-media://')));
+  if (!val) return false;
+  if (val.startsWith('data:')) return true;
+  if (val.startsWith('advert-media://') && !isAdvertMediaUri(url)) return true;
+  return false;
 }
 
 export function validateAdvertRecordForSave(
@@ -1113,7 +1128,11 @@ export function buildTargetedStatusUpdateList(
 export function extractStoragePathFromUrl(url?: string | null): string {
   const val = String(url || '').trim();
   if (!val) return '';
-  if (val.startsWith('adverts/')) {
+  const mediaId = extractAdvertMediaAssetId(val);
+  if (mediaId) {
+    return `advert_media/${mediaId}`;
+  }
+  if (val.startsWith('adverts/') || val.startsWith('advert_media/')) {
     return val;
   }
   if (val.includes('/o/')) {

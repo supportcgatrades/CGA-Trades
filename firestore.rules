@@ -322,6 +322,37 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidAdvertMediaAsset(data) {
+      return data.keys().hasAll([
+               'id', 'advertId', 'fileName', 'contentType', 'mimeType',
+               'fileSize', 'width', 'height', 'dataUrl', 'createdByUid',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'advertId', 'fileName', 'contentType', 'mimeType',
+               'fileSize', 'width', 'height', 'dataUrl', 'createdByUid',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) &&
+             isValidId(data.advertId) &&
+             data.fileName is string && data.fileName.size() >= 3 && data.fileName.size() <= 180 &&
+             data.contentType in ['image/jpeg', 'image/png', 'image/webp'] &&
+             data.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+             data.contentType == data.mimeType &&
+             data.fileSize is number && data.fileSize > 0 && data.fileSize <= 720000 &&
+             data.width is number && data.width > 0 && data.width <= 4096 &&
+             data.height is number && data.height > 0 && data.height <= 4096 &&
+             data.dataUrl is string &&
+             data.dataUrl.size() >= 24 &&
+             data.dataUrl.size() <= 960000 &&
+             data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+             data.createdByUid is string &&
+             data.createdByUid.size() >= 1 &&
+             data.createdByUid.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
     function isAdditiveUpdate(field, incoming_data, existing_data) {
       return incoming_data.get(field, 0) >= existing_data.get(field, 0);
     }
@@ -1189,6 +1220,27 @@ service cloud.firestore {
         (settingId == 'ui_config' && (canAdmin('cui_editor', 'edit') || canAdmin('cui_editor', 'manage'))) ||
         (settingId == 'market_holiday_overrides' && (canAdmin('cuser', 'manage') || canAdmin('csecurities', 'edit'))) ||
         (settingId == 'support_inactivity_config' && canAdmin('csupport_tickets', 'manage'));
+    }
+
+    match /advert_media/{assetId} {
+      allow get: if isSignedIn() && isValidId(assetId);
+      allow list: if isPrimaryCipher() || canAdmin('cadverts', 'view');
+      allow create: if (isPrimaryCipher() || canAdmin('cadverts', 'create') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'manage')) &&
+                    isValidId(assetId) &&
+                    isValidAdvertMediaAsset(incoming()) &&
+                    incoming().id == assetId &&
+                    incoming().createdByUid == request.auth.uid &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      allow update: if (isPrimaryCipher() || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'manage')) &&
+                    isValidId(assetId) &&
+                    isValidAdvertMediaAsset(incoming()) &&
+                    incoming().id == existing().id &&
+                    incoming().createdByUid == existing().createdByUid &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().updatedAt == request.time;
+      allow delete: if (isPrimaryCipher() || canAdmin('cadverts', 'delete') || canAdmin('cadverts', 'edit') || canAdmin('cadverts', 'manage')) &&
+                    isValidId(assetId);
     }
 
     match /market_holiday_audit_logs/{id} {

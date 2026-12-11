@@ -883,6 +883,26 @@
         "updatedAtMs": { "type": "number" }
       },
       "required": ["advertId", "uid", "lastDisplayedAtMs", "nextEligibleAtMs", "frequencyType", "intervalMs", "updatedAtMs"]
+    },
+    "AdvertMediaAsset": {
+      "title": "Advert Media Asset",
+      "description": "Optimized advert banner image payload persisted in Firestore for instant real-time admin-to-dashboard synchronization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "advertId": { "type": "string" },
+        "fileName": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "fileSize": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "dataUrl": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "advertId", "fileName", "contentType", "mimeType", "fileSize", "width", "height", "dataUrl", "createdByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1045,6 +1065,10 @@
     "/users/{uid}/advert_impressions/{advertId}": {
       "schema": "AdvertImpression",
       "description": "Per-user floating advertisement display timestamps and dismissal state."
+    },
+    "/advert_media/{assetId}": {
+      "schema": "AdvertMediaAsset",
+      "description": "Real-time advert banner image assets referenced by advert-media://{assetId}."
     }
   }
 }
