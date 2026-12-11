@@ -21,11 +21,14 @@ import {
   AdvertStyleTemplate,
   CAROUSEL_STANDARD_ASPECT_CSS,
   clampPositionCoords,
+  isAdvertMediaUri,
   isInvalidEmbeddedAdvertUrl,
   resolveCarouselImageConfig,
   resolveViewportImageConfig,
 } from '../types/advert';
 import {
+  getCachedAdvertMediaUrl,
+  markAdvertImageDecoded,
   preloadAdvertMediaUrls,
   useResolvedAdvertMediaUrl,
 } from '../services/advertMediaService';
@@ -254,6 +257,7 @@ export function AdvertImageFrame({
   }
 
   if (isResolving && !resolvedUrl) {
+    if (!showPlaceholderOnError) return null;
     return (
       <div
         style={style}
@@ -344,7 +348,10 @@ export function AdvertImageFrame({
         alt={alt}
         referrerPolicy="no-referrer"
         loading={eager ? 'eager' : 'lazy'}
+        decoding={eager ? 'sync' : 'async'}
+        fetchPriority={eager ? 'high' : 'auto'}
         draggable={false}
+        onLoad={() => markAdvertImageDecoded(resolvedUrl)}
         onError={() => setFailed(true)}
         style={imgStyle}
       />
@@ -726,18 +733,18 @@ function getCarouselSlideMotion(
       return {
         durationSec,
         variants: {
-          enter: { opacity: 0, scale: 0.92 },
-          center: { opacity: 1, scale: 1 },
-          exit: { opacity: 0, scale: 1.05 },
+          enter: { opacity: 0, scale: 0.96, zIndex: 2 },
+          center: { opacity: 1, scale: 1, zIndex: 2 },
+          exit: { opacity: 1, scale: 1.03, zIndex: 1 },
         },
       };
     case 'zoom-out':
       return {
         durationSec,
         variants: {
-          enter: { opacity: 0, scale: 1.08 },
-          center: { opacity: 1, scale: 1 },
-          exit: { opacity: 0, scale: 0.94 },
+          enter: { opacity: 0, scale: 1.04, zIndex: 2 },
+          center: { opacity: 1, scale: 1, zIndex: 2 },
+          exit: { opacity: 1, scale: 0.96, zIndex: 1 },
         },
       };
     case 'fade':
@@ -745,9 +752,9 @@ function getCarouselSlideMotion(
       return {
         durationSec,
         variants: {
-          enter: { opacity: 0 },
-          center: { opacity: 1 },
-          exit: { opacity: 0 },
+          enter: { opacity: 0, zIndex: 2 },
+          center: { opacity: 1, zIndex: 2 },
+          exit: { opacity: 1, zIndex: 1 },
         },
       };
   }
@@ -804,6 +811,16 @@ export function InAppCarouselBanner({
   }, [slides]);
 
   const count = slides.length;
+  const currentSlideRawUrl = String(slides[activeIndex]?.image?.url || '').trim();
+  const needsActiveMediaResolution =
+    !previewMode && count > 0 && isAdvertMediaUri(currentSlideRawUrl);
+  const { resolvedUrl: resolvedActiveSlideUrl } = useResolvedAdvertMediaUrl(
+    needsActiveMediaResolution ? currentSlideRawUrl : ''
+  );
+  const isWaitingColdSlideMedia =
+    needsActiveMediaResolution &&
+    !getCachedAdvertMediaUrl(currentSlideRawUrl) &&
+    !resolvedActiveSlideUrl;
 
   useEffect(() => {
     if (previewReplayTrigger === prevReplayTriggerRef.current) return;
@@ -835,7 +852,7 @@ export function InAppCarouselBanner({
     return () => window.clearInterval(timer);
   }, [shouldAutoSlide, advert.carousel.intervalMs, advert.carousel.direction, count, interactionSeq]);
 
-  if (count === 0 && !previewMode) {
+  if ((count === 0 && !previewMode) || isWaitingColdSlideMedia) {
     return null;
   }
 
@@ -887,23 +904,15 @@ export function InAppCarouselBanner({
     }
   };
 
-  // Identical responsive content-boundary container across mobile, tablet, desktop, and admin preview
-  const containerMaxClass = previewMode
-    ? 'w-full px-2 sm:px-3'
-    : 'w-full max-w-7xl mx-auto px-2 sm:px-4 lg:px-8';
+  // Full-bleed edge-to-edge width across mobile, tablet, desktop, and admin preview (no curves, no borders)
+  const containerMaxClass = 'w-full p-0 m-0';
 
   const activeSlideKey = currentSlide
     ? `${currentSlide.id || activeIndex}-${activeIndex}-${currentSlide.image?.url || ''}-${replayNonce}`
     : `empty-${replayNonce}`;
 
   return (
-    <div
-      className={cn(
-        'w-full overflow-hidden transition-colors',
-        previewMode ? 'py-1' : 'py-1 border-b',
-        isDark ? 'bg-[#06080c]/75 border-white/10' : 'bg-slate-50/90 border-slate-200/80'
-      )}
-    >
+    <div className="w-full overflow-hidden p-0 m-0">
       <div className={containerMaxClass}>
         <div
           role="region"
@@ -923,10 +932,8 @@ export function InAppCarouselBanner({
             aspectRatio: CAROUSEL_STANDARD_ASPECT_CSS,
           }}
           className={cn(
-            'relative w-full mx-auto overflow-hidden border select-none group rounded-xl',
-            isDark
-              ? 'bg-[#0c111b] border-white/10 shadow-sm'
-              : 'bg-white border-slate-200 shadow-sm',
+            'relative w-full overflow-hidden select-none group rounded-none border-0 shadow-none',
+            count === 0 && previewMode && (isDark ? 'bg-[#0c111b]' : 'bg-white'),
             !previewMode && slideLink && 'cursor-pointer'
           )}
         >

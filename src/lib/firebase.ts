@@ -252,6 +252,31 @@ export async function fetchUserDocRest(uid: string, idToken?: string, timeoutMs 
 }
 
 /**
+ * Stateless HTTP read of settings/adverts for fast cold-cache carousel hydration.
+ */
+export async function fetchPublishedAdvertsRest(idToken?: string, timeoutMs = 3500): Promise<any[] | null> {
+  if (!firebaseConfig.projectId) return null;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/settings/adverts${firebaseConfig.apiKey ? `?key=${encodeURIComponent(firebaseConfig.apiKey)}` : ''}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = {};
+    if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+    const res = await fetch(url, { headers, signal: controller.signal });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.fields) return null;
+    const parsed = fromFirestoreRestFields(data.fields);
+    return Array.isArray(parsed.adverts) ? parsed.adverts : [];
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Stateless HTTP upsert of a user profile document to Firestore REST API.
  * Creates via POST if absent, and falls back to field-masked PATCH when the document already exists (409).
  */

@@ -20,7 +20,12 @@ import {
   runTransaction,
   limit
 } from 'firebase/firestore';
-import { auth, db, fetchUserDocRest, upsertUserDocRest } from '../lib/firebase';
+import { auth, db, fetchPublishedAdvertsRest, fetchUserDocRest, upsertUserDocRest } from '../lib/firebase';
+import {
+  readCachedPublishedAdverts,
+  warmPublishedAdvertsMedia,
+  writeCachedPublishedAdverts,
+} from '../services/advertMediaService';
 import { getRoiByAmount, isWeekendROI } from '../lib/utils';
 import {
   ensureCanonicalPublicIdForProfile,
@@ -1449,6 +1454,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {}
     })();
+
+    // Synchronously warm cached adverts/images or fetch via stateless REST on cold cache
+    const cachedAdverts = readCachedPublishedAdverts();
+    if (cachedAdverts.length > 0) {
+      void warmPublishedAdvertsMedia(cachedAdverts);
+    } else {
+      void (async () => {
+        try {
+          const token = await currentCheckUser.getIdToken().catch(() => undefined);
+          const restAdverts = await fetchPublishedAdvertsRest(token, 3000);
+          if (restAdverts) {
+            writeCachedPublishedAdverts(restAdverts);
+            await warmPublishedAdvertsMedia(restAdverts);
+          }
+        } catch {}
+      })();
+    }
 
     try {
       // Clear existing subscription

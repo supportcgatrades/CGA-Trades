@@ -2818,7 +2818,10 @@ export default function AdvertManager({
                   backgroundColor: effectivePreviewDark ? 'rgba(6,8,12,0.92)' : '#ffffff',
                   borderColor: effectivePreviewDark ? 'rgba(255,255,255,0.1)' : '#e2e8f0',
                 }}
-                className="shrink-0 h-12 px-4 border-b flex items-center justify-between z-20"
+                className={cn(
+                  'shrink-0 h-12 px-4 flex items-center justify-between z-20',
+                  draft.format === 'carousel' ? 'border-b-0' : 'border-b'
+                )}
               >
                 <div className="flex items-center gap-2">
                   <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-[#009e42] to-emerald-400 flex items-center justify-center text-black font-black text-[10px]">

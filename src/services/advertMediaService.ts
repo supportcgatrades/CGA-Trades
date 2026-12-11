@@ -90,13 +90,192 @@ export interface ClassifiedStorageError {
 
 const resolvedAdvertMediaCache = new Map<string, string>();
 const inflightAdvertMediaFetches = new Map<string, Promise<string>>();
+const decodedAdvertImageUrls = new Set<string>();
+const inflightImageDecodes = new Map<string, Promise<boolean>>();
 let bucketAvailabilityCache: { bucket: string; available: boolean; checkedAtMs: number } | null = null;
+
+const PUBLISHED_ADVERTS_STORAGE_KEY = 'cga_published_adverts_cache_v1';
+const MEDIA_LRU_STORAGE_KEY = 'cga_adv_med_lru_v1';
+const MEDIA_ITEM_STORAGE_PREFIX = 'cga_adv_med_';
+const MAX_CACHED_MEDIA_ITEMS = 8;
+
+function readMediaLruList(): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(MEDIA_LRU_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string' && id.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMediaLruList(list: string[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(MEDIA_LRU_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage write restriction
+  }
+}
+
+function removeMediaFromLocalStorage(assetId: string): void {
+  if (!assetId) return;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(`${MEDIA_ITEM_STORAGE_PREFIX}${assetId}`);
+    const nextLru = readMediaLruList().filter((id) => id !== assetId);
+    writeMediaLruList(nextLru);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+function persistMediaToLocalStorage(assetId: string, dataUrl: string): void {
+  if (!assetId || !dataUrl) return;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const key = `${MEDIA_ITEM_STORAGE_PREFIX}${assetId}`;
+    let lru = readMediaLruList().filter((id) => id !== assetId);
+
+    while (lru.length >= MAX_CACHED_MEDIA_ITEMS) {
+      const evicted = lru.shift();
+      if (evicted) {
+        try {
+          window.localStorage.removeItem(`${MEDIA_ITEM_STORAGE_PREFIX}${evicted}`);
+        } catch {}
+      }
+    }
+
+    try {
+      window.localStorage.setItem(key, dataUrl);
+    } catch {
+      // Evict older cached images on QuotaExceededError and retry once
+      while (lru.length > 0) {
+        const evicted = lru.shift();
+        if (evicted) {
+          try {
+            window.localStorage.removeItem(`${MEDIA_ITEM_STORAGE_PREFIX}${evicted}`);
+          } catch {}
+        }
+      }
+      try {
+        window.localStorage.setItem(key, dataUrl);
+      } catch {
+        writeMediaLruList(lru);
+        return;
+      }
+    }
+
+    lru.push(assetId);
+    writeMediaLruList(lru);
+  } catch {
+    // Non-fatal cache miss
+  }
+}
+
+function hydrateAdvertMediaCacheFromStorage(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const lru = readMediaLruList();
+    for (const assetId of lru) {
+      const val = window.localStorage.getItem(`${MEDIA_ITEM_STORAGE_PREFIX}${assetId}`);
+      if (val && /^data:image\/(jpeg|png|webp);base64,/i.test(val)) {
+        resolvedAdvertMediaCache.set(`advert-media://${assetId}`, val);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+hydrateAdvertMediaCacheFromStorage();
+
+export function readCachedPublishedAdverts(): any[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(PUBLISHED_ADVERTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeCachedPublishedAdverts(adverts: any[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const clean = Array.isArray(adverts) ? adverts : [];
+    window.localStorage.setItem(PUBLISHED_ADVERTS_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
+}
+
+export function isAdvertImageDecoded(url?: string | null): boolean {
+  const key = String(url || '').trim();
+  return Boolean(key && decodedAdvertImageUrls.has(key));
+}
+
+export function markAdvertImageDecoded(url?: string | null): void {
+  const key = String(url || '').trim();
+  if (key) {
+    decodedAdvertImageUrls.add(key);
+  }
+}
+
+export function warmBrowserImageDecode(src?: string | null): Promise<boolean> {
+  const cleanSrc = String(src || '').trim();
+  if (!cleanSrc || typeof window === 'undefined') return Promise.resolve(false);
+  if (decodedAdvertImageUrls.has(cleanSrc)) return Promise.resolve(true);
+
+  const existing = inflightImageDecodes.get(cleanSrc);
+  if (existing) return existing;
+
+  const promise = new Promise<boolean>((resolve) => {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'sync';
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (ok) decodedAdvertImageUrls.add(cleanSrc);
+      inflightImageDecodes.delete(cleanSrc);
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => finish(false), 6000);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      if (typeof img.decode === 'function') {
+        img.decode().then(() => finish(true)).catch(() => finish(true));
+      } else {
+        finish(true);
+      }
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      finish(false);
+    };
+    img.src = cleanSrc;
+  });
+
+  inflightImageDecodes.set(cleanSrc, promise);
+  return promise;
+}
 
 export function primeAdvertMediaCache(mediaUri: string, dataUrl: string): void {
   const key = String(mediaUri || '').trim();
   const val = String(dataUrl || '').trim();
   if (key && val) {
     resolvedAdvertMediaCache.set(key, val);
+    const assetId = extractAdvertMediaAssetId(key);
+    if (assetId) {
+      persistMediaToLocalStorage(assetId, val);
+    }
+    void warmBrowserImageDecode(val);
   }
 }
 
@@ -136,6 +315,8 @@ export async function resolveAdvertMediaUrl(rawUrl?: string | null): Promise<str
       const dataUrl = String(snap.data()?.dataUrl || '').trim();
       if (dataUrl && /^data:image\/(jpeg|png|webp);base64,/i.test(dataUrl)) {
         resolvedAdvertMediaCache.set(trimmed, dataUrl);
+        persistMediaToLocalStorage(assetId, dataUrl);
+        void warmBrowserImageDecode(dataUrl);
         return dataUrl;
       }
       return '';
@@ -158,14 +339,38 @@ export async function preloadAdvertMediaUrls(
   urls: Array<string | undefined | null>
 ): Promise<void> {
   const unique = Array.from(
-    new Set(
-      (urls || [])
-        .map((u) => String(u || '').trim())
-        .filter((u) => isAdvertMediaUri(u) && !resolvedAdvertMediaCache.has(u))
-    )
+    new Set((urls || []).map((u) => String(u || '').trim()).filter(Boolean))
   );
   if (unique.length === 0) return;
-  await Promise.allSettled(unique.map((u) => resolveAdvertMediaUrl(u)));
+
+  await Promise.allSettled(
+    unique.map(async (u) => {
+      if (isAdvertMediaUri(u)) {
+        const resolved = await resolveAdvertMediaUrl(u);
+        if (resolved) {
+          await warmBrowserImageDecode(resolved);
+        }
+      } else if (/^https?:\/\//i.test(u)) {
+        await warmBrowserImageDecode(u);
+      }
+    })
+  );
+}
+
+export async function warmPublishedAdvertsMedia(adverts: any[]): Promise<void> {
+  if (!Array.isArray(adverts) || adverts.length === 0) return;
+  const urls: Array<string | undefined> = [];
+  for (const adv of adverts) {
+    if (!adv || typeof adv !== 'object') continue;
+    if (adv.status === 'paused' || adv.status === 'draft' || adv.active === false) continue;
+    urls.push(adv?.imageConfig?.url, adv?.imageUrl);
+    if (Array.isArray(adv?.slides)) {
+      for (const s of adv.slides) {
+        urls.push(s?.image?.url);
+      }
+    }
+  }
+  await preloadAdvertMediaUrls(urls);
 }
 
 export function useResolvedAdvertMediaUrl(rawUrl?: string | null): {
@@ -1132,6 +1337,7 @@ export async function deleteUnusedAdvertAsset(
     try {
       await deleteDoc(doc(db, 'advert_media', mediaAssetId));
       resolvedAdvertMediaCache.delete(`advert-media://${mediaAssetId}`);
+      removeMediaFromLocalStorage(mediaAssetId);
     } catch {
       // Non-fatal cleanup miss
     }

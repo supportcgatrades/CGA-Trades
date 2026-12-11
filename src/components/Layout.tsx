@@ -66,6 +66,11 @@ import ChatbotLauncher from './Chatbot/ChatbotLauncher';
 import { FloatingAdvertCard, InAppCarouselBanner } from './AdvertRenderer';
 import { AdvertRecord, normalizeAdvertRecord } from '../types/advert';
 import {
+  readCachedPublishedAdverts,
+  warmPublishedAdvertsMedia,
+  writeCachedPublishedAdverts,
+} from '../services/advertMediaService';
+import {
   AdvertImpressionRecord,
   isFloatingAdvertEligible,
   loadUserAdvertImpressions,
@@ -564,10 +569,9 @@ export default function Layout() {
     };
   }, [isIncompleteGoogleUser]);
 
-  // Global Adverts System Hooks
-  const [layoutAdverts, setLayoutAdverts] = useState<any[]>([]);
+  // Global Adverts System Hooks (hydrated synchronously from cache to prevent refresh delay)
+  const [layoutAdverts, setLayoutAdverts] = useState<any[]>(() => readCachedPublishedAdverts());
   const [activeLayoutAd, setActiveLayoutAd] = useState<AdvertRecord | null>(null);
-  const [activeCarouselAd, setActiveCarouselAd] = useState<AdvertRecord | null>(null);
   const [advertImpressions, setAdvertImpressions] = useState<Record<string, AdvertImpressionRecord>>({});
   const [impressionsLoaded, setImpressionsLoaded] = useState<boolean>(false);
   const activeLayoutAdIdRef = useRef<string | null>(null);
@@ -766,14 +770,17 @@ export default function Layout() {
     if (!user) {
       setLayoutAdverts([]);
       setActiveLayoutAd(null);
-      setActiveCarouselAd(null);
       return;
     }
     const unsubscribe = onSnapshot(doc(db, 'settings', 'adverts'), (snap) => {
       if (snap.exists() && Array.isArray(snap.data()?.adverts)) {
-        setLayoutAdverts(snap.data()!.adverts);
+        const nextAdverts = snap.data()!.adverts;
+        setLayoutAdverts(nextAdverts);
+        writeCachedPublishedAdverts(nextAdverts);
+        void warmPublishedAdvertsMedia(nextAdverts);
       } else {
         setLayoutAdverts([]);
+        writeCachedPublishedAdverts([]);
       }
     }, (err) => {
       console.warn("Global layout adverts block loading failed:", err);
@@ -821,17 +828,8 @@ export default function Layout() {
     });
   }, [advertActor.actorKey, closePopup]);
 
-  useEffect(() => {
-    if (layoutAdverts.length === 0) {
-      setActiveLayoutAd(null);
-      setActiveCarouselAd(null);
-      return;
-    }
-
-    const currentPath = location.pathname;
-    const now = Date.now();
-
-    const doesAdvertMatchScheduleAndPage = (ad: AdvertRecord) => {
+  const doesAdvertMatchScheduleAndPage = useCallback(
+    (ad: AdvertRecord, currentPath: string, now: number) => {
       if (ad.status !== 'published' || ad.active === false) return false;
 
       if (ad.scheduling?.startDate) {
@@ -852,27 +850,53 @@ export default function Layout() {
       if (targetingType === 'fund' && currentPath.startsWith('/fund')) return true;
       if (targetingType === 'custom' && ad.pageTargeting?.customPath === currentPath) return true;
       return false;
-    };
+    },
+    []
+  );
 
-    const normalizedList = layoutAdverts
-      .map((item, idx) => normalizeAdvertRecord(item, idx))
-      .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
+  const normalizedLayoutAdverts = useMemo(
+    () =>
+      layoutAdverts
+        .map((item, idx) => normalizeAdvertRecord(item, idx))
+        .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)),
+    [layoutAdverts]
+  );
 
-    // Carousel banners display whenever active/published & targeted (never gated by floating frequency or user dismiss)
-    const matchingCarousel = normalizedList.find(
-      (ad) => ad.format === 'carousel' && doesAdvertMatchScheduleAndPage(ad)
+  // Derive carousel synchronously on initial render from cached/live adverts (no useEffect delay)
+  const activeCarouselAd = useMemo(() => {
+    if (!user || normalizedLayoutAdverts.length === 0) return null;
+    const now = Date.now();
+    return (
+      normalizedLayoutAdverts.find(
+        (ad) => ad.format === 'carousel' && doesAdvertMatchScheduleAndPage(ad, location.pathname, now)
+      ) || null
     );
-    setActiveCarouselAd(matchingCarousel || null);
+  }, [user, normalizedLayoutAdverts, location.pathname, doesAdvertMatchScheduleAndPage]);
+
+  useEffect(() => {
+    if (activeCarouselAd) {
+      void warmPublishedAdvertsMedia([activeCarouselAd]);
+    }
+  }, [activeCarouselAd]);
+
+  useEffect(() => {
+    if (normalizedLayoutAdverts.length === 0) {
+      setActiveLayoutAd(null);
+      return;
+    }
 
     // Wait for authenticated Firestore impression history before evaluating timed floating popups
     if (!impressionsLoaded) {
       return;
     }
 
-    const matchingFloating = normalizedList.find(
+    const currentPath = location.pathname;
+    const now = Date.now();
+
+    const matchingFloating = normalizedLayoutAdverts.find(
       (ad) =>
         ad.format !== 'carousel' &&
-        doesAdvertMatchScheduleAndPage(ad) &&
+        doesAdvertMatchScheduleAndPage(ad, currentPath, now) &&
         isFloatingAdvertEligible(
           ad,
           advertActor.actorKey,
@@ -898,12 +922,13 @@ export default function Layout() {
       setActiveLayoutAd(null);
     }
   }, [
-    layoutAdverts,
+    normalizedLayoutAdverts,
     location.pathname,
     requestPopup,
     impressionsLoaded,
     advertActor.actorKey,
     advertImpressions,
+    doesAdvertMatchScheduleAndPage,
   ]);
 
   // Record floating advert render once the popup actually mounts (deduplicated against double renders)
@@ -1114,6 +1139,12 @@ export default function Layout() {
   }
 
   const isVerificationPage = location.pathname === '/profile' && isIncompleteGoogleUser;
+  const hasVisibleCarouselBanner = Boolean(
+    activeCarouselAd &&
+      !isDistractionFree &&
+      ((activeCarouselAd.slides || []).some((s) => Boolean(s?.image?.url?.trim())) ||
+        Boolean(activeCarouselAd.imageConfig?.url?.trim() || activeCarouselAd.imageUrl?.trim()))
+  );
 
   return (
     <div 
@@ -1132,10 +1163,18 @@ export default function Layout() {
     >
       {/* --- TOP NAVBAR --- */}
       <nav className={cn(
-        "sticky top-0 left-0 right-0 w-full z-[100] flex items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 backdrop-blur-2xl transition-all duration-500 border-b",
-        isDark 
-          ? "border-white/10 bg-black/90 text-white shadow-[0_8px_32px_rgba(0,0,0,0.4)]" 
-          : "border-slate-200 bg-white/95 text-slate-900 shadow-[0_8px_32px_rgba(0,0,0,0.05)]",
+        "sticky top-0 left-0 right-0 w-full z-[100] flex items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 backdrop-blur-2xl transition-all duration-500",
+        hasVisibleCarouselBanner
+          ? cn(
+              "border-b-0 shadow-none",
+              isDark ? "bg-black/90 text-white" : "bg-white/95 text-slate-900"
+            )
+          : cn(
+              "border-b",
+              isDark
+                ? "border-white/10 bg-black/90 text-white shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
+                : "border-slate-200 bg-white/95 text-slate-900 shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
+            ),
         isScrolled ? "h-14 py-2" : "h-14 lg:h-20",
         // Mobile visibility logic
         ((location.pathname === '/home' || (location.pathname === '/token' && !isMobile)) && !isDistractionFree) ? "flex" : "hidden lg:flex",
