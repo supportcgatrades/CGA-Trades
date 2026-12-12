@@ -172,7 +172,7 @@ const faqs: FAQItem[] = [
           </li>
           <li className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
-            <span>The dashboard support section</span>
+            <span>The dashboard live support chat</span>
           </li>
           <li className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
@@ -181,8 +181,8 @@ const faqs: FAQItem[] = [
         </ul>
         <p>
           For priority technical assistance, contact:{' '}
-          <a href="mailto:capitalgrowthalliance@support.com" className="text-primary font-black italic underline hover:text-primary/80 transition-colors">
-            capitalgrowthalliance@support.com
+          <a href="mailto:support.cgatrades@gmail.com" className="text-primary font-black italic underline hover:text-primary/80 transition-colors">
+            support.cgatrades@gmail.com
           </a>
         </p>
       </div>
@@ -195,7 +195,34 @@ const faqs: FAQItem[] = [
     plainAnswer: getPlainAnswer('regulation'),
     answer: (
       <p>
-        Yes, CGA Trades operates in compliance with applicable regulatory requirements and is duly registered with the USA, Canada, United Kingdom, Australia, United Arab Emirates, Spain, Kuwait regulatory authorities, alongside adherence to relevant industry standards and operational compliance frameworks.
+        Yes, CGA Trades operates in compliance with applicable regulatory frameworks across multiple international jurisdictions including the USA, Canada, United Kingdom, Australia, United Arab Emirates, Spain, Kuwait, and Nigeria (including CAC corporate registration alongside SEC Nigeria &amp; NAICOM oversight references), maintaining corporate governance, AML/KYC controls, and transparent compliance standards.
+      </p>
+    )
+  },
+  {
+    id: 'referral-milestones',
+    question: 'What is the difference between the 5% Referral Bonus and Referral Milestone Bonuses?',
+    icon: HelpCircle,
+    plainAnswer: getPlainAnswer('referral-milestones'),
+    answer: (
+      <div className="space-y-3">
+        <p>
+          The <span className="font-bold text-primary">5% Referral Commission</span> awards you 5% when an invited user registers with your link and activates their first investment.
+        </p>
+        <p>
+          Separately, <span className="font-bold">Tiered Referral Milestone Bonuses</span> unlock extra fixed rewards based on your cumulative active referrals: <span className="font-semibold">15 referrals ($20), 30 referrals ($45), 50 referrals ($90), 100 referrals ($240), 250 referrals ($500), and 500 referrals ($1,500)</span>.
+        </p>
+      </div>
+    )
+  },
+  {
+    id: 'cga-points-vs-token',
+    question: 'What is the difference between CGA Points and CGA Token (TWN)?',
+    icon: Zap,
+    plainAnswer: getPlainAnswer('cga-points-vs-token'),
+    answer: (
+      <p>
+        <span className="font-bold">CGA Points (PTS)</span> are loyalty points earned from Daily Check-In on the platform, convertible on the Rewards or Daily Points portal and aligned with future token conversion incentives. <span className="font-bold">CGA Token (TWN)</span> is the platform&apos;s digital utility token (1,000,000,000 total supply on the ZWA-20 HyperLink protocol) available for trading, staking, and cloud mining.
       </p>
     )
   }

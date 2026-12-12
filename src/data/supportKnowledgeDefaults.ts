@@ -3,13 +3,16 @@ import {
   CGA_TOKEN_AUTHORITATIVE,
   FAQ_ITEMS_AUTHORITATIVE,
   MINING_AUTHORITATIVE,
+  NIGERIA_COMPLIANCE_AUTHORITATIVE,
+  OFFICIAL_BUSINESS_OVERVIEW,
   PARTNERS_AUTHORITATIVE,
   PARTNERS_ROUTING_STATEMENT,
+  REFERRAL_MILESTONE_BONUSES,
   RETIREMENT_401K_AUTHORITATIVE,
   TRANSFERS_AUTHORITATIVE,
 } from './authoritativeAppContent';
 
-export const AUTHORITATIVE_KB_VERSION = '2026.12.09.1';
+export const AUTHORITATIVE_KB_VERSION = '2026.12.12.2';
 
 export const SUPPORT_KB_CATEGORIES = [
   'General Information',
@@ -244,7 +247,10 @@ export const DEFAULT_WELCOME_QUESTIONS: Array<{
 ];
 
 export const UNMATCHED_FALLBACK_MESSAGE =
-  "Thank you for contacting CGA Trades. I couldn't find a verified answer to your question. You can choose a related topic below or request a live customer support agent for further assistance.";
+  "I'm sorry, I don't clearly understand what you mean, and that question isn't within my verified CGA Trades knowledge base yet. Please write your message a bit more clearly, or tap **Talk to Live Support** below so I can connect you to a live customer support agent.";
+
+export const ASSIGNED_UNMATCHED_FALLBACK_MESSAGE =
+  "I'm sorry, I don't clearly understand what you mean — that specific question is not in our verified database or within the scope of my virtual assistant knowledge. Your live customer support agent is already connected in this chat to assist you directly. In the meantime, please clarify your message or explore all Frequently Asked Questions below:";
 
 export interface DefaultSeedEntryInput {
   id: string;
@@ -276,6 +282,7 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       `${FAQ_ITEMS_AUTHORITATIVE[0].answerPlain}\n\n` +
+      `• **Official Platform & Slogan:** ${OFFICIAL_BUSINESS_OVERVIEW.website} — *"${OFFICIAL_BUSINESS_OVERVIEW.slogan}"* with **${OFFICIAL_BUSINESS_OVERVIEW.oversightLabel}**.\n` +
       'Getting started inside your account:\n' +
       '1. **Register & Verify:** Sign up using Email or Google and confirm your country of residence.\n' +
       '2. **Deposit into Funding Balance:** Fund your account via Crypto (**USDT TRC20** or **BTC Native**) or regional Bank Transfer (**OPay** in Nigeria, or Bank Details Request internationally).\n' +
@@ -291,18 +298,16 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'managed assets',
     ],
     followUpEntryIds: [
-      'kb_about_cga_trades',
-      'kb_how_to_invest',
       'kb_how_to_deposit',
-      'kb_investment_plans',
+      'kb_how_to_invest',
+      'kb_ai_marketplace',
       'kb_how_to_withdraw',
-      'kb_wallet_balances_overview',
+      'kb_investment_plans',
     ],
     followUpQuestions: [
-      'What is CGA Trades?',
-      'How do I invest?',
       'How do I deposit?',
-      'What are the available investment plans?',
+      'How do I invest on CGA Trades?',
+      'What is the AI Marketplace and how do AI bots work?',
       'How do I withdraw my funds?',
     ],
     isActive: true,
@@ -347,16 +352,17 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'start investing',
     ],
     followUpEntryIds: [
+      'kb_how_to_deposit',
       'kb_how_to_invest',
+      'kb_ai_marketplace',
+      'kb_how_to_withdraw',
       'kb_investment_plans',
-      'kb_investment_limits',
-      'kb_investment_calculator_roi',
     ],
     followUpQuestions: [
-      'What are the available investment plans?',
-      'What are the investment plan limits?',
-      'How much can I earn daily and weekly?',
-      'How does compounding and auto-compound work?',
+      'How do I deposit?',
+      'How do I invest on CGA Trades?',
+      'What is the AI Marketplace and how do AI bots work?',
+      'How do I withdraw my funds?',
     ],
     isActive: true,
     publicationStatus: 'published',
@@ -382,13 +388,13 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'What is CGA vision and mission?',
     ],
     answer:
-      `${ABOUT_CGA_AUTHORITATIVE.heroLead}\n\n` +
+      `${ABOUT_CGA_AUTHORITATIVE.heroLead} Official website: **${OFFICIAL_BUSINESS_OVERVIEW.website}** • Brand Slogan: **"${OFFICIAL_BUSINESS_OVERVIEW.slogan}"**\n\n` +
       `${ABOUT_CGA_AUTHORITATIVE.heroSub}\n\n` +
       `• **Founder & Vision (${ABOUT_CGA_AUTHORITATIVE.founder}):** Anthony Willis founded CGA Trades with a clear and ambitious vision: ${ABOUT_CGA_AUTHORITATIVE.visionQuote} ${ABOUT_CGA_AUTHORITATIVE.visionDetail}\n` +
       `• **Our Investment Philosophy — ${ABOUT_CGA_AUTHORITATIVE.philosophyTagline}:** Built on four pillars: **Sustainable performance** (Long-term growth focus), **Strategic diversification** (Multi-market presence), **Long-term value creation** (Wealth accumulation), and **Responsible capital management** (Risk control first).\n` +
-      `• **The Early Foundation:** ${ABOUT_CGA_AUTHORITATIVE.earlyFoundation[0]} ${ABOUT_CGA_AUTHORITATIVE.earlyFoundation[1]}\n` +
+      `• **Operating Model & Execution:** Active individual client accounts paired with institutional-grade execution routed via No-Dealing Desk (NDD) Straight Through Processing (STP) liquidity partners, backed by **${OFFICIAL_BUSINESS_OVERVIEW.oversightLabel}**.\n` +
       `• **Markets We Operate In:** ${ABOUT_CGA_AUTHORITATIVE.marketsSummary} (${ABOUT_CGA_AUTHORITATIVE.marketTags.join(', ')}).\n` +
-      `• **Security & Execution:** ${ABOUT_CGA_AUTHORITATIVE.securitySummary} (${ABOUT_CGA_AUTHORITATIVE.securityPillars.join(', ')}) alongside ${ABOUT_CGA_AUTHORITATIVE.executionPillars.join(', ').toLowerCase()}.\n` +
+      `• **Security & Protection:** ${ABOUT_CGA_AUTHORITATIVE.securitySummary} (**${OFFICIAL_BUSINESS_OVERVIEW.securityProtocol}**, AES-256 & SSL encryption, 2FA/PIN, multi-signature cold storage, Portfolio Monitoring).\n` +
       `• **Our Mission:** "${ABOUT_CGA_AUTHORITATIVE.missionStatement}" ${ABOUT_CGA_AUTHORITATIVE.missionDetail}`,
     category: 'About CGA Trades',
     keywords: [
@@ -406,10 +412,11 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'you invest we manage you earn',
     ],
     followUpEntryIds: [
-      'kb_what_is_cga_trades',
-      'kb_faq_regulation',
-      'kb_partners',
+      'kb_how_to_deposit',
+      'kb_how_to_invest',
       'kb_investment_plans',
+      'kb_ai_marketplace',
+      'kb_how_to_withdraw',
     ],
     isActive: true,
     publicationStatus: 'published',
@@ -433,11 +440,12 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       'Here are the core benefits offered on CGA Trades:\n\n' +
-      '• **5% Referral Bonus:** Earn **5%** when someone registers using your referral link/code and activates their investment.\n' +
+      '• **5% Referral Commission:** Earn **5%** when someone registers using your referral link/code and activates their investment.\n' +
+      '• **Tiered Referral Milestone Bonuses:** Separate fixed rewards as your active referrals reach **15 ($20)**, **30 ($45)**, **50 ($90)**, **100 ($240)**, **250 ($500)**, and **500 ($1,500)**.\n' +
       '• **$10 Welcome Bonus:** Receive a **$10 Welcome Bonus** upon registration and account verification.\n' +
       '• **2% Investment Activation Bonus:** Claim a **2% bonus** on eligible investment activations.\n' +
       '• **300% Investment Bonus:** Eligible approved investments receive the **300% investment multiplier**.\n' +
-      '• **Daily CGA Token Check-In / CGA Points:** Earn daily check-in **CGA Points**, which are intended to be converted into **CGA Tokens** in the future upon token launch.',
+      '• **Daily Check-In CGA Points (`PTS`) & CGA Token (`TWN`):** Earn daily check-in **CGA Points** (distinct from `TWN` tokens) that can be converted on `/rewards` or `/daily-points`.',
     category: 'Benefits of CGA Trades',
     keywords: [
       'benefits',
@@ -453,10 +461,11 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'cga points',
     ],
     followUpEntryIds: [
-      'kb_referral_benefits',
-      'kb_rewards_system',
+      'kb_how_to_deposit',
+      'kb_how_to_invest',
+      'kb_ai_marketplace',
+      'kb_how_to_withdraw',
       'kb_investment_plans',
-      'kb_getting_started',
     ],
     isActive: true,
     publicationStatus: 'published',
@@ -485,9 +494,9 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     keywords: ['register', 'registration', 'sign up', 'signup', 'create account', 'open account'],
     followUpEntryIds: [
       'kb_account_verification',
-      'kb_getting_started',
       'kb_how_to_deposit',
-      'kb_security_protection',
+      'kb_how_to_invest',
+      'kb_ai_marketplace',
     ],
     isActive: true,
     publicationStatus: 'published',
@@ -514,10 +523,10 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     category: 'Account verification',
     keywords: ['verify', 'verification', 'kyc', 'email verification', 'google profile', 'confirm email'],
     followUpEntryIds: [
-      'kb_security_protection',
       'kb_how_to_deposit',
       'kb_how_to_invest',
-      'kb_rewards_system',
+      'kb_ai_marketplace',
+      'kb_how_to_withdraw',
     ],
     isActive: true,
     publicationStatus: 'published',
@@ -538,10 +547,10 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     ],
     answer:
       'CGA Trades offers three 24-hour investment plans:\n\n' +
-      '• **Regular Plan:** `$100–$90,000` (Base ROI **2.0% daily Weekday** / **1.0% Weekend**; `$10` minimum for Nigeria accounts on CGA Lite)\n' +
-      '• **Premium Plan:** `$100,000–$900,000` (Base ROI **2.5% daily Weekday** / **1.5% Weekend**)\n' +
-      '• **Elite Plan:** `$1,000,000–$50,000,000` (Base ROI **3.0% daily Weekday** / **1.5% Weekend**)\n\n' +
-      'Each plan runs on a **24-hour harvest cycle**. Select **Invest** on your dashboard to choose a plan and enter your investment amount.',
+      '• **Regular Plan:** `$100–$90,000` (Configured cycle ROI **2.0% daily Weekday** / **1.0% Weekend**; `$10` minimum for Nigeria accounts on CGA Lite)\n' +
+      '• **Premium Plan:** `$100,000–$900,000` (Configured cycle ROI **2.5% daily Weekday** / **1.5% Weekend**)\n' +
+      '• **Elite Plan:** `$1,000,000–$50,000,000` (Configured cycle ROI **3.0% daily Weekday** / **1.5% Weekend**)\n\n' +
+      'Each plan runs on a **24-hour harvest cycle**. *Note: Configured rates reflect plan structure targets subject to market performance and active AI bot settings; CGA Trades does not guarantee fixed profits.*',
     category: 'Investment plans',
     keywords: ['investment plans', 'plans', 'regular plan', 'premium plan', 'elite plan', 'roi', 'daily roi', 'limits and returns', 'tiers', 'packages'],
     followUpEntryIds: [
@@ -1250,20 +1259,65 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'Referral bonus',
       'How much is the referral bonus?',
       'What bonuses are available?',
+      'What are the Referral Milestone Bonuses?',
+      'What is the difference between the 5% Referral Bonus and Referral Milestone Bonuses?',
     ],
     answer:
-      'Verified CGA referral & investment bonuses:\n\n' +
-      '• **5% Referral Commission:** Earn **5%** of your referred partner’s **first activated investment amount**, claimable from **Referrals (`/referrals`)** or **Rewards (`/rewards`)**.\n' +
-      '• **300% (3x) Investment Multiplier:** Approved investment plans scale to 3x earning assets (`amount × 3`).\n' +
+      'Verified CGA referral & investment bonuses (note that the 5% commission and milestone bonuses are two separate programs):\n\n' +
+      '• **5% Referral Commission (Per-Partner):** Earn **5%** of your referred partner’s **first activated investment amount**, claimable from **Referrals (`/referrals`)** or **Rewards (`/rewards`)**.\n' +
+      '• **Tiered Referral Milestone Bonuses (Separate Fixed Threshold Rewards):**\n' +
+      REFERRAL_MILESTONE_BONUSES.map(
+        (m) => `  – **${m.referrals} active referrals** → **$${m.bonusUsd.toLocaleString()}** bonus`
+      ).join('\n') +
+      '\n• **300% (3x) Investment Multiplier:** Eligible approved investment plans scale to 3x earning assets (`amount × 3`).\n' +
       '• **2.00% Cashback Bonus & $10 Welcome Bonus:** Instant 2% reward claim on investment activation plus $10 signup bonus covering your initial AI bot activation fee.',
     category: 'Referral benefits',
-    keywords: ['referral benefits', 'referral bonus', '5%', 'bonuses', '300%', 'commission'],
-    followUpEntryIds: ['kb_referral_programme', 'kb_rewards_system', 'kb_investment_calculator_roi'],
+    keywords: [
+      'referral benefits',
+      'referral bonus',
+      '5%',
+      'bonuses',
+      '300%',
+      'commission',
+      'milestone',
+      'milestones',
+      '15 referrals',
+      '30 referrals',
+      '50 referrals',
+      '100 referrals',
+      '250 referrals',
+      '500 referrals',
+    ],
+    followUpEntryIds: ['kb_referral_programme', 'kb_rewards_system', 'kb_cga_points_vs_token', 'kb_investment_calculator_roi'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 25,
+  },
+  {
+    id: 'kb_cga_points_vs_token',
+    title: 'What is the difference between CGA Points and CGA Token (TWN)?',
+    alternativeQuestions: [
+      'Difference between CGA Points and CGA Token',
+      'What are CGA Points?',
+      'How do Daily Check-In points convert?',
+      'Are CGA Points the same as TWN tokens?',
+    ],
+    answer:
+      `${FAQ_ITEMS_AUTHORITATIVE[11].answerPlain}\n\n` +
+      '• **CGA Points (`PTS`):** Earned via Daily Check-In (`+1 PTS` per 24 hours). Redeemable on `/rewards` at `$0.10/PTS` (min `$10.00` reward balance) or convertible on `/daily-points` at `1 PTS = 10 TWN` (minimum `10 PTS`), supporting future ecosystem token launch conversions.\n' +
+      '• **CGA Token (`TWN`):** Platform utility token (**1,000,000,000 total supply**, `ZWA-20 HyperLink` protocol, reference price `$0.00446 USD`) managed on `/token` and earned via Cloud Mining on `/mining`.',
+    category: 'CGA Token',
+    keywords: ['cga points', 'pts', 'daily check-in', 'difference', 'twn', 'cga token', 'convert points'],
+    followUpEntryIds: ['kb_cga_token_twn', 'kb_rewards_system', 'kb_mining_portal'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 25.5,
   },
   {
     id: 'kb_cga_token_twn',
@@ -1469,22 +1523,89 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'How do I change or reset my password?',
       'How is my CGA account protected?',
       'Is my investment secure with CGA?',
+      'What security infrastructure and encryption does CGA Trades use?',
     ],
     answer:
       `${FAQ_ITEMS_AUTHORITATIVE[4].answerPlain}\n\n` +
-      'Manage your account protection in **Settings (`/settings`)** and **Security (`/settings/security`)**:\n' +
-      '• **Transaction / Transfer PIN:** Set or update your **Transaction PIN** on `/settings` — required for withdrawals, internal P2P transfers, and reward settlements.\n' +
-      '• **Password & Device Security:** Trigger a Password Reset Email anytime, authorize unrecognized logins, and manage active sessions.\n' +
+      `• **Endpoint & Encryption Standards:** Protected by **\`${OFFICIAL_BUSINESS_OVERVIEW.securityProtocol}\`**, **AES-256**, and bank-grade SSL encryption across all requests.\n` +
+      `• **Asset & Account Safeguards:** Multi-signature cold storage, Two-Factor Authentication (**2FA**), **Transaction / Transfer PIN** on \`/settings\`, **Portfolio Monitoring**, and **${OFFICIAL_BUSINESS_OVERVIEW.oversightLabel}**.\n` +
+      '• **Password & Device Security:** Trigger a Password Reset Email anytime, authorize unrecognized logins, and manage active sessions in `/settings/security`.\n' +
       'Remember: CGA Trades staff and this assistant will **never** request your password, PIN, OTP, or wallet recovery phrase.',
     category: 'Security',
-    keywords: ['security', 'secure', 'transaction pin', 'transfer pin', 'pin', 'password', '2fa', 'two factor', 'reset password', 'cold storage', 'ssl'],
-    followUpEntryIds: ['kb_account_verification', 'kb_internal_transfers', 'kb_how_to_withdraw', 'kb_request_live_agent'],
+    keywords: [
+      'security',
+      'secure',
+      'transaction pin',
+      'transfer pin',
+      'pin',
+      'password',
+      '2fa',
+      'two factor',
+      'reset password',
+      'cold storage',
+      'ssl',
+      'aes-256',
+      'aes256',
+      'cga_secured_endpoint_1024',
+      'endpoint',
+      '1024',
+      'human oversight',
+      'unmonitored',
+      'portfolio monitoring',
+    ],
+    followUpEntryIds: ['kb_human_oversight_monitoring', 'kb_account_verification', 'kb_internal_transfers', 'kb_how_to_withdraw'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
     authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 31,
+  },
+  {
+    id: 'kb_human_oversight_monitoring',
+    title: 'How do 24/7 Human Oversight and Portfolio Monitoring work?',
+    alternativeQuestions: [
+      'What is 24/7 human oversight?',
+      'Does CGA have unmonitored trading?',
+      'How does portfolio monitoring work?',
+      'What is 0.0% unmonitored trading?',
+    ],
+    answer:
+      `CGA Trades operates on a continuous risk-supervision model:\n\n` +
+      `• **${OFFICIAL_BUSINESS_OVERVIEW.oversightLabel}:** Automated AI trading algorithms never execute blindly in isolation — dedicated trading and risk analysts supervise market exposure continuously across all 24-hour trading sessions.\n` +
+      `• **Real-Time Portfolio Monitoring:** Every active plan node, ROI cycle, collateral reserve, and security event is tracked live inside your Dashboard (\`/dashboard\`) and monitored internally against volatility spikes.`,
+    category: 'Security',
+    keywords: ['human oversight', 'oversight', 'unmonitored', '0.0%', 'portfolio monitoring', 'monitoring', 'risk control'],
+    followUpEntryIds: ['kb_how_to_deposit', 'kb_how_to_invest', 'kb_ai_marketplace', 'kb_how_to_withdraw'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 31.2,
+  },
+  {
+    id: 'kb_profit_guarantee_risk_disclosure',
+    title: 'Are profits or daily returns guaranteed on CGA Trades?',
+    alternativeQuestions: [
+      'Are profits guaranteed?',
+      'Does CGA guarantee profits?',
+      'Is return guaranteed?',
+      'What are the investment risks?',
+    ],
+    answer:
+      `**No — financial market investments do not carry guaranteed profits.**\n\n` +
+      `• **Configured Cycle Rates vs. Risk:** ${OFFICIAL_BUSINESS_OVERVIEW.riskDisclosure}\n` +
+      `• **Risk Mitigation:** CGA Trades applies diversification across Forex, Crypto, Commodities, and Stocks alongside NDD/STP routing, internal reserve protocols, and **${OFFICIAL_BUSINESS_OVERVIEW.oversightLabel}**, while always being transparent about market risk.`,
+    category: 'Investment enquiries',
+    keywords: ['guarantee', 'guaranteed', 'guaranteed profit', 'risk', 'risks', 'lose money', 'fixed return'],
+    followUpEntryIds: ['kb_investment_plans', 'kb_how_to_invest', 'kb_ai_marketplace', 'kb_how_to_withdraw'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 31.4,
   },
   {
     id: 'kb_account_management',
@@ -1542,9 +1663,10 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'Tell me about CGA partners',
       'Does CGA Trades operate with NDD or STP liquidity?',
       'Does CGA use NDD or STP routing?',
+      'Is OPay a partner of CGA Trades?',
     ],
     answer:
-      'CGA Trades collaborates with these **10 official financial, brokerage, exchange, and charting partners** listed on **Partners (`/partners`)**:\n\n' +
+      `CGA Trades collaborates with these **${PARTNERS_AUTHORITATIVE.length} official financial, brokerage, fintech payment, exchange, and charting partners** listed on **Partners (\`/partners\`)**:\n\n` +
       PARTNERS_AUTHORITATIVE.map(
         (p, idx) =>
           `${idx + 1}. **${p.name}** (*${p.category}*, Est. ${p.established} • Partner since ${p.partneredSince}) — ${p.highlights.join('; ')}.`
@@ -1565,13 +1687,14 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
       'okx',
       'ic markets',
       'octafx',
+      'opay',
       'ndd',
       'stp',
       'liquidity',
       'no-dealing desk',
       'straight through processing',
     ],
-    followUpEntryIds: ['kb_about_cga_trades', 'kb_what_is_cga_trades', 'kb_investment_plans'],
+    followUpEntryIds: ['kb_how_to_deposit', 'kb_how_to_invest', 'kb_ai_marketplace', 'kb_how_to_withdraw'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
@@ -1583,21 +1706,52 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
     id: 'kb_faq_regulation',
     title: 'Is CGA Trades regulated in my country?',
     alternativeQuestions: [
+      'Is CGA Trades regulated in my country or region?',
       'Is CGA Trades regulated?',
       'Is CGA Trades registered or regulated?',
       'Where is CGA Trades registered?',
       'CGA regulation and compliance',
+      'Corporate regulatory compliance and investor protection',
     ],
-    answer: FAQ_ITEMS_AUTHORITATIVE[9].answerPlain,
+    answer:
+      `${FAQ_ITEMS_AUTHORITATIVE[9].answerPlain}\n\n` +
+      `• **Global Corporate Compliance & Investor Assurance (\`/regulatory-compliance\`):** Maintained across the USA, UK, UAE, Canada, Australia, Singapore, Switzerland, Spain, Italy, Portugal, Kuwait, and Nigeria.\n` +
+      `• **Nigeria Oversight & Distinction:** ${NIGERIA_COMPLIANCE_AUTHORITATIVE.cacSummary} Alongside oversight frameworks from **SEC Nigeria** and **NAICOM**.`,
     category: 'Frequently asked questions',
-    keywords: ['regulated', 'regulation', 'registered', 'compliance', 'usa', 'canada', 'uk', 'australia', 'uae', 'spain', 'kuwait'],
-    followUpEntryIds: ['kb_about_cga_trades', 'kb_security_protection', 'kb_partners'],
+    keywords: ['regulated', 'regulation', 'registered', 'compliance', 'region', 'usa', 'canada', 'uk', 'australia', 'uae', 'spain', 'kuwait', 'nigeria', 'investor protection', 'corporate assurance'],
+    followUpEntryIds: ['kb_how_to_deposit', 'kb_how_to_invest', 'kb_ai_marketplace', 'kb_how_to_withdraw', 'kb_investment_plans'],
     isActive: true,
     publicationStatus: 'published',
     triggersLiveSupport: false,
     dynamicContextType: 'none',
     authoritativeVersion: AUTHORITATIVE_KB_VERSION,
     sortOrder: 34.5,
+  },
+  {
+    id: 'kb_nigeria_compliance_cac_sec_naicom',
+    title: 'How are CAC, SEC Nigeria, and NAICOM covered in CGA Trades compliance?',
+    alternativeQuestions: [
+      'Is CGA registered with CAC in Nigeria?',
+      'What does CAC registration mean for CGA Trades?',
+      'How do SEC Nigeria and NAICOM apply to CGA Trades?',
+      'Tell me about independent verification and corporate assurance',
+    ],
+    answer:
+      `**Corporate Regulatory Compliance, Investor Protection & Institutional Assurance (Nigeria & Global — \`/regulatory-compliance\`):**\n\n` +
+      `• **CAC (Corporate Affairs Commission):** ${NIGERIA_COMPLIANCE_AUTHORITATIVE.cacSummary}\n` +
+      `• **SEC Nigeria:** ${NIGERIA_COMPLIANCE_AUTHORITATIVE.secNigeriaSummary}\n` +
+      `• **NAICOM:** ${NIGERIA_COMPLIANCE_AUTHORITATIVE.naicomSummary}\n` +
+      `• **Customer & Investor Protection:** ${NIGERIA_COMPLIANCE_AUTHORITATIVE.investorProtection}\n` +
+      `• **Independent Verification & Corporate Assurance:** ${NIGERIA_COMPLIANCE_AUTHORITATIVE.independentVerification} ${NIGERIA_COMPLIANCE_AUTHORITATIVE.corporateAssurance}`,
+    category: 'Frequently asked questions',
+    keywords: ['cac', 'sec nigeria', 'naicom', 'corporate affairs commission', 'national insurance commission', 'independent verification', 'corporate assurance', 'investor protection', 'registration vs license'],
+    followUpEntryIds: ['kb_how_to_deposit', 'kb_how_to_invest', 'kb_ai_marketplace', 'kb_how_to_withdraw'],
+    isActive: true,
+    publicationStatus: 'published',
+    triggersLiveSupport: false,
+    dynamicContextType: 'none',
+    authoritativeVersion: AUTHORITATIVE_KB_VERSION,
+    sortOrder: 34.7,
   },
   {
     id: 'kb_contacting_support',
@@ -1674,12 +1828,20 @@ export const DEFAULT_SUPPORT_KB_ENTRIES: DefaultSeedEntryInput[] = [
   },
 ];
 
+export const AUTHORITATIVE_ALL_FAQ_QUESTIONS: string[] = DEFAULT_SUPPORT_KB_ENTRIES.filter(
+  (e) => e.isActive && !e.triggersLiveSupport
+).map((e) => e.title);
+
 const NEWLY_ADDED_AUTHORITATIVE_IDS = new Set([
   'kb_401k_retirement',
   'kb_user_transfer',
   'kb_multiple_investment_plans',
   'kb_forgot_activate_investment',
   'kb_faq_regulation',
+  'kb_cga_points_vs_token',
+  'kb_human_oversight_monitoring',
+  'kb_profit_guarantee_risk_disclosure',
+  'kb_nigeria_compliance_cac_sec_naicom',
 ]);
 
 function isEntryPubliclyActive(entry: Partial<SupportKnowledgeEntry> | null | undefined): boolean {
@@ -1733,8 +1895,8 @@ export function reconcileKnowledgeBaseEntries(
         answer: authoritativeDef.answer,
         category: authoritativeDef.category,
         keywords: authoritativeDef.keywords,
-        followUpEntryIds: authoritativeDef.followUpEntryIds || fsDoc.followUpEntryIds,
-        followUpQuestions: authoritativeDef.followUpQuestions || fsDoc.followUpQuestions,
+        followUpEntryIds: authoritativeDef.followUpEntryIds ?? fsDoc.followUpEntryIds,
+        followUpQuestions: authoritativeDef.followUpQuestions ?? [],
         triggersLiveSupport: Boolean(authoritativeDef.triggersLiveSupport),
         dynamicContextType: authoritativeDef.dynamicContextType || 'none',
         sortOrder: authoritativeDef.sortOrder,

@@ -24,6 +24,7 @@ import { useMode } from './ModeContext';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { buildSafeUserContext } from '../data/cgaKnowledgeBase';
 import {
+  ASSIGNED_UNMATCHED_FALLBACK_MESSAGE,
   DEFAULT_SUPPORT_AGENT_PROFILES,
   DEFAULT_SUPPORT_KB_ENTRIES,
   DEFAULT_WELCOME_QUESTIONS,
@@ -1341,7 +1342,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
 
   // Rule-based deterministic Firestore knowledge base lookup with multi-turn context (NO external AI / Gemini)
   const resolveAutomatedSupportReply = useCallback(
-    async (userText: string, sessionKey?: string) => {
+    async (userText: string, sessionKey?: string, isAssignedAgent = false) => {
       const browserTimeZone =
         typeof Intl !== 'undefined'
           ? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -1396,6 +1397,28 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       const memKey = sessionKey || activeTicket?.id || guestSessionIdRef.current;
       const fallbackMemCtx = lastMatchedContextRef.current[memKey];
 
+      const answeredEntryIds = Array.from(
+        new Set([
+          ...historyMsgs
+            .filter((m) => m.senderType === 'ai' && m.metadata?.kbEntryId)
+            .map((m) => String(m.metadata!.kbEntryId)),
+          ...(fallbackMemCtx?.answeredEntryIds || []),
+        ])
+      ).filter(Boolean);
+
+      const askedAndAnsweredQuestions = Array.from(
+        new Set([
+          ...historyMsgs
+            .filter((m) => m.senderType === 'user' && m.text)
+            .map((m) => m.text.trim()),
+          ...historyMsgs
+            .filter((m) => m.senderType === 'ai' && m.metadata?.matchedTitle)
+            .map((m) => String(m.metadata!.matchedTitle).trim()),
+          ...(fallbackMemCtx?.askedAndAnsweredQuestions || []),
+          ...(fallbackMemCtx?.recentUserMessages || []),
+        ])
+      ).filter(Boolean);
+
       const contextState: ConversationContextState = {
         lastEntryId:
           lastAiMsg?.metadata?.kbEntryId || fallbackMemCtx?.lastEntryId || null,
@@ -1404,13 +1427,16 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         lastEntryTitle:
           lastAiMsg?.metadata?.matchedTitle || fallbackMemCtx?.lastEntryTitle || undefined,
         recentUserMessages,
+        answeredEntryIds,
+        askedAndAnsweredQuestions,
       };
 
       const result = matchKnowledgeBaseQuestion(
         userText,
         effectiveEntries,
         safeContext,
-        contextState
+        contextState,
+        { isAssignedAgent }
       );
 
       if (result.matched && !result.unmatched && !result.requestHumanAgent) {
@@ -1419,6 +1445,16 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           lastTopicCategory: result.topicCategory,
           lastEntryTitle: result.entryTitle,
           recentUserMessages: [...recentUserMessages, userText].slice(-4),
+          answeredEntryIds: Array.from(
+            new Set([...answeredEntryIds, ...(result.entryId ? [result.entryId] : [])])
+          ),
+          askedAndAnsweredQuestions: Array.from(
+            new Set([
+              ...askedAndAnsweredQuestions,
+              userText.trim(),
+              ...(result.entryTitle ? [result.entryTitle.trim()] : []),
+            ])
+          ).filter(Boolean),
         };
       }
 
@@ -1707,6 +1743,8 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         status: msg.reopenIfResolved ? 'reopened' : undefined,
         handlingMode: msg.reopenIfResolved ? 'ai' : undefined,
         resolutionPromptPending: msg.reopenIfResolved ? false : undefined,
+        aiAssistantEnabled: msg.reopenIfResolved ? true : undefined,
+        virtualAssistantPaused: msg.reopenIfResolved ? false : undefined,
         customerTypingUntilMs: msg.clearCustomerTyping ? 0 : undefined,
         vaTypingUntilMs: msg.clearVaTyping ? 0 : undefined,
       });
@@ -2100,7 +2138,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
       setVirtualAssistantTyping({ ticketId, displayName: vaDisplayName });
 
       try {
-        const match = await resolveAutomatedSupportReply(customerText, ticketId);
+        const match = await resolveAutomatedSupportReply(customerText, ticketId, isAlreadyAssigned);
 
         const latestAfterLookup = latestTicketsByIdRef.current.get(ticketId);
         if (
@@ -2132,12 +2170,15 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        const replyText = validateSupportMessageText(match.text || UNMATCHED_FALLBACK_MESSAGE);
+        const replyText = validateSupportMessageText(
+          match.text ||
+            (isAlreadyAssigned ? ASSIGNED_UNMATCHED_FALLBACK_MESSAGE : UNMATCHED_FALLBACK_MESSAGE)
+        );
         const commitDisplayName =
           sanitizePublicAgentName(freshTicket?.assignedAgentName) || vaDisplayName;
 
         await appendAuthenticatedMessage(ticketId, {
-          idOverride: `va_${ticketId}_${mySeq}`,
+          idOverride: makeClientId('va'),
           senderType: 'ai',
           senderName: commitDisplayName,
           text: replyText,
@@ -2145,6 +2186,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           metadata: match.unmatched
             ? {
                 isUnmatchedFallback: true,
+                showAllFaqs: Boolean(match.showAllFaqs) || isAlreadyAssigned || undefined,
                 suggestedFollowUps: match.suggestedFollowUps,
               }
             : {
@@ -2281,7 +2323,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         }
 
         try {
-          const match = await resolveAutomatedSupportReply(text, sid);
+          const match = await resolveAutomatedSupportReply(text, sid, false);
           if (match.requestHumanAgent) {
             cancelPendingVirtualAssistant();
             setGuestAwaitingContactInfo(true);
@@ -2309,7 +2351,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
           setGuestMessages((prev) => [
             ...prev,
             {
-              id: `gai_${mySeq}`,
+              id: makeClientId('gai'),
               ticketId: sid,
               senderType: 'ai',
               senderName: 'CGA AI Support',
@@ -2458,7 +2500,7 @@ export function ChatbotProvider({ children }: { children: React.ReactNode }) {
         // AI Assistant Coexistence:
         // Even when a human agent is assigned, AI Assistant continues responding
         // UNLESS AI ASSISTANT has been toggled OFF on this conversation.
-        if (!isConversationAiEnabled(targetTicket)) {
+        if (!isResolved && !isConversationAiEnabled(targetTicket)) {
           return;
         }
 

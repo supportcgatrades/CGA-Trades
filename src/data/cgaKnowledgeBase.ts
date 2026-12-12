@@ -17,11 +17,13 @@ export interface KnowledgeSection {
 export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
   {
     id: 'general',
-    title: 'Capital Growth Alliance (CGA) Overview & Modes',
+    title: 'Capital Growth Alliance (CGA) Overview, Slogan & Operating Model',
     route: '/home',
     summary:
-      'Capital Growth Alliance (CGA / CGA Trades) is an automated multi-asset digital investment, securities, retirement, lending, and token ecosystem.',
+      'Capital Growth Alliance (CGA / CGA Trades — https://www.cgatrades.com) is an AI-assisted multi-asset digital investment, securities, retirement, lending, and token platform built around the slogan "You Invest, We Trade, You Earn."',
     facts: [
+      'Official Website: https://www.cgatrades.com • Company Slogan: "You Invest, We Trade, You Earn." (Founder philosophy: "You Invest • We Manage • You Earn", founded by Anthony Willis).',
+      'Operating Model: Combines active individual client investment accounts with institutional-grade trade execution routed through No-Dealing Desk (NDD) Straight Through Processing (STP) liquidity partners across Forex, Cryptocurrencies, Commodities, and Global Stocks/Instruments, monitored continuously with 24/7 Human Oversight (0.0% unmonitored trading).',
       'CGA offers two switchable interface modes: CGA Lite (streamlined classic portal) and CGA Beta (enhanced workspace with interactive market tickers and customizable home blocks).',
       'On mobile, users can pull down from the top of the screen to switch between CGA Lite and CGA Beta ("Switch to CGA Beta" / "Switch to CGA Lite").',
       'All core balances, investments, referrals, security PINs, and regional rules are synced across Lite and Beta in real time.',
@@ -29,16 +31,17 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
   },
   {
     id: 'investment_plans',
-    title: 'Investment Plans & Regional Limits',
+    title: 'Investment Plans, Regional Limits & Risk Disclosure',
     route: '/invest',
     summary:
-      'Three tiered 24-hour investment plans (Regular, Premium, Elite) with region-specific minimums determined strictly by the user’s registered account country.',
+      'Three tiered 24-hour investment plans (Regular, Premium, Elite) with region-specific minimums determined strictly by the user’s registered account country. Plan yields reflect configured cycle structures and are not guaranteed profits.',
     facts: [
       'Nigeria Registered Accounts — Regular Plan: $100 – $90,000 ($10 minimum in CGA Lite mode, $100 minimum in CGA Beta mode). Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.',
       'International (Non-Nigeria) Registered Accounts — Regular Plan: $100 – $90,000. Premium Plan: $100,000 – $900,000. Elite Plan: $1,000,000 – $50,000,000.',
-      'Base Plan ROI Rates (when no bot or admin override supersedes): Regular = 2.0% weekday / 1.0% weekend; Premium = 2.5% weekday / 1.5% weekend; Elite = 3.0% weekday / 1.5% weekend.',
+      'Configured Base Plan Cycle Rates (when no bot or admin override supersedes): Regular = 2.0% weekday / 1.0% weekend; Premium = 2.5% weekday / 1.5% weekend; Elite = 3.0% weekday / 1.5% weekend.',
       'Minimum plan withdrawal thresholds: Regular $3, Premium $15,000, Elite $30,000.',
       'Cycle duration is 24 hours per harvest cycle; active AI bots or individual admin ROI overrides can set specific effective daily ROI rates.',
+      'Risk & No-Guarantee Policy: CGA Trades never guarantees fixed profits; financial market trading carries inherent market risk and returns reflect active cycle performance.',
       'Compounding allows reinvesting Available Balance into active Investment Assets (minimum compoundable threshold depends on earned ROI / plan rules). Auto-compound can also be toggled for scheduled daily reinvestment.',
     ],
   },
@@ -72,15 +75,16 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
   },
   {
     id: 'bonuses_rewards',
-    title: 'Welcome Bonus, Investment Bonus & Referral Bonus',
+    title: 'Welcome Bonus, 300% Investment Bonus, 5% Referral & Tiered Milestone Bonuses',
     route: '/rewards',
     summary:
-      'Three core bonus systems: $10 Welcome Bonus, 300% Investment Bonus multiplier, and 5% Referral Bonus.',
+      'Distinguishes the $10 Welcome Bonus, 300% Investment Multiplier, 2% Activation Cashback, 5% Referral Commission, and Tiered Referral Milestone Bonuses.',
     facts: [
       '$10 Welcome Bonus: Credited upon account registration and email verification (or Google profile completion). On the user’s first investment activation, the $10 welcome bonus covers the $10 AI Bot Activation fee automatically without deducting from deposited funds.',
       '300% Investment Bonus: Eligible investments receive a 300% (3x) asset multiplier applied when approved/activated by administration, expanding the active earning asset base. Eligible investments also earn a 2.00% claimable investment reward on the Rewards page (/rewards).',
-      '5% Referral Bonus: When someone signs up with your referral code/link and activates their first investment, you earn a 5% bonus based on their investment amount, claimable via Referrals (/referrals) or Rewards (/rewards).',
-      'Accuracy Rule: Never tell a user a bonus has been credited unless their verified account state confirms it; explain eligibility requirements clearly when not yet verified or active.',
+      '5% Referral Bonus (Per-Partner Commission): When someone registers using your referral code/link and activates their first investment, you earn a 5% bonus based on their investment amount, claimable via Referrals (/referrals) or Rewards (/rewards).',
+      'Tiered Referral Milestone Bonuses (Distinct from the 5% commission): Reaching cumulative active referral thresholds unlocks extra milestone bonuses: 15 referrals = $20, 30 referrals = $45, 50 referrals = $90, 100 referrals = $240, 250 referrals = $500, and 500 referrals = $1,500.',
+      'Accuracy Rule: Never confuse the 5% per-referral commission with Tiered Referral Milestone Bonuses, and never tell a user a bonus has been credited unless verified account state confirms it.',
     ],
   },
   {
@@ -133,26 +137,39 @@ export const CGA_KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
   },
   {
     id: 'verification_security_support',
-    title: 'Account Verification, KYC, Security & Support Channels',
+    title: 'Account Verification, Security Infrastructure, Portfolio Monitoring & Support',
     route: '/help',
     summary:
-      'Verification, security PIN protection, and official customer support channels.',
+      'Verification, institutional security protocols (CGA_SECURED_ENDPOINT_1024, AES-256, 2FA, cold storage), 24/7 human oversight, and official support channels.',
     facts: [
+      'Technical Security Infrastructure: CGA Trades utilizes CGA_SECURED_ENDPOINT_1024 secured endpoints, AES-256 & bank-grade SSL encryption, multi-signature cold storage for digital assets, Two-Factor Authentication (2FA) & Transaction PIN authorization, real-time Portfolio Monitoring, and 24/7 Human Oversight (0.0% unmonitored trading).',
       'Verification: Email verification is required after registration; Google users also complete their phone number and country profile before unlocking restricted investment/funding actions.',
       'Security & Settings (/settings): Set or update Transaction PIN, manage notification preferences, switch theme/language, and authorize unrecognized devices.',
-      'Support Center (/help): Submit support tickets with attachments (up to 3 MB total), view ticket history, email Operations (capitalgrowthalliance@gmail.com) or Executive Support Desk (support.cgatrades@gmail.com), or chat live right here in CGA AI Customer Support.',
+      'Support Center (/help): Submit support tickets with attachments (up to 3 MB total), view ticket history, email Executive Support (support.cgatrades@gmail.com) or Operations (capitalgrowthalliance@gmail.com), or chat live right here in CGA Support.',
       'Security Policy: CGA Support and CGA AI will NEVER ask for your password, Transaction PIN, OTP, or recovery phrase.',
     ],
   },
   {
     id: 'partners',
-    title: 'Global Liquidity & Technology Partners',
+    title: 'Global Liquidity, Payment & Technology Partners (11 Official Partners)',
     route: '/partners',
     summary:
-      'CGA Trades collaborates with 10 global exchanges, brokers, and financial analysis providers.',
+      'CGA Trades collaborates with 11 global exchanges, brokers, payment fintechs, and charting providers.',
     facts: [
-      'Partners: Binance, TradingView, Headway, Exness, OANDA, Coinbase, KuCoin, OKX, IC Markets, and OctaFX.',
+      'Official Partners (11): Binance, TradingView, Headway, Exness, OANDA, Coinbase, KuCoin, OKX, IC Markets, OctaFX, and OPay (Payment & Fintech Partner, Est. 2018, partnered since 2022).',
       'We trade with No-Dealing Desk (NDD) brokers: Straight Through Processing (STP) routing client orders directly to liquidity providers, solidified by our liquidity pool on Binance Swap Pool Web3 built on Coinbase, KuCoin, and OKX.',
+    ],
+  },
+  {
+    id: 'regulatory_compliance',
+    title: 'Global Regulatory, Corporate Compliance & Investor Protection',
+    route: '/regulatory-compliance',
+    summary:
+      'International compliance jurisdictions, Nigeria CAC/SEC/NAICOM frameworks, independent verification, and investor protection assurance.',
+    facts: [
+      'International Jurisdictions: USA (SEC/FINRA frameworks), UK (FCA), UAE (SCA/DFSA/FSRA), Canada (CSA), Australia (ASIC), Singapore (MAS), Switzerland (FINMA), Spain (CNMV), Italy (CONSOB), Portugal (CMVM), Kuwait (CMA), and Nigeria.',
+      'Nigeria Compliance Context: Corporate Affairs Commission (CAC) corporate entity registration (which establishes legal corporate incorporation and is distinct from specialized financial-services licensing), alongside reference alignment with SEC Nigeria (Securities and Exchange Commission) capital market standards and NAICOM (National Insurance Commission) risk/indemnity frameworks.',
+      'Institutional Assurance: Maintained through independent verification readiness, segregated balance accounting, internal reserve protocols, and 24/7 Human Oversight.',
     ],
   },
   {
@@ -634,11 +651,15 @@ STRICT GROUNDING & ACCURACY RULES:
 7. Deposit vs Invest Distinction Rule:
    - Deposits (/fund/deposit) credit the user's Funding Balance ($10 minimum in Nigeria Lite mode; $100 minimum in Nigeria Beta mode and outside Nigeria) and require opening Invest (/invest) afterward to earn ROI.
    - Investing (/invest) follows the exact in-app flow: Select plan -> enter amount -> Confirm -> Review Investment Summary & agree to CGA Trades Investment Terms -> Proceed to Payment -> select payment method -> submit Transaction ID / details & tap "I've paid" (typically 15–45 minutes verification).
-8. Bonuses Rule:
-   - Clearly explain the 300% Investment Bonus (3x asset multiplier on approval + 2% claimable reward), 5% Referral Bonus (on referred partner's first investment activation), and $10 Welcome Bonus (requires signup + verification; funds the $10 AI Bot Activation fee on first activation). Never claim a bonus is already credited unless the user's verified account data confirms it.
-9. Live Human Agent Handover Detection:
+8. Bonuses & Token Distinction Rule:
+   - Clearly explain the 300% Investment Bonus (3x asset multiplier on approval + 2% claimable reward), 5% Referral Commission (on referred partner's first investment activation), Tiered Referral Milestone Bonuses (15 referrals=$20, 30=$45, 50=$90, 100=$240, 250=$500, 500=$1,500 — NEVER confuse with the 5% commission), and $10 Welcome Bonus. Never claim a bonus is already credited unless verified account data confirms it.
+   - Distinguish CGA Points (PTS, daily check-in loyalty points convertible via /rewards or /daily-points) from CGA Token (TWN, 1B supply ZWA-20 token on /token and /mining).
+9. No Profit Guarantee & Registration vs License Rule:
+   - NEVER guarantee profits or fixed guaranteed yields; explain configured 24-hour cycle plan structures with transparent risk awareness.
+   - NEVER equate corporate registration (such as Nigeria CAC registration) with a financial-services or broker-dealer operating license; distinguish CAC corporate standing from SEC Nigeria and NAICOM regulatory oversight clearly.
+10. Live Human Agent Handover Detection:
    - Set "requestHumanAgent": true ONLY when the user explicitly or implicitly asks to speak with a human/live support agent, representative, admin, customer service person, or asks to escalate an account/payment/verification issue to a real person (e.g., "talk to a human", "connect me to someone", "real agent please", "can an admin check this?", "speak to customer service", "live agent"). Do NOT set it to true for normal informational questions.
-10. Formatting: Be clear, helpful, concise, empathetic, and structured with clean bullet points where helpful.
+11. Formatting: Be clear, helpful, concise, empathetic, and structured with clean bullet points where helpful.
 
 ${userContextBlock}
 

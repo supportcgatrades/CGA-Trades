@@ -40,12 +40,15 @@ import {
 } from '../../services/supportImageService';
 import { useTheme } from '../../contexts/ThemeContext';
 import {
+  ASSIGNED_UNMATCHED_FALLBACK_MESSAGE,
+  AUTHORITATIVE_ALL_FAQ_QUESTIONS,
   resolveAgentPhotoSrc,
   UNMATCHED_FALLBACK_MESSAGE,
 } from '../../data/supportKnowledgeDefaults';
 import {
   computeSuggestedFollowUps,
   detectHumanAgentIntent,
+  filterFollowUpCandidates,
   getMoreTopicFollowUps,
   isKnowledgeEntryPubliclyActive,
   matchKnowledgeBaseQuestion,
@@ -455,7 +458,16 @@ export default function CGAChatbot() {
 
   useEffect(() => {
     if (isOpen && !showHistoryView && shouldAutoScrollRef.current) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const scrollToBottom = () => {
+        const el = transcriptScrollRef.current;
+        if (el) {
+          el.scrollTop = el.scrollHeight;
+        }
+        messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+      };
+      scrollToBottom();
+      const rafId = window.requestAnimationFrame(scrollToBottom);
+      return () => window.cancelAnimationFrame(rafId);
     }
   }, [
     messages,
@@ -463,6 +475,7 @@ export default function CGAChatbot() {
     assignedAgentTyping,
     virtualAssistantTyping,
     isAiTyping,
+    isSending,
     isWaitingForAgent,
     isOpen,
     showHistoryView,
@@ -613,7 +626,14 @@ export default function CGAChatbot() {
     const text = input.trim();
     if (!text) return;
     shouldAutoScrollRef.current = true;
+    setSuggestionSubmittedForKey(currentSessionKey);
     setInput('');
+    window.requestAnimationFrame(() => {
+      const el = transcriptScrollRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
     await sendMessage(text);
   };
 
@@ -699,6 +719,28 @@ export default function CGAChatbot() {
     [activeTicket, isDeletedTicket]
   );
 
+  const collectAnsweredHistory = (msgs: SupportChatMessage[]) => {
+    const entryIds = new Set<string>();
+    const questions = new Set<string>();
+    for (const m of msgs) {
+      if (m.senderType === 'user' && m.text) {
+        questions.add(m.text.trim());
+      }
+      if (m.senderType === 'ai') {
+        if (m.metadata?.kbEntryId) {
+          entryIds.add(String(m.metadata.kbEntryId).trim());
+        }
+        if (m.metadata?.matchedTitle) {
+          questions.add(String(m.metadata.matchedTitle).trim());
+        }
+      }
+    }
+    return {
+      entryIds: Array.from(entryIds).filter(Boolean),
+      questions: Array.from(questions).filter(Boolean),
+    };
+  };
+
   const handleNoneOfTheAbove = (msg: SupportChatMessage, currentDisplayed: string[]) => {
     setNoneClickedByMsgId((prev) => ({
       ...prev,
@@ -706,12 +748,20 @@ export default function CGAChatbot() {
     }));
     const historyList = shownFollowUpsHistoryByMsgId[msg.id] || [];
     const seen = Array.from(new Set([...historyList, ...currentDisplayed]));
+    const msgIdx = messages.findIndex((m) => m.id === msg.id);
+    const msgsUpToHere = msgIdx >= 0 ? messages.slice(0, msgIdx + 1) : messages;
+    const conversationHistory = collectAnsweredHistory(msgsUpToHere);
+    const lastUserText =
+      [...msgsUpToHere].reverse().find((m) => m.senderType === 'user')?.text ||
+      msg.metadata?.matchedTitle ||
+      '';
     const { questions } = getMoreTopicFollowUps({
       entryId: msg.metadata?.kbEntryId || null,
       topicCategory: msg.topicCategory,
       entries: activeKbEntries,
-      excludeQuestions: seen,
-      userText: msg.text,
+      excludeQuestions: Array.from(new Set([...seen, ...conversationHistory.questions])),
+      excludeEntryIds: conversationHistory.entryIds,
+      userText: lastUserText,
     });
     if (questions.length > 0) {
       setShownFollowUpsHistoryByMsgId((prev) => ({
@@ -1136,7 +1186,7 @@ export default function CGAChatbot() {
                   </div>
                 ) : null}
 
-                {messages.map((msg) => {
+                {messages.map((msg, msgIndex) => {
                   const isCustomer = msg.senderType === 'user';
                   const isSystem = msg.senderType === 'system';
                   const isAdmin = msg.senderType === 'admin';
@@ -1180,7 +1230,13 @@ export default function CGAChatbot() {
                   const isUnmatchedFallbackReply =
                     msg.senderType === 'ai' &&
                     (Boolean(msg.metadata?.isUnmatchedFallback) ||
-                      msg.text.trim() === UNMATCHED_FALLBACK_MESSAGE);
+                      msg.text.trim() === UNMATCHED_FALLBACK_MESSAGE ||
+                      msg.text.trim() === ASSIGNED_UNMATCHED_FALLBACK_MESSAGE);
+
+                  const isShowAllFaqsReply = Boolean(
+                    msg.metadata?.showAllFaqs ||
+                      (isAssignedHumanMode && isUnmatchedFallbackReply)
+                  );
 
                   const adminAvatarProfile = isAdmin
                     ? supportAgents.find(
@@ -1207,33 +1263,104 @@ export default function CGAChatbot() {
                   const contextualFollowUps = (() => {
                     if (!isLatestAiAndShowFollowUps) return [];
                     if (exhaustedFollowUpsByMsgId[msg.id]) return [];
-                    if (Array.isArray(extraFollowUpsByMsgId[msg.id])) {
-                      return extraFollowUpsByMsgId[msg.id];
-                    }
-                    const rawList: string[] = Array.isArray(msg.metadata?.suggestedFollowUps)
-                      ? msg.metadata.suggestedFollowUps
-                      : [];
-                    const verifiedList = rawList.filter((q) => {
-                      const clean = String(q || '').trim();
-                      if (!clean) return false;
-                      if (detectHumanAgentIntent(clean)) return true;
-                      const check = matchKnowledgeBaseQuestion(clean, activeKbEntries);
-                      return check.matched && !check.unmatched;
-                    });
-                    if (verifiedList.length > 0) return verifiedList.slice(0, 4);
 
+                    const priorMessages = messages.slice(0, msgIndex + 1);
+                    const priorHistory = collectAnsweredHistory(priorMessages);
                     const matchedEntry = msg.metadata?.kbEntryId
                       ? activeKbEntries.find(
                           (e) =>
                             e.id === msg.metadata?.kbEntryId && isKnowledgeEntryPubliclyActive(e)
                         ) || null
                       : null;
-                    return computeSuggestedFollowUps({
+                    const lastUserText =
+                      [...priorMessages].reverse().find((m) => m.senderType === 'user')?.text ||
+                      matchedEntry?.title ||
+                      '';
+
+                    if (Array.isArray(extraFollowUpsByMsgId[msg.id])) {
+                      return filterFollowUpCandidates({
+                        candidates: extraFollowUpsByMsgId[msg.id],
+                        entries: activeKbEntries,
+                        matchedEntry,
+                        userText: lastUserText,
+                        excludeEntryIds: priorHistory.entryIds,
+                        excludeQuestions: priorHistory.questions,
+                      });
+                    }
+
+                    const rawList: string[] = Array.isArray(msg.metadata?.suggestedFollowUps)
+                      ? msg.metadata.suggestedFollowUps
+                      : [];
+
+                    if (isShowAllFaqsReply) {
+                      const verifiedAll = rawList.filter((q) => {
+                        const clean = String(q || '').trim();
+                        if (!clean) return false;
+                        if (detectHumanAgentIntent(clean)) return true;
+                        const check = matchKnowledgeBaseQuestion(clean, activeKbEntries, undefined, undefined, {
+                          skipFollowUps: true,
+                        });
+                        return check.matched && !check.unmatched;
+                      });
+                      const activeTitles = activeKbEntries
+                        .filter((e) => isKnowledgeEntryPubliclyActive(e) && !e.triggersLiveSupport)
+                        .map((e) => e.title.trim())
+                        .filter(Boolean);
+                      return Array.from(
+                        new Set([
+                          ...verifiedAll,
+                          ...activeTitles,
+                          ...AUTHORITATIVE_ALL_FAQ_QUESTIONS,
+                        ])
+                      );
+                    }
+
+                    const isForwardFunnelIntroEntry = Boolean(
+                      matchedEntry?.id &&
+                        [
+                          'kb_what_is_cga_trades',
+                          'kb_getting_started',
+                          'kb_about_cga_trades',
+                          'kb_benefits_of_cga',
+                          'kb_faq_regulation',
+                          'kb_nigeria_compliance_cac_sec_naicom',
+                          'kb_partners',
+                        ].includes(matchedEntry.id)
+                    );
+
+                    if (isForwardFunnelIntroEntry && matchedEntry) {
+                      return computeSuggestedFollowUps({
+                        matchedEntry,
+                        entries: activeKbEntries,
+                        userText: lastUserText,
+                        topicCategory: msg.topicCategory,
+                        excludeEntryIds: priorHistory.entryIds,
+                        excludeQuestions: priorHistory.questions,
+                      });
+                    }
+
+                    const filteredStored = filterFollowUpCandidates({
+                      candidates: rawList,
+                      entries: activeKbEntries,
+                      matchedEntry,
+                      userText: lastUserText,
+                      excludeEntryIds: priorHistory.entryIds,
+                      excludeQuestions: priorHistory.questions,
+                    });
+
+                    if (filteredStored.length >= 4) {
+                      return filteredStored.slice(0, 4);
+                    }
+
+                    const backfill = computeSuggestedFollowUps({
                       matchedEntry,
                       entries: activeKbEntries,
-                      userText: msg.text,
+                      userText: lastUserText,
                       topicCategory: msg.topicCategory,
+                      excludeEntryIds: priorHistory.entryIds,
+                      excludeQuestions: [...priorHistory.questions, ...filteredStored],
                     });
+                    return [...filteredStored, ...backfill].slice(0, 4);
                   })();
 
                   const isImageAttachment = Boolean(
@@ -1382,57 +1509,71 @@ export default function CGAChatbot() {
                             initial={{ opacity: 0, y: 4 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ duration: 0.16 }}
-                            className="flex flex-wrap justify-start gap-1.5 pt-1 w-full min-w-0 max-w-full"
+                            className="flex flex-col items-start gap-2 pt-1 w-full min-w-0 max-w-full"
                           >
-                            {contextualFollowUps.map((q) => (
-                              <button
-                                key={q}
-                                type="button"
-                                disabled={isSending || isInputLocked}
-                                onClick={() => sendMessage(q)}
-                                className="inline-flex items-start gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50 shadow-2xs"
-                              >
-                                <Sparkles size={11} className="text-[#009e42] shrink-0 mt-0.5" />
-                                <span>{q}</span>
-                              </button>
-                            ))}
-
-                            {contextualFollowUps.length > 0 && !exhaustedFollowUpsByMsgId[msg.id] && (
-                              <button
-                                type="button"
-                                data-testid="followups-none-of-the-above-btn"
-                                disabled={isSending || isInputLocked}
-                                onClick={() => handleNoneOfTheAbove(msg, contextualFollowUps)}
-                                className="inline-flex items-center gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-300/80 dark:border-white/15 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer text-left disabled:opacity-50"
-                              >
-                                <span>None of the above</span>
-                              </button>
+                            {isShowAllFaqsReply && contextualFollowUps.length > 0 && (
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-0.5">
+                                All Frequently Asked Questions ({contextualFollowUps.length})
+                              </span>
                             )}
-
-                            {!isAssignedHumanMode &&
-                              !isUnmatchedFallbackReply &&
-                              (noneClickedByMsgId[msg.id] || exhaustedFollowUpsByMsgId[msg.id]) && (
+                            <div
+                              className={cn(
+                                'flex flex-wrap justify-start gap-1.5 w-full min-w-0 max-w-full',
+                                isShowAllFaqsReply && 'max-h-60 overflow-y-auto pr-1'
+                              )}
+                            >
+                              {contextualFollowUps.map((q) => (
                                 <button
+                                  key={q}
                                   type="button"
-                                  data-testid="talk-to-live-support-btn"
                                   disabled={isSending || isInputLocked}
-                                  onClick={() => requestLiveAgent()}
-                                  className="inline-flex items-center gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50"
+                                  onClick={() => sendMessage(q)}
+                                  className="inline-flex items-start gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50 shadow-2xs"
                                 >
-                                  <Headset size={12} className="text-[#009e42] shrink-0" />
-                                  <span>Talk to Live Support</span>
+                                  <Sparkles size={11} className="text-[#009e42] shrink-0 mt-0.5" />
+                                  <span>{q}</span>
                                 </button>
-                              )}
+                              ))}
 
-                            {isAssignedHumanMode &&
-                              (noneClickedByMsgId[msg.id] || exhaustedFollowUpsByMsgId[msg.id]) && (
-                                <div
-                                  data-testid="assigned-human-describe-issue-hint"
-                                  className="w-full p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25 text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 leading-relaxed [overflow-wrap:anywhere]"
-                                >
-                                  You are already connected with a live support agent in this conversation. Please describe your issue in your own words below and attach a screenshot or file if helpful.
-                                </div>
-                              )}
+                              {!isShowAllFaqsReply &&
+                                contextualFollowUps.length > 0 &&
+                                !exhaustedFollowUpsByMsgId[msg.id] && (
+                                  <button
+                                    type="button"
+                                    data-testid="followups-none-of-the-above-btn"
+                                    disabled={isSending || isInputLocked}
+                                    onClick={() => handleNoneOfTheAbove(msg, contextualFollowUps)}
+                                    className="inline-flex items-center gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-300/80 dark:border-white/15 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer text-left disabled:opacity-50"
+                                  >
+                                    <span>None of the above</span>
+                                  </button>
+                                )}
+
+                              {!isAssignedHumanMode &&
+                                !isUnmatchedFallbackReply &&
+                                (noneClickedByMsgId[msg.id] || exhaustedFollowUpsByMsgId[msg.id]) && (
+                                  <button
+                                    type="button"
+                                    data-testid="talk-to-live-support-btn"
+                                    disabled={isSending || isInputLocked}
+                                    onClick={() => requestLiveAgent()}
+                                    className="inline-flex items-center gap-1.5 max-w-full whitespace-normal [overflow-wrap:anywhere] text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#009e42]/60 hover:text-[#009e42] text-slate-700 dark:text-slate-200 transition-colors cursor-pointer text-left disabled:opacity-50"
+                                  >
+                                    <Headset size={12} className="text-[#009e42] shrink-0" />
+                                    <span>Talk to Live Support</span>
+                                  </button>
+                                )}
+
+                              {isAssignedHumanMode &&
+                                (noneClickedByMsgId[msg.id] || exhaustedFollowUpsByMsgId[msg.id]) && (
+                                  <div
+                                    data-testid="assigned-human-describe-issue-hint"
+                                    className="w-full p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25 text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 leading-relaxed [overflow-wrap:anywhere]"
+                                  >
+                                    You are already connected with a live support agent in this conversation. Please describe your issue in your own words below and attach a screenshot or file if helpful.
+                                  </div>
+                                )}
+                            </div>
                           </motion.div>
                         )}
                     </div>
@@ -1808,6 +1949,15 @@ export default function CGAChatbot() {
                       const next = e.target.value;
                       setInput(next);
                       notifyCustomerTyping(Boolean(next.trim()));
+                    }}
+                    onFocus={() => {
+                      shouldAutoScrollRef.current = true;
+                      window.setTimeout(() => {
+                        const el = transcriptScrollRef.current;
+                        if (el) {
+                          el.scrollTop = el.scrollHeight;
+                        }
+                      }, 120);
                     }}
                     onBlur={() => notifyCustomerTyping(false)}
                     disabled={isInputLocked || isUploadingImage}

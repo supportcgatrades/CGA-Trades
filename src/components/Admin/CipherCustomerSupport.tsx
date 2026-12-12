@@ -86,9 +86,11 @@ import {
   validateSupportAttachmentFile,
 } from '../../services/supportImageService';
 import {
+  AUTHORITATIVE_ALL_FAQ_QUESTIONS,
   DEFAULT_SUPPORT_AGENT_PROFILES,
   DEFAULT_SUPPORT_KB_ENTRIES,
   DEFAULT_WELCOME_QUESTIONS,
+  reconcileKnowledgeBaseEntries,
   resolveAgentPhotoSrc,
   SUPPORT_KB_CATEGORIES,
   SupportAgentProfile,
@@ -159,6 +161,60 @@ const HOLDING_QUICK_REPLY_TEXT =
   'Kindly hold on for a moment while we prepare your dedicated payment details.';
 const RESOLUTION_CONFIRM_QUESTION =
   'Has your issue been resolved? Is there anything else we can assist you with?';
+
+const OFFICIAL_AGENT_TEMPLATES: Array<{
+  id: string;
+  label: string;
+  category: string;
+  body: string;
+}> = [
+  {
+    id: 'agent_tpl_clarify_out_of_scope',
+    label: 'Clarify & Suggest All FAQs (Out-of-Scope Query)',
+    category: 'Agent Guidance',
+    body:
+      "I'm sorry, I don't clearly understand what you mean — that question isn't in our verified database or within the standard virtual assistant scope. Please clarify your question in more detail so I can assist you directly, or let me know which topic from our Frequently Asked Questions you'd like help with:\n\n" +
+      AUTHORITATIVE_ALL_FAQ_QUESTIONS.slice(0, 12)
+        .map((q, idx) => `${idx + 1}. ${q}`)
+        .join('\n') +
+      `\n\nYou can also view every question anytime on our FAQ page or contact ${'support.cgatrades@gmail.com'}.`,
+  },
+  {
+    id: 'agent_tpl_company_oversight',
+    label: 'About CGA Trades, Oversight & No Profit Guarantees',
+    category: 'General Information',
+    body:
+      'CGA Trades (Capital Growth Alliance — https://www.cgatrades.com, "You Invest, We Trade, You Earn.") manages client capital through structured investment plans executed across institutional NDD/STP brokerages with 24/7 Human Oversight (0.0% unmonitored trading) and continuous Portfolio Monitoring.\n\nPlease note: Trading involves market risk and returns depend on market performance and plan terms — CGA Trades does not promise fixed or guaranteed profits.',
+  },
+  {
+    id: 'agent_tpl_referral_vs_milestones',
+    label: '5% Referral Commission vs. Tiered Milestone Bonuses',
+    category: 'Rewards & Referrals',
+    body:
+      'CGA Trades offers two distinct referral rewards:\n• **5% Referral Commission**: Earned when users you invite sign up with your link and invest on the platform.\n• **Tiered Referral Milestone Bonuses** (one-time milestone rewards):\n  - 15 Referrals: $20\n  - 30 Referrals: $45\n  - 50 Referrals: $90\n  - 100 Referrals: $240\n  - 250 Referrals: $500\n  - 500 Referrals: $1,500',
+  },
+  {
+    id: 'agent_tpl_points_vs_twn',
+    label: 'CGA Points (PTS) vs. CGA Token (TWN)',
+    category: 'Rewards & Token',
+    body:
+      'CGA Points (PTS) and CGA Token (TWN) are separate rewards:\n• **CGA Points (PTS)**: Activity and milestone points earned from platform actions.\n• **CGA Token (TWN)**: The dedicated ecosystem digital token (partnering across 11 verified partners including OPay).\nPoints are not directly interchangeable with TWN outside official ecosystem programs.',
+  },
+  {
+    id: 'agent_tpl_nigeria_compliance',
+    label: 'Nigeria Compliance (CAC, SEC Nigeria, NAICOM) & OPay',
+    category: 'Compliance & Nigeria',
+    body:
+      'In Nigeria, CGA Trades aligns with local corporate compliance frameworks involving the Corporate Affairs Commission (CAC — corporate entity registration, distinct from financial-services licensing), SEC Nigeria capital-market standards, and NAICOM asset-safeguard practices. Verified local Naira deposits/withdrawals are supported via our OPay payment rail alongside our global USD/crypto options.',
+  },
+  {
+    id: 'agent_tpl_security_endpoint',
+    label: 'Security & CGA_SECURED_ENDPOINT_1024',
+    category: 'Security & Support',
+    body:
+      'Your account is protected by our proprietary CGA_SECURED_ENDPOINT_1024 protocol, AES-256 encryption, SSL transport security, Transaction PIN / 2FA protection, and multi-signature cold storage.\n\nOfficial support desk: support.cgatrades@gmail.com (never share your password, PIN, or 2FA codes).',
+  },
+];
 
 export type SupportDeskTab =
   | 'live_support'
@@ -647,6 +703,8 @@ export default function CipherCustomerSupport({
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [isTogglingVa, setIsTogglingVa] = useState(false);
   const [showSessionControls, setShowSessionControls] = useState(false);
+  const [showAgentTemplatePicker, setShowAgentTemplatePicker] = useState(false);
+  const [agentTemplateSearch, setAgentTemplateSearch] = useState('');
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const [adminTypingClockNow, setAdminTypingClockNow] = useState(() => Date.now());
   const [isOnline, setIsOnline] = useState(() =>
@@ -6096,12 +6154,129 @@ export default function CipherCustomerSupport({
                           : 'Mark Payment Check'}
                       </span>
                     </button>
+
+                    <button
+                      type="button"
+                      data-testid="admin-kb-templates-toggle-btn"
+                      onClick={() => setShowAgentTemplatePicker((prev) => !prev)}
+                      className={cn(
+                        'px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 cursor-pointer transition-colors',
+                        showAgentTemplatePicker
+                          ? isLight
+                            ? 'bg-blue-50 border-blue-300 text-blue-700'
+                            : 'bg-blue-500/20 border-blue-400/50 text-blue-200'
+                          : isLight
+                          ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          : 'bg-white/5 border-white/15 text-white/75 hover:bg-white/10'
+                      )}
+                    >
+                      <BookOpen size={12} />
+                      <span>KB Templates</span>
+                    </button>
                   </div>
 
                   <span className={cn('text-[10px] hidden md:inline', isLight ? 'text-slate-500' : 'text-white/45')}>
-                    Holding reply keeps customer updated while payment details are prepared.
+                    Use official KB templates so replies stay aligned with CGA Trades policy.
                   </span>
                 </div>
+
+                {showAgentTemplatePicker && (
+                  <div
+                    data-testid="admin-kb-templates-drawer"
+                    className={cn(
+                      'p-3 rounded-2xl border space-y-2.5 max-h-72 overflow-y-auto',
+                      isLight
+                        ? 'bg-slate-50 border-slate-200 text-slate-900'
+                        : 'bg-[#0b1016] border-white/15 text-white'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <BookOpen size={14} className="text-[#009e42] shrink-0" />
+                        <span className="text-xs font-bold truncate">
+                          Trained Support Agent Templates & KB Answers
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAgentTemplatePicker(false)}
+                        className="p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+
+                    <div className="relative">
+                      <Search
+                        size={13}
+                        className={cn(
+                          'absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none',
+                          isLight ? 'text-slate-400' : 'text-white/40'
+                        )}
+                      />
+                      <input
+                        type="text"
+                        value={agentTemplateSearch}
+                        onChange={(e) => setAgentTemplateSearch(e.target.value)}
+                        placeholder="Search agent templates or KB topics (e.g. OPay, CAC, Referral, Security)..."
+                        className={cn(
+                          'w-full pl-8 pr-3 py-1.5 rounded-xl border text-xs outline-none',
+                          isLight
+                            ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                            : 'bg-white/5 border-white/10 text-white placeholder:text-white/40'
+                        )}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {(() => {
+                        const needle = agentTemplateSearch.trim().toLowerCase();
+                        const mergedKb = reconcileKnowledgeBaseEntries(
+                          kbEntries,
+                          kbMetaSeeded === true
+                        )
+                          .filter((e) => !e.triggersLiveSupport)
+                          .map((e) => ({
+                            id: e.id,
+                            label: e.title,
+                            category: e.category || 'KB Answer',
+                            body: e.answer.trim(),
+                          }));
+                        const allItems = [...OFFICIAL_AGENT_TEMPLATES, ...mergedKb].filter(
+                          (item) =>
+                            !needle ||
+                            item.label.toLowerCase().includes(needle) ||
+                            item.category.toLowerCase().includes(needle) ||
+                            item.body.toLowerCase().includes(needle)
+                        );
+                        return allItems.slice(0, 24).map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => {
+                              setReplyText((prev) =>
+                                prev.trim() ? `${prev.trim()}\n\n${tpl.body}` : tpl.body
+                              );
+                              setShowAgentTemplatePicker(false);
+                              toast.success(`Inserted template: ${tpl.label}`);
+                            }}
+                            className={cn(
+                              'p-2 rounded-xl border text-left transition-colors cursor-pointer space-y-0.5',
+                              isLight
+                                ? 'bg-white border-slate-200 hover:border-[#009e42]/60 hover:bg-emerald-50/40'
+                                : 'bg-white/[0.04] border-white/10 hover:border-[#009e42]/60 hover:bg-white/[0.08]'
+                            )}
+                          >
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-[#009e42]">
+                              {tpl.category}
+                            </p>
+                            <p className="text-xs font-semibold line-clamp-1">{tpl.label}</p>
+                          </button>
+                        ));
+                      })()}
+                    </div>
+                  </div>
+                )}
 
                 {/* Admin Pending Image Preview / Error */}
                 {adminImageError && (

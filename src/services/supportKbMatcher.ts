@@ -3,6 +3,8 @@ import {
   detectHumanAgentIntent as baseDetectHumanAgentIntent,
 } from '../data/cgaKnowledgeBase';
 import {
+  ASSIGNED_UNMATCHED_FALLBACK_MESSAGE,
+  AUTHORITATIVE_ALL_FAQ_QUESTIONS,
   SUPPORT_KB_CATEGORIES,
   SupportKnowledgeEntry,
   UNMATCHED_FALLBACK_MESSAGE,
@@ -20,6 +22,7 @@ export interface KbMatchResult {
   suggestedFollowUps: string[];
   clarificationOptions?: string[];
   isCalculation?: boolean;
+  showAllFaqs?: boolean;
 }
 
 export interface ConversationContextState {
@@ -27,6 +30,8 @@ export interface ConversationContextState {
   lastEntryId?: string | null;
   lastEntryTitle?: string;
   recentUserMessages?: string[];
+  answeredEntryIds?: string[];
+  askedAndAnsweredQuestions?: string[];
 }
 
 const STOP_WORDS = new Set<string>([
@@ -180,6 +185,67 @@ const STOP_WORDS = new Set<string>([
   'also',
   'then',
   'than',
+  'hi',
+  'hello',
+  'hey',
+  'hii',
+  'heyy',
+  'greetings',
+  'sir',
+  'madam',
+  'guys',
+  'kindly',
+  'pls',
+  'plz',
+  'plss',
+  'ask',
+  'asking',
+  'wonder',
+  'wondering',
+  'clarify',
+  'today',
+  'now',
+  'currently',
+  'lately',
+  'recently',
+  'soon',
+  'basically',
+  'honestly',
+  'simply',
+  'something',
+  'anything',
+  'someone',
+  'anyone',
+  'mean',
+  'means',
+  'meaning',
+  'tried',
+  'trying',
+  'able',
+  'unable',
+  'take',
+  'takes',
+  'taking',
+  'took',
+  'goes',
+  'going',
+  'went',
+  'come',
+  'comes',
+  'coming',
+  'came',
+  'say',
+  'says',
+  'saying',
+  'said',
+  'look',
+  'looks',
+  'looking',
+  'working',
+  'happen',
+  'happens',
+  'happening',
+  'happened',
 ]);
 
 // Generic platform nouns/verbs get reduced weight on their own so unrelated queries
@@ -361,6 +427,19 @@ const SYNONYM_MAP: Record<string, string> = {
   reflect: 'timeframe',
   long: 'timeframe',
   duration: 'timeframe',
+  cac: 'cac',
+  naicom: 'naicom',
+  sec: 'sec',
+  milestones: 'milestone',
+  oversight: 'oversight',
+  unmonitored: 'unmonitored',
+  monitoring: 'monitoring',
+  guaranteed: 'guarantee',
+  guarantees: 'guarantee',
+  assurances: 'assurance',
+  indemnity: 'assurance',
+  opay: 'opay',
+  slogan: 'slogan',
 };
 
 export function normalizeQueryText(raw: string): string {
@@ -390,7 +469,7 @@ export function normalizeQueryText(raw: string): string {
     .replace(/\b(?:take|pull|get)\s+(?:my\s+|the\s+)?(?:money|funds|cash)\s+out\b/g, 'withdraw')
     .replace(/\b(?:(?:how\s+(?:do|can)\s+i|ways?\s+to)\s+)?(?:make\s+a\s+)?deposit(?:\s+(?:money|funds?))?(?:\s+(?:in|into)\s+(?:my\s+|the\s+)?(?:cga\s+)?(?:account|wallet))?\b/g, 'how do i deposit')
     .replace(/\b(?:(?:how\s+(?:do|can)\s+i|ways?\s+to)\s+)?(?:top\s*up|load|recharge|add\s+money\s+to|put\s+money\s+(?:in|into))\s+(?:my\s+|the\s+)?(?:cga\s+)?(?:account|wallet)?\b/g, 'how do i deposit')
-    .replace(/\b(?:deposit|funding|payment)\s+(?:hasnt|has\s+not|didnt|did\s+not|not)\s+(?:arrived|reflected|showing|credited)\b/g, 'deposit reflect')
+    .replace(/\b(?:deposit|funding|payment)\s+(?:hasnt|has\s+not|is\s+not|isnt|didnt|did\s+not|not)(?:\s+yet)?\s+(?:arrived|reflected|showing|credited)\b/g, 'deposit reflect')
     .replace(/\bmissing\s+(?:deposit|funding|payment)\b/g, 'deposit reflect')
     .replace(/\b(?:min|minimum|smallest|least)\s+deposit(?:\s+(?:amount|limit))?\b/g, 'minimum deposit limit')
     .replace(/\b(?:min|minimum|smallest|least)\s+(?:investment|amount(?:\s+(?:to\s+(?:invest|deposit)|i\s+can\s+(?:put\s+in|deposit|invest|start\s+with)))?)\b/g, 'minimum investment limit')
@@ -1579,55 +1658,228 @@ export function getRelatedTopicGroupCategories(categoryOrTitle: string): string[
   return TOPIC_CATEGORY_GROUPS.general;
 }
 
+const FORWARD_FUNNEL_ENTRY_IDS = [
+  'kb_how_to_deposit',
+  'kb_how_to_invest',
+  'kb_ai_marketplace',
+  'kb_how_to_withdraw',
+  'kb_investment_plans',
+  'kb_deposit_payment_methods',
+  'kb_withdrawal_requirements',
+  'kb_getting_started',
+] as const;
+
+const INTRO_DISCOVERY_CATEGORIES = new Set<string>([
+  'what is cga trades?',
+  'about cga trades',
+  'benefits of cga trades',
+  'general information',
+  'frequently asked questions',
+  'getting started',
+  'account registration',
+  'account verification',
+  'security',
+]);
+
+function buildAnsweredExclusionChecker(params: {
+  matchedEntry?: SupportKnowledgeEntry | null;
+  entries: SupportKnowledgeEntry[];
+  userText?: string;
+  excludeEntryIds?: string[];
+  excludeQuestions?: string[];
+}) {
+  const { matchedEntry, entries, userText = '', excludeEntryIds = [], excludeQuestions = [] } = params;
+  const activeEntries = (entries || []).filter((e) => isKnowledgeEntryPubliclyActive(e));
+
+  const excludedEntryIdSet = new Set<string>(
+    excludeEntryIds.map((id) => String(id || '').trim()).filter(Boolean)
+  );
+  if (matchedEntry?.id) {
+    excludedEntryIdSet.add(matchedEntry.id);
+  }
+
+  const rawExcludedQuestions = [
+    userText,
+    matchedEntry?.title || '',
+    ...excludeQuestions,
+  ]
+    .map((q) => String(q || '').trim())
+    .filter(Boolean);
+
+  const excludedNormSet = new Set<string>(
+    rawExcludedQuestions.map((q) => normalizeQueryText(q)).filter(Boolean)
+  );
+
+  const resolveCandidateEntryId = (clean: string): string | null => {
+    const check = matchKnowledgeBaseQuestion(clean, activeEntries, undefined, undefined, {
+      skipFollowUps: true,
+    });
+    return check.matched && !check.unmatched && check.entryId ? check.entryId : null;
+  };
+
+  const isExcluded = (clean: string, explicitEntryId?: string | null): boolean => {
+    const trimmed = String(clean || '').trim();
+    if (!trimmed) return true;
+
+    const norm = normalizeQueryText(trimmed);
+    if (!norm) return true;
+    if (excludedNormSet.has(norm)) return true;
+
+    if (explicitEntryId && excludedEntryIdSet.has(explicitEntryId)) {
+      return true;
+    }
+
+    for (const prevQ of rawExcludedQuestions) {
+      if (prevQ.length >= 4 && areQuestionsEquivalent(trimmed, prevQ)) {
+        return true;
+      }
+    }
+
+    const resolvedId = explicitEntryId ?? resolveCandidateEntryId(trimmed);
+    if (resolvedId && excludedEntryIdSet.has(resolvedId)) {
+      return true;
+    }
+
+    return false;
+  };
+
+  return {
+    activeEntries,
+    excludedEntryIdSet,
+    resolveCandidateEntryId,
+    isExcluded,
+  };
+}
+
+export function filterFollowUpCandidates(params: {
+  candidates: string[];
+  entries: SupportKnowledgeEntry[];
+  matchedEntry?: SupportKnowledgeEntry | null;
+  userText?: string;
+  excludeEntryIds?: string[];
+  excludeQuestions?: string[];
+}): string[] {
+  const {
+    candidates = [],
+    entries,
+    matchedEntry,
+    userText = '',
+    excludeEntryIds = [],
+    excludeQuestions = [],
+  } = params;
+
+  const { activeEntries, resolveCandidateEntryId, isExcluded } = buildAnsweredExclusionChecker({
+    matchedEntry,
+    entries,
+    userText,
+    excludeEntryIds,
+    excludeQuestions,
+  });
+
+  const result: string[] = [];
+  const seenNorm = new Set<string>();
+  const seenEntryIds = new Set<string>();
+
+  for (const rawQ of candidates) {
+    const clean = String(rawQ || '').trim();
+    if (!clean) continue;
+
+    if (baseDetectHumanAgentIntent(clean)) {
+      const norm = normalizeQueryText(clean);
+      if (norm && !seenNorm.has(norm)) {
+        seenNorm.add(norm);
+        result.push(clean);
+      }
+      continue;
+    }
+
+    const check = matchKnowledgeBaseQuestion(clean, activeEntries, undefined, undefined, {
+      skipFollowUps: true,
+    });
+    if (!check.matched || check.unmatched || check.requestHumanAgent) continue;
+
+    if (isExcluded(clean, check.entryId)) continue;
+
+    const norm = normalizeQueryText(clean);
+    if (!norm || seenNorm.has(norm)) continue;
+
+    const resolvedId = check.entryId || resolveCandidateEntryId(clean);
+    if (resolvedId && seenEntryIds.has(resolvedId)) continue;
+
+    seenNorm.add(norm);
+    if (resolvedId) seenEntryIds.add(resolvedId);
+    result.push(clean);
+  }
+
+  return result;
+}
+
 function getAllTopicCandidateQuestions(params: {
   matchedEntry?: SupportKnowledgeEntry | null;
   followUpEntryIdsOverride?: string[];
   entries: SupportKnowledgeEntry[];
   userText?: string;
   topicCategory?: string;
+  excludeEntryIds?: string[];
+  excludeQuestions?: string[];
 }): string[] {
-  const { matchedEntry, followUpEntryIdsOverride, entries, userText = '', topicCategory } = params;
-  const activeEntries = (entries || []).filter((e) => isKnowledgeEntryPubliclyActive(e));
+  const {
+    matchedEntry,
+    followUpEntryIdsOverride,
+    entries,
+    userText = '',
+    topicCategory,
+    excludeEntryIds = [],
+    excludeQuestions = [],
+  } = params;
+
+  const { activeEntries, excludedEntryIdSet, resolveCandidateEntryId, isExcluded } =
+    buildAnsweredExclusionChecker({
+      matchedEntry,
+      entries,
+      userText,
+      excludeEntryIds,
+      excludeQuestions,
+    });
   if (activeEntries.length === 0) return [];
 
-  const normUser = normalizeQueryText(userText);
-  const normMatchedTitle = matchedEntry ? normalizeQueryText(matchedEntry.title) : '';
   const selected: string[] = [];
   const seenNorm = new Set<string>();
+  const seenEntryIds = new Set<string>();
 
   const targetCat = matchedEntry?.category || topicCategory || inferSupportCategory(userText);
   const allowedCategories = new Set(
     getRelatedTopicGroupCategories(targetCat).map((c) => c.toLowerCase())
   );
+  const isIntroOrDiscovery =
+    !matchedEntry || INTRO_DISCOVERY_CATEGORIES.has(String(targetCat || '').trim().toLowerCase());
 
-  const pushUnique = (questionText: string) => {
+  const pushUnique = (questionText: string, explicitEntryId?: string | null) => {
     const clean = String(questionText || '').trim();
     if (!clean) return;
     const norm = normalizeQueryText(clean);
     if (!norm) return;
-    if (norm === normUser || (normMatchedTitle && norm === normMatchedTitle)) return;
     if (seenNorm.has(norm)) return;
+    if (isExcluded(clean, explicitEntryId)) return;
+
+    const resolvedId = explicitEntryId ?? resolveCandidateEntryId(clean);
+    if (resolvedId && seenEntryIds.has(resolvedId)) return;
+
     seenNorm.add(norm);
+    if (resolvedId) seenEntryIds.add(resolvedId);
     selected.push(clean);
   };
 
-  // 1. Prioritize explicitly configured followUpEntryIds (filtered to same topic domain)
+  // 1. Prioritize explicitly configured followUpEntryIds (cross-stage progression permitted)
   const targetIds = followUpEntryIdsOverride || matchedEntry?.followUpEntryIds || [];
   for (const fid of targetIds) {
-    if (matchedEntry && fid === matchedEntry.id) continue;
+    if (excludedEntryIdSet.has(fid)) continue;
     const target = activeEntries.find((e) => e.id === fid);
     if (!target || target.triggersLiveSupport) continue;
-    if (
-      matchedEntry &&
-      !allowedCategories.has((target.category || '').toLowerCase()) &&
-      (target.category || '').toLowerCase() !== (matchedEntry.category || '').toLowerCase()
-    ) {
-      continue;
-    }
-    pushUnique(target.title);
+    pushUnique(target.title, target.id);
   }
 
-  // 2. Include entry-specific followUpQuestions strictly within the same topic domain
+  // 2. Include entry-specific followUpQuestions that resolve cleanly & are not yet answered
   for (const fq of matchedEntry?.followUpQuestions || []) {
     const clean = String(fq || '').trim();
     if (!clean) continue;
@@ -1638,32 +1890,48 @@ function getAllTopicCandidateQuestions(params: {
       check.matched &&
       !check.unmatched &&
       !check.requestHumanAgent &&
-      (!matchedEntry || check.entryId !== matchedEntry.id) &&
-      allowedCategories.has((check.topicCategory || '').toLowerCase())
+      (!check.entryId || !excludedEntryIdSet.has(check.entryId))
     ) {
-      pushUnique(clean);
+      pushUnique(clean, check.entryId);
     }
   }
 
-  // 3. Backfill strictly from entries sharing the exact category or related topic group
+  const pushForwardFunnel = () => {
+    for (const fid of FORWARD_FUNNEL_ENTRY_IDS) {
+      if (excludedEntryIdSet.has(fid)) continue;
+      const target = activeEntries.find((e) => e.id === fid);
+      if (!target || target.triggersLiveSupport) continue;
+      pushUnique(target.title, target.id);
+    }
+  };
+
+  // 3. Backfill: Intro/general/compliance topics always push users forward toward deposits, investing, bots, and withdrawals
+  if (isIntroOrDiscovery) {
+    pushForwardFunnel();
+  }
+
   const sameCategory = activeEntries.filter(
     (e) =>
-      (!matchedEntry || e.id !== matchedEntry.id) &&
+      !excludedEntryIdSet.has(e.id) &&
       !e.triggersLiveSupport &&
       (e.category || '').toLowerCase() === String(targetCat || '').toLowerCase()
   );
   for (const e of sameCategory) {
-    pushUnique(e.title);
+    pushUnique(e.title, e.id);
   }
 
   const sameTopicGroup = activeEntries.filter(
     (e) =>
-      (!matchedEntry || e.id !== matchedEntry.id) &&
+      !excludedEntryIdSet.has(e.id) &&
       !e.triggersLiveSupport &&
       allowedCategories.has((e.category || '').toLowerCase())
   );
   for (const e of sameTopicGroup) {
-    pushUnique(e.title);
+    pushUnique(e.title, e.id);
+  }
+
+  if (!isIntroOrDiscovery) {
+    pushForwardFunnel();
   }
 
   return selected;
@@ -1677,6 +1945,8 @@ export function computeSuggestedFollowUps(params: {
   topicCategory?: string;
   clarificationOptions?: string[];
   requestHumanAgent?: boolean;
+  excludeEntryIds?: string[];
+  excludeQuestions?: string[];
 }): string[] {
   const {
     matchedEntry,
@@ -1686,6 +1956,8 @@ export function computeSuggestedFollowUps(params: {
     topicCategory,
     clarificationOptions,
     requestHumanAgent,
+    excludeEntryIds = [],
+    excludeQuestions = [],
   } = params;
 
   if (requestHumanAgent) return [];
@@ -1699,60 +1971,81 @@ export function computeSuggestedFollowUps(params: {
     entries,
     userText,
     topicCategory,
+    excludeEntryIds,
+    excludeQuestions,
   }).slice(0, 4);
 }
 
 /**
- * Returns additional unexplored same-topic suggested questions when the user taps
- * "None of the above", excluding previously displayed suggestions to avoid repetition.
+ * Returns additional unexplored suggested questions when the user taps
+ * "None of the above", strictly excluding previously displayed and already answered questions.
  */
 export function getMoreTopicFollowUps(params: {
   entryId?: string | null;
   topicCategory?: string;
   entries: SupportKnowledgeEntry[];
   excludeQuestions: string[];
+  excludeEntryIds?: string[];
   userText?: string;
 }): { questions: string[]; hasMore: boolean } {
-  const { entryId, topicCategory, entries, excludeQuestions = [], userText = '' } = params;
+  const {
+    entryId,
+    topicCategory,
+    entries,
+    excludeQuestions = [],
+    excludeEntryIds = [],
+    userText = '',
+  } = params;
   const activeEntries = (entries || []).filter((e) => isKnowledgeEntryPubliclyActive(e));
   const matchedEntry = entryId ? activeEntries.find((e) => e.id === entryId) || null : null;
 
-  const excludedNorm = new Set(
-    excludeQuestions.map((q) => normalizeQueryText(q)).filter(Boolean)
-  );
+  const { isExcluded, excludedEntryIdSet, resolveCandidateEntryId } = buildAnsweredExclusionChecker({
+    matchedEntry,
+    entries: activeEntries,
+    userText,
+    excludeEntryIds,
+    excludeQuestions,
+  });
 
   const allCandidates = getAllTopicCandidateQuestions({
     matchedEntry,
     entries: activeEntries,
     userText,
     topicCategory,
+    excludeEntryIds,
+    excludeQuestions,
   });
 
-  const remainingSameTopic = allCandidates.filter((q) => !excludedNorm.has(normalizeQueryText(q)));
-  const seenCandidateNorm = new Set<string>(excludedNorm);
+  const seenCandidateNorm = new Set<string>(
+    excludeQuestions.map((q) => normalizeQueryText(q)).filter(Boolean)
+  );
+  const seenCandidateEntries = new Set<string>(excludedEntryIdSet);
   const combinedRemaining: string[] = [];
 
-  for (const q of remainingSameTopic) {
+  for (const q of allCandidates) {
     const norm = normalizeQueryText(q);
     if (!norm || seenCandidateNorm.has(norm)) continue;
+    const resolvedId = resolveCandidateEntryId(q);
+    if (resolvedId && seenCandidateEntries.has(resolvedId)) continue;
+    if (isExcluded(q, resolvedId)) continue;
     seenCandidateNorm.add(norm);
+    if (resolvedId) seenCandidateEntries.add(resolvedId);
     combinedRemaining.push(q);
   }
 
   if (combinedRemaining.length < 4) {
-    const normUser = normalizeQueryText(userText);
-    const normMatchedTitle = matchedEntry ? normalizeQueryText(matchedEntry.title) : '';
     const sortedBroad = [...activeEntries]
-      .filter((e) => !e.triggersLiveSupport && (!matchedEntry || e.id !== matchedEntry.id))
+      .filter((e) => !e.triggersLiveSupport && !seenCandidateEntries.has(e.id))
       .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
 
     for (const entry of sortedBroad) {
       const clean = String(entry.title || '').trim();
       if (!clean) continue;
       const norm = normalizeQueryText(clean);
-      if (!norm || norm === normUser || (normMatchedTitle && norm === normMatchedTitle)) continue;
-      if (seenCandidateNorm.has(norm)) continue;
+      if (!norm || seenCandidateNorm.has(norm)) continue;
+      if (isExcluded(clean, entry.id)) continue;
       seenCandidateNorm.add(norm);
+      seenCandidateEntries.add(entry.id);
       combinedRemaining.push(clean);
     }
   }
@@ -1930,26 +2223,50 @@ export function matchKnowledgeBaseQuestion(
   entries: SupportKnowledgeEntry[],
   safeContext?: ReturnType<typeof buildSafeUserContext> | null,
   contextState?: ConversationContextState | null,
-  options?: { skipFollowUps?: boolean }
+  options?: { skipFollowUps?: boolean; isAssignedAgent?: boolean }
 ): KbMatchResult {
   const skipFollowUps = Boolean(options?.skipFollowUps);
+  const isAssignedAgent = Boolean(options?.isAssignedAgent);
   const trimmed = String(rawQuery || '').trim();
   const normalizedQuery = normalizeQueryText(trimmed);
 
   const activeEntries = (entries || []).filter((e) => isKnowledgeEntryPubliclyActive(e));
+  const historyExcludeEntryIds = contextState?.answeredEntryIds || [];
+  const historyExcludeQuestions = [
+    ...(contextState?.recentUserMessages || []),
+    ...(contextState?.askedAndAnsweredQuestions || []),
+    ...(contextState?.lastEntryTitle ? [contextState.lastEntryTitle] : []),
+  ];
+
+  const buildAssignedAllFaqs = (): string[] => {
+    const activeTitles = activeEntries
+      .filter((e) => !e.triggersLiveSupport)
+      .map((e) => e.title.trim())
+      .filter(Boolean);
+    const merged = Array.from(new Set([...activeTitles, ...AUTHORITATIVE_ALL_FAQ_QUESTIONS]));
+    return merged;
+  };
 
   if (!trimmed || !normalizedQuery) {
     return {
       matched: false,
-      text: UNMATCHED_FALLBACK_MESSAGE,
+      text: isAssignedAgent ? ASSIGNED_UNMATCHED_FALLBACK_MESSAGE : UNMATCHED_FALLBACK_MESSAGE,
       requestHumanAgent: false,
       topicCategory: 'unmatched',
       entryId: null,
       score: 0,
       unmatched: true,
+      showAllFaqs: isAssignedAgent,
       suggestedFollowUps: skipFollowUps
         ? []
-        : computeSuggestedFollowUps({ entries: activeEntries, userText: '' }),
+        : isAssignedAgent
+        ? buildAssignedAllFaqs()
+        : computeSuggestedFollowUps({
+            entries: activeEntries,
+            userText: '',
+            excludeEntryIds: historyExcludeEntryIds,
+            excludeQuestions: historyExcludeQuestions,
+          }),
     };
   }
 
@@ -2018,6 +2335,8 @@ export function matchKnowledgeBaseQuestion(
                 matchedEntry: targetEntry,
                 entries: activeEntries,
                 userText: targetEntry.title,
+                excludeEntryIds: historyExcludeEntryIds,
+                excludeQuestions: historyExcludeQuestions,
               }),
         };
       }
@@ -2045,6 +2364,8 @@ export function matchKnowledgeBaseQuestion(
             followUpEntryIdsOverride: calcRes.followUpEntryIds,
             entries: activeEntries,
             userText: trimmed,
+            excludeEntryIds: historyExcludeEntryIds,
+            excludeQuestions: historyExcludeQuestions,
           }),
     };
   }
@@ -2064,7 +2385,12 @@ export function matchKnowledgeBaseQuestion(
       suggestedFollowUps: skipFollowUps
         ? []
         : ctxResolution.clarificationFollowUps ||
-          computeSuggestedFollowUps({ entries: activeEntries, userText: trimmed }),
+          computeSuggestedFollowUps({
+            entries: activeEntries,
+            userText: trimmed,
+            excludeEntryIds: historyExcludeEntryIds,
+            excludeQuestions: historyExcludeQuestions,
+          }),
     };
   }
 
@@ -2087,6 +2413,8 @@ export function matchKnowledgeBaseQuestion(
               entries: activeEntries,
               userText: ctxResolution.rewrittenQuery || trimmed,
               requestHumanAgent: Boolean(forced.triggersLiveSupport),
+              excludeEntryIds: historyExcludeEntryIds,
+              excludeQuestions: historyExcludeQuestions,
             }),
       };
     }
@@ -2190,24 +2518,30 @@ export function matchKnowledgeBaseQuestion(
     } else {
       isConfident =
         (bestSpecificMatches >= 2 && specificRecall >= 0.5 && bestScore >= 95) ||
-        (bestPhraseScore >= 180 && specificRecall >= 0.5);
+        (bestSpecificMatches >= 2 && specificRecall >= 0.33 && bestScore >= 135) ||
+        (bestPhraseScore >= 165 && specificRecall >= 0.33);
     }
   }
 
   if (!isConfident || !bestEntry) {
     return {
       matched: false,
-      text: UNMATCHED_FALLBACK_MESSAGE,
+      text: isAssignedAgent ? ASSIGNED_UNMATCHED_FALLBACK_MESSAGE : UNMATCHED_FALLBACK_MESSAGE,
       requestHumanAgent: false,
       topicCategory: 'unmatched',
       entryId: null,
       score: bestScore,
       unmatched: true,
+      showAllFaqs: isAssignedAgent,
       suggestedFollowUps: skipFollowUps
         ? []
+        : isAssignedAgent
+        ? buildAssignedAllFaqs()
         : computeSuggestedFollowUps({
             entries: activeEntries,
             userText: trimmed,
+            excludeEntryIds: historyExcludeEntryIds,
+            excludeQuestions: historyExcludeQuestions,
           }),
     };
   }
@@ -2243,6 +2577,8 @@ export function matchKnowledgeBaseQuestion(
           matchedEntry: bestEntry,
           entries: activeEntries,
           userText: trimmed,
+          excludeEntryIds: historyExcludeEntryIds,
+          excludeQuestions: historyExcludeQuestions,
         }),
   };
 }

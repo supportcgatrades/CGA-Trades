@@ -862,16 +862,17 @@ export default function Layout() {
     [layoutAdverts]
   );
 
-  // Derive carousel synchronously on initial render from cached/live adverts (no useEffect delay)
+  // Derive carousel synchronously on initial render from cached/live adverts (Home page only)
+  const isHomeRoute = location.pathname === '/home' || location.pathname === '/';
   const activeCarouselAd = useMemo(() => {
-    if (!user || normalizedLayoutAdverts.length === 0) return null;
+    if (!user || !isHomeRoute || normalizedLayoutAdverts.length === 0) return null;
     const now = Date.now();
     return (
       normalizedLayoutAdverts.find(
         (ad) => ad.format === 'carousel' && doesAdvertMatchScheduleAndPage(ad, location.pathname, now)
       ) || null
     );
-  }, [user, normalizedLayoutAdverts, location.pathname, doesAdvertMatchScheduleAndPage]);
+  }, [user, isHomeRoute, normalizedLayoutAdverts, location.pathname, doesAdvertMatchScheduleAndPage]);
 
   useEffect(() => {
     if (activeCarouselAd) {
@@ -1140,7 +1141,8 @@ export default function Layout() {
 
   const isVerificationPage = location.pathname === '/profile' && isIncompleteGoogleUser;
   const hasVisibleCarouselBanner = Boolean(
-    activeCarouselAd &&
+    isHomePage &&
+      activeCarouselAd &&
       !isDistractionFree &&
       ((activeCarouselAd.slides || []).some((s) => Boolean(s?.image?.url?.trim())) ||
         Boolean(activeCarouselAd.imageConfig?.url?.trim() || activeCarouselAd.imageUrl?.trim()))
@@ -1648,8 +1650,8 @@ export default function Layout() {
         </div>
       </nav>
 
-      {/* --- IN-APP CAROUSEL BANNER (DIRECTLY UNDER TOP NAVBAR, NATURALLY PUSHES CONTENT) --- */}
-      {activeCarouselAd && !isDistractionFree && (
+      {/* --- IN-APP CAROUSEL BANNER (HOME PAGE ONLY, DIRECTLY UNDER TOP NAVBAR) --- */}
+      {isHomePage && activeCarouselAd && !isDistractionFree && (
         <InAppCarouselBanner
           advert={activeCarouselAd}
           viewport={isDesktopViewport ? 'desktop' : isTabletViewport ? 'tablet' : 'mobile'}
@@ -1916,7 +1918,7 @@ export default function Layout() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[200] touch-none" 
+              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[600] touch-none" 
               onClick={() => setIsSidebarOpen(false)} 
             />
             <motion.div 
@@ -1927,7 +1929,7 @@ export default function Layout() {
               exit={{ x: "-100%" }}
               transition={{ type: "tween", ease: "easeInOut", duration: 0.25 }}
               className={cn(
-                "fixed inset-y-0 left-0 w-80 z-[201] shadow-2xl flex flex-col",
+                "fixed inset-y-0 left-0 w-80 z-[601] shadow-2xl flex flex-col",
                 isDark ? "bg-aura-black border-r border-white/10" : "bg-white border-r border-aura-line"
               )}
             >
@@ -1954,7 +1956,7 @@ export default function Layout() {
                 onTouchStart={(e) => e.stopPropagation()}
                 onTouchMove={(e) => e.stopPropagation()}
                 onTouchEnd={(e) => e.stopPropagation()}
-                className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-4 py-4 scrollbar-hide space-y-1"
+                className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-4 pt-4 pb-12 scrollbar-hide space-y-1"
                 style={{ WebkitOverflowScrolling: 'touch' }}
               >
                 <SidebarItem 
@@ -2027,6 +2029,12 @@ export default function Layout() {
                   active={activeTab === 'notifications'}
                   onClick={() => handleNavigation('/notifications')}
                 />
+                <SidebarItem 
+                  icon={<MessageCircleQuestion size={20} className="text-emerald-400" />} 
+                  label="FAQ" 
+                  active={activeTab === 'faq'}
+                  onClick={() => handleNavigation('/faq')}
+                />
                 {isBeta && (
                   <>
                     <SidebarItem 
@@ -2092,12 +2100,6 @@ export default function Layout() {
                   label={t('help')} 
                   active={activeTab === 'help'}
                   onClick={() => handleNavigation('/help')}
-                />
-                <SidebarItem 
-                  icon={<MessageCircleQuestion size={20} />} 
-                  label="FAQ" 
-                  active={activeTab === 'faq'}
-                  onClick={() => handleNavigation('/faq')}
                 />
               </div>
             </motion.div>

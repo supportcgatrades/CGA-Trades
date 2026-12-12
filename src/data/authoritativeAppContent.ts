@@ -292,10 +292,56 @@ export const PARTNERS_AUTHORITATIVE: AuthoritativePartnerSpec[] = [
       'OctaFX is a globally recognized forex broker providing state-of-the-art trading platforms, tight spreads, and a commitment to helping traders achieve goals.',
     highlights: ['No-dealing desk execution', 'Comprehensive educational resources', 'Localized global support'],
   },
+  {
+    name: 'OPay',
+    category: 'Payment & Fintech Partner',
+    established: '2018',
+    partneredSince: '2022',
+    description:
+      'OPay is a premier digital banking and mobile payment institution powering fast, reliable Naira bank transfers, instant settlements, and seamless localized deposits for CGA Trades users across Nigeria.',
+    highlights: ['Instant local NGN bank transfer processing', 'Verified Nigerian settlement rail', 'Bank-grade encrypted payment gateway'],
+  },
 ];
 
 export const PARTNERS_ROUTING_STATEMENT =
   '"We trade with No-Dealing Desk (NDD) brokers: Straight Through Processing (STP). STP brokers route their clients\' orders directly to liquidity providers and we also are solidified by our liquidity pool on https://www.binance.com/en/swap/pool web3 built on coinbase, kucoin.com and okx.com"';
+
+export const OFFICIAL_BUSINESS_OVERVIEW = {
+  companyName: 'Capital Growth Alliance (CGA Trades)',
+  website: 'https://www.cgatrades.com',
+  slogan: 'You Invest, We Trade, You Earn.',
+  oversightLabel: '24/7 Human Oversight (0.0% unmonitored trading)',
+  securityProtocol: 'CGA_SECURED_ENDPOINT_1024',
+  supportEmail: 'support.cgatrades@gmail.com',
+  operationsEmail: 'capitalgrowthalliance@gmail.com',
+  riskDisclosure:
+    'All financial market investments involve market risk and return variability. Plan structures reflect configured 24-hour trading cycle targets and are not fixed guaranteed returns.',
+};
+
+export const REFERRAL_MILESTONE_BONUSES = [
+  { referrals: 15, bonusUsd: 20 },
+  { referrals: 30, bonusUsd: 45 },
+  { referrals: 50, bonusUsd: 90 },
+  { referrals: 100, bonusUsd: 240 },
+  { referrals: 250, bonusUsd: 500 },
+  { referrals: 500, bonusUsd: 1500 },
+] as const;
+
+export const NIGERIA_COMPLIANCE_AUTHORITATIVE = {
+  country: 'Nigeria',
+  cacSummary:
+    'Corporate Affairs Commission (CAC) — CGA Trades maintains corporate entity registration confirming legal corporate standing. Note: Corporate registration with CAC is distinct from sector-specific financial or capital-markets licensing.',
+  secNigeriaSummary:
+    'Securities and Exchange Commission (SEC Nigeria) — Reference framework for capital markets, collective investment schemes, and digital securities oversight in Nigeria.',
+  naicomSummary:
+    'National Insurance Commission (NAICOM) — Reference oversight authority governing insurance, risk-indemnity, and institutional policyholder protection standards in Nigeria.',
+  investorProtection:
+    'CGA Trades prioritizes client fund segregation principles, transaction verification workflows, Transaction PIN authorization, AES-256 / SSL encryption, and transparent risk disclosures across all user accounts.',
+  independentVerification:
+    'Corporate registration certificates and compliance reference records are maintained for due diligence and independent verification upon legitimate request.',
+  corporateAssurance:
+    'Our operations combine 24/7 Human Oversight (0.0% unmonitored trading), NDD/STP liquidity routing, and structured AML/KYC internal controls to safeguard long-term platform integrity.',
+};
 
 export interface AuthoritativeFaqPlainItem {
   id: string;
@@ -308,31 +354,31 @@ export const FAQ_ITEMS_AUTHORITATIVE: AuthoritativeFaqPlainItem[] = [
     id: 'how-it-works',
     question: 'How does CGA work?',
     answerPlain:
-      'CGA is a professional managed assets management/trading platform powered by AI. Our expert systems and trading teams leverage advanced quantitative strategies across Forex, cryptocurrency markets, and commodities. By pooling investor capital, we execute high-volume institutional-grade trades and distribute returns to investors according to their selected investment tier.',
+      'CGA is a professional managed assets management/trading platform powered by AI under the slogan "You Invest, We Trade, You Earn." Our expert systems and trading teams operate with 24/7 Human Oversight (0.0% unmonitored trading) across Forex, cryptocurrency markets, and commodities via No-Dealing Desk (NDD) Straight Through Processing (STP) liquidity partners, executing institutional-grade trades and distributing cycle yields according to each active investment tier.',
   },
   {
     id: 'investment-plans',
     question: 'What are the available investment plans?',
     answerPlain:
-      'We offer three specialized investment tiers designed for different financial goals and investment capacities: Regular Plan — Entry-level tier for new and growing investors; Premium Plan — Mid-level plan designed for accelerated wealth accumulation; Elite Plan — Institutional-grade tier tailored for high-net-worth investors. Each plan includes unique investment thresholds, ROI structures, and strategic benefits.',
+      'We offer three specialized 24-hour cycle investment tiers designed for different financial goals and capacities: Regular Plan ($100–$90,000, or $10 minimum in Nigeria CGA Lite) — Entry-level tier for new and growing investors; Premium Plan ($100,000–$900,000) — Mid-level tier designed for accelerated wealth accumulation; Elite Plan ($1,000,000–$50,000,000) — Institutional-grade tier tailored for high-net-worth investors. Plan cycle returns depend on active market performance and are not guaranteed profits.',
   },
   {
     id: 'deposit-process',
     question: 'How do I deposit funds and begin investing?',
     answerPlain:
-      'Deposits can be initiated securely through your dashboard using our supported payment methods. After funding your account, you must manually navigate to the Investments section and activate your preferred investment plan. Returns are generated only from active investment deployments.',
+      'Deposits can be initiated securely through your dashboard using our supported payment methods (Crypto BTC Native / USDT TRC20, OPay Bank Transfer for Nigeria accounts, or International Bank Transfer Request). After funding your account, you must manually navigate to the Investments section and activate your preferred investment plan. Cycle returns are generated only from active investment deployments.',
   },
   {
     id: 'withdrawal-process',
     question: 'What is the withdrawal process?',
     answerPlain:
-      'Withdrawals are streamlined for speed and efficiency. Each investment tier features a minimum withdrawal threshold and a specific processing timeframe. Once your Withdrawable Profit balance reaches the required threshold, you can request a transfer directly to your registered wallet or bank account.',
+      'Withdrawals operate Monday 9:00 AM to Friday 4:00 PM GMT+1 (closed on weekends), displayed in your local regional timezone inside the app. Standard Available Balance withdrawals require a $200 minimum threshold (subject to a 20% withdrawal fee and Transaction PIN verification), while Rewards Cashback on /rewards has a separate $10.00 minimum. Once eligible, request a transfer directly to your verified crypto wallet or registered Nigeria bank account.',
   },
   {
     id: 'security',
     question: 'Is my investment secure with CGA?',
     answerPlain:
-      'Security remains a core foundation of CGA Trades. We implement: Multi-signature cold storage systems for digital assets; Bank-grade SSL encryption for all transactions and communications; Advanced risk management frameworks; Internal reserve protocols designed to mitigate market volatility exposure. Our infrastructure is built to maintain institutional-grade protection standards.',
+      'Security remains a core foundation of CGA Trades. We implement: CGA_SECURED_ENDPOINT_1024 endpoint protection, AES-256 and bank-grade SSL encryption, Multi-signature cold storage systems for digital assets, Two-Factor Authentication (2FA) & Transaction PIN authorization, 24/7 Human Oversight (0.0% unmonitored trading), Portfolio Monitoring, and internal reserve protocols designed to mitigate market volatility exposure.',
   },
   {
     id: 'multiple-plans',
@@ -344,24 +390,37 @@ export const FAQ_ITEMS_AUTHORITATIVE: AuthoritativeFaqPlainItem[] = [
     id: 'deposit-timeframe',
     question: 'How long does it take for my deposit to reflect?',
     answerPlain:
-      'Digital asset deposits are typically confirmed within 10–30 minutes, depending on blockchain network congestion. Traditional bank transfers may require additional processing time based on banking schedules and verification windows. Your dashboard updates automatically once your transaction is verified successfully.',
+      'Digital asset deposits are typically confirmed within 10–30 minutes, depending on blockchain network congestion (typically 15–45 minutes for end-to-end payment proof review). Traditional bank transfers and OPay NGN deposits are verified against your submitted Transaction ID and sender details, and your dashboard updates automatically once verified.',
   },
   {
     id: 'forgot-to-activate',
     question: 'What happens if I forget to activate my investment after depositing?',
     answerPlain:
-      'Funds deposited but not assigned to an active investment plan remain safely stored inside your Wallet Balance. However, ROI generation does not begin until funds are committed to an active investment cycle.',
+      'Funds deposited but not assigned to an active investment plan remain safely stored inside your Funding / Wallet Balance. However, ROI generation does not begin until funds are committed to an active investment cycle on /invest.',
   },
   {
     id: 'contact-support',
     question: 'How do I contact professional support?',
     answerPlain:
-      'Our support infrastructure operates 24/7. You can reach our dedicated support team through: The in-app Support Portal; The dashboard support section; Direct email assistance (capitalgrowthalliance@gmail.com / support.cgatrades@gmail.com). For priority technical assistance, contact: capitalgrowthalliance@support.com.',
+      'Our support infrastructure operates 24/7. You can reach our dedicated support team through: The in-app Support Portal (/help); CGA Live Support Chat; or Direct Email assistance (support.cgatrades@gmail.com / capitalgrowthalliance@gmail.com). For priority technical assistance, contact: support.cgatrades@gmail.com.',
   },
   {
     id: 'regulation',
     question: 'Is CGA Trades regulated in my country?',
     answerPlain:
-      'Yes, CGA Trades operates in compliance with applicable regulatory requirements and is duly registered with the USA, Canada, United Kingdom, Australia, United Arab Emirates, Spain, Kuwait regulatory authorities, alongside adherence to relevant industry standards and operational compliance frameworks.',
+      'Yes, CGA Trades operates with corporate registrations and compliance governance across multiple international jurisdictions including the United States (SEC/FINRA frameworks), United Kingdom (FCA), UAE (SCA/DFSA/FSRA), Canada (CSA), Australia (ASIC), Singapore (MAS), Switzerland (FINMA), Spain (CNMV), Italy (CONSOB), Portugal (CMVM), Kuwait (CMA), and Nigeria (CAC corporate registration alongside SEC Nigeria & NAICOM regulatory reference oversight). Note: Corporate registration establishes legal entity standing and is distinct from specific financial-services licensing.',
+  },
+  {
+    id: 'referral-milestones',
+    question: 'What is the difference between the 5% Referral Bonus and Referral Milestone Bonuses?',
+    answerPlain:
+      'The 5% Referral Commission rewards you with 5% when an invited partner registers with your link and activates their first investment. Separately, Tiered Referral Milestone Bonuses unlock additional fixed rewards as your active referral count grows: 15 referrals ($20), 30 referrals ($45), 50 referrals ($90), 100 referrals ($240), 250 referrals ($500), and 500 referrals ($1,500).',
+  },
+  {
+    id: 'cga-points-vs-token',
+    question: 'What is the difference between CGA Points and CGA Token (TWN)?',
+    answerPlain:
+      'CGA Points (PTS) are loyalty points earned through Daily Check-In on the app, which can be converted to USD Reward Balance ($0.10/PTS on /rewards) or swapped into TWN (1 PTS = 10 TWN, minimum 10 PTS on /daily-points) and align with future ecosystem token conversion incentives. CGA Token (TWN) is the platform digital utility token (1,000,000,000 supply, ZWA-20 HyperLink) traded, staked, and mined on /token and /mining.',
   },
 ];
+

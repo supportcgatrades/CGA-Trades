@@ -1357,6 +1357,7 @@ export default function Homepage() {
     { label: 'Mining', path: '/mining', icon: Cpu, betaOnly: true },
     { label: 'AI', path: '/ai-marketplace', icon: Bot, betaOnly: true },
     { label: 'Referrals', path: '/referrals', icon: Users, betaOnly: false },
+    { label: 'FAQ', path: '/faq', icon: HelpCircle, betaOnly: false },
     { label: 'Settings', path: '/settings', icon: Settings, betaOnly: false },
     { label: 'Daily Points', path: '/daily-points', icon: Zap, betaOnly: true }
   ].filter(item => !item.betaOnly || isBeta);

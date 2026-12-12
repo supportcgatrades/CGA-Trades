@@ -217,6 +217,24 @@ const PARTNERS: Partner[] = [
       iconBg: "bg-[#0081FF]/5 border-[#0081FF]/10",
       textAccent: "text-[#0081FF]"
     }
+  },
+  {
+    name: "OPay",
+    category: "Payment & Fintech Partner",
+    logo: "https://i.imgur.com/UoMHiH3.png",
+    established: "2018",
+    partneredSince: "2022",
+    description: "OPay is a leading digital banking and fintech payment provider enabling fast, secure Naira bank transfers, real-time verification, and localized financial access across Nigeria.",
+    highlights: ["Instant local NGN bank transfer processing", "Verified Nigerian settlement rail", "Bank-grade encrypted payment gateway"],
+    theme: {
+      bg: "bg-[#04140E]",
+      border: "hover:border-[#00B876]/40",
+      accent: "#00B876",
+      glow: "from-[#00B876]/5 to-transparent",
+      badge: "bg-[#00B876]/10 text-[#00B876] border-[#00B876]/20",
+      iconBg: "bg-[#00B876]/5 border-[#00B876]/10",
+      textAccent: "text-[#00B876]"
+    }
   }
 ];
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { Shield, Globe, Landmark, Scale, ShieldCheck, CheckCircle2, ChevronRight, FileText } from 'lucide-react';
+import { Shield, Globe, Landmark, Scale, ShieldCheck, CheckCircle2, ChevronRight, FileText, Lock, Eye } from 'lucide-react';
 
 export default function GlobalRegulatoryCorporateCompliance() {
   const jurisdictions = [
@@ -95,6 +95,16 @@ export default function GlobalRegulatoryCorporateCompliance() {
       intro: "Our Kuwait operations are conducted within the applicable corporate framework and supported by internal governance, compliance monitoring, and risk management practices.",
       registrations: [
         { authority: "Capital Markets Authority (CMA Kuwait)", function: "Licenses investment companies, asset managers and securities firms." }
+      ]
+    },
+    {
+      country: "Nigeria",
+      flag: "🇳🇬",
+      intro: "Capital Growth Alliance maintains corporate registration in Nigeria supported by structured KYC/AML controls, transparent digital banking rails via OPay, and clear distinction between corporate entity registration and sector-specific financial market regulation.",
+      registrations: [
+        { authority: "Corporate Affairs Commission (CAC)", function: "Statutory corporate incorporation and legal entity registration in the Federal Republic of Nigeria (distinct from financial-services operating licences)." },
+        { authority: "Securities and Exchange Commission (SEC Nigeria)", function: "Apex regulatory body overseeing Nigerian capital markets, investment schemes, and securities compliance." },
+        { authority: "National Insurance Commission (NAICOM)", function: "Regulatory authority overseeing insurance standards, policyholder asset protection, and institutional indemnity frameworks in Nigeria." }
       ]
     }
   ];
@@ -303,6 +313,83 @@ export default function GlobalRegulatoryCorporateCompliance() {
           </div>
         </section>
 
+        {/* CORPORATE REGULATORY COMPLIANCE, INVESTOR PROTECTION & INSTITUTIONAL ASSURANCE */}
+        <section className="space-y-6 text-left">
+          <div className="flex items-center gap-3 border-b border-slate-200 dark:border-white/5 pb-4">
+            <Landmark className="text-[#009e42]" size={20} />
+            <h2 className="text-xl font-bold uppercase tracking-wider text-slate-900 dark:text-white italic font-serif">
+              Corporate Regulatory Compliance, Investor Protection &amp; Institutional Assurance
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="p-6 rounded-3xl bg-white dark:bg-[#0c0f16] border border-slate-200/80 dark:border-white/5 space-y-3 shadow-sm dark:shadow-none">
+              <div className="w-10 h-10 rounded-xl bg-[#009e42]/10 border border-[#009e42]/20 flex items-center justify-center text-[#009e42]">
+                <FileText size={18} />
+              </div>
+              <h3 className="text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
+                CAC — Corporate Registration
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-gray-400 leading-relaxed font-medium">
+                Registration with the <strong className="text-slate-900 dark:text-white">Corporate Affairs Commission (CAC)</strong> establishes lawful corporate incorporation and business standing. Corporate registration is maintained alongside strict governance transparency and is clearly distinguished from specialized financial-services or broker-dealer licensing.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-3xl bg-white dark:bg-[#0c0f16] border border-slate-200/80 dark:border-white/5 space-y-3 shadow-sm dark:shadow-none">
+              <div className="w-10 h-10 rounded-xl bg-[#009e42]/10 border border-[#009e42]/20 flex items-center justify-center text-[#009e42]">
+                <Scale size={18} />
+              </div>
+              <h3 className="text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
+                SEC Nigeria — Market Oversight
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-gray-400 leading-relaxed font-medium">
+                Within Nigeria&apos;s financial ecosystem, the <strong className="text-slate-900 dark:text-white">Securities and Exchange Commission (SEC Nigeria)</strong> serves as the apex capital markets authority governing collective investment rules, investor disclosures, and fair-market conduct standards that inform our compliance framework.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-3xl bg-white dark:bg-[#0c0f16] border border-slate-200/80 dark:border-white/5 space-y-3 shadow-sm dark:shadow-none">
+              <div className="w-10 h-10 rounded-xl bg-[#009e42]/10 border border-[#009e42]/20 flex items-center justify-center text-[#009e42]">
+                <Shield size={18} />
+              </div>
+              <h3 className="text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
+                NAICOM — Risk &amp; Indemnity Alignment
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-gray-400 leading-relaxed font-medium">
+                The <strong className="text-slate-900 dark:text-white">National Insurance Commission (NAICOM)</strong> regulates insurance, institutional risk transfer, and policyholder protection across Nigeria, guiding our reserve and counterparty risk mitigation practices.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-[#0c0f16] border border-slate-200/80 dark:border-white/5 space-y-3 shadow-sm dark:shadow-none">
+              <div className="flex items-center gap-2.5">
+                <Lock className="text-[#009e42]" size={18} />
+                <h3 className="text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
+                  Our Commitment to Customer &amp; Investor Protection
+                </h3>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-gray-400 leading-relaxed font-medium">
+                Every user account is safeguarded through segregated asset tracking, multi-signature digital cold storage, <strong className="text-slate-800 dark:text-gray-200">CGA_SECURED_ENDPOINT_1024</strong> transport security, AES-256 and SSL encryption, Transaction PIN authentication, and clear risk disclosures stating that financial market returns are performance-driven rather than guaranteed.
+              </p>
+            </div>
+
+            <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-[#0c0f16] border border-slate-200/80 dark:border-white/5 space-y-3 shadow-sm dark:shadow-none">
+              <div className="flex items-center gap-2.5">
+                <Eye className="text-[#009e42]" size={18} />
+                <h3 className="text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
+                  Independent Verification &amp; Corporate Assurance
+                </h3>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-gray-400 leading-relaxed font-medium">
+                CGA Trades maintains auditable corporate registration records for independent verification and pairs automated execution with <strong className="text-slate-800 dark:text-gray-200">24/7 Human Oversight (0.0% unmonitored trading)</strong> and No-Dealing Desk (NDD/STP) liquidity routing. For compliance inquiries, contact{' '}
+                <a href="mailto:support.cgatrades@gmail.com" className="text-[#009e42] font-bold underline">
+                  support.cgatrades@gmail.com
+                </a>.
+              </p>
+            </div>
+          </div>
+        </section>
+
         {/* OUR COMMITMENT */}
         <section className="p-8 sm:p-12 rounded-[40px] bg-white dark:bg-gradient-to-br dark:from-[#0c0f16]/95 dark:to-[#040608]/98 border border-[#009e42]/30 dark:border-[#009e42]/20 text-center relative overflow-hidden shadow-lg dark:shadow-2xl">
           <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[350px] h-[350px] bg-[#009e42]/5 rounded-full blur-[100px] pointer-events-none" />
@@ -312,10 +399,10 @@ export default function GlobalRegulatoryCorporateCompliance() {
               <ShieldCheck className="text-[#009e42]" size={24} />
             </div>
             
-            <h2 className="text-2xl sm:text-3xl font-black italic font-serif text-slate-900 dark:text-white uppercase tracking-tight">Our Commitment</h2>
+            <h2 className="text-2xl sm:text-3xl font-black italic font-serif text-slate-900 dark:text-white uppercase tracking-tight">Corporate Assurance</h2>
             
             <p className="text-xs sm:text-sm text-slate-600 dark:text-gray-300 leading-relaxed font-medium">
-              Capital Growth Alliance (CGA Trades) is committed to maintaining high standards of corporate responsibility, operational integrity, and regulatory compliance. We continually review our governance frameworks and internal controls to support sustainable international operations while respecting the legal and regulatory requirements of the jurisdictions in which we maintain a corporate presence.
+              Capital Growth Alliance (CGA Trades) is committed to maintaining high standards of corporate responsibility, operational integrity, and regulatory compliance. We continually review our governance frameworks, independent verification records, and internal controls to support sustainable international operations while respecting the legal and regulatory requirements of every jurisdiction in which we operate.
             </p>
 
             <p className="text-xs sm:text-sm text-slate-700 dark:text-gray-300 leading-relaxed font-bold italic border-t border-slate-200 dark:border-white/5 pt-6">
