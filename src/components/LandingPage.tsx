@@ -747,6 +747,30 @@ export default function LandingPage() {
     setIsModalOpen(false);
   };
 
+  const handleReturnToApp = () => {
+    let target = '/home';
+    try {
+      const stateReturn = (location.state as any)?.returnTo;
+      const storedReturn = sessionStorage.getItem('cga_auth_return_path');
+      const candidate = stateReturn || storedReturn;
+      if (
+        candidate &&
+        typeof candidate === 'string' &&
+        candidate.startsWith('/') &&
+        !candidate.startsWith('/signup') &&
+        !candidate.startsWith('/country-selection') &&
+        !candidate.startsWith('/select-country') &&
+        !candidate.startsWith('/cga-traits') &&
+        !candidate.startsWith('/traits') &&
+        !candidate.startsWith('/welcome')
+      ) {
+        target = candidate;
+      }
+      sessionStorage.removeItem('cga_auth_return_path');
+    } catch {}
+    navigate(target, { replace: true });
+  };
+
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const ref = params.get('ref') || params.get('invite') || params.get('referral');
@@ -1955,7 +1979,16 @@ export default function LandingPage() {
             <CountrySelectorPanel
               selectedCode={selectedCountry?.countryCode || selectedCountry?.code}
               onSelect={handleSelectCountry}
-              onClose={isCountryConfirmedInSession() ? () => setShowCountrySelection(false) : undefined}
+              onClose={() => {
+                if (isCountryConfirmedInSession()) {
+                  setShowCountrySelection(false);
+                  const params = new URLSearchParams(window.location.search);
+                  const ref = params.get('ref') || params.get('invite') || params.get('referral') || referralCode;
+                  window.history.replaceState(null, '', ref ? `/signup?ref=${encodeURIComponent(ref)}` : '/signup');
+                } else {
+                  handleReturnToApp();
+                }
+              }}
               className="max-h-[74dvh]"
               listClassName="max-h-[55dvh]"
             />
@@ -1978,6 +2011,14 @@ export default function LandingPage() {
         <div className="w-full flex justify-center z-10">
           {/* The Approved Authentication Card */}
           <div className="relative w-full max-w-md bg-white border border-slate-200 text-slate-900 dark:bg-[#0c0f14] dark:border-white/10 dark:text-white rounded-3xl overflow-hidden shadow-2xl transition-colors duration-200 my-auto">
+                <button
+                  type="button"
+                  onClick={handleReturnToApp}
+                  aria-label="Back to application"
+                  className="absolute top-4 left-4 p-2 bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900 dark:bg-white/5 dark:hover:bg-white/10 dark:text-aura-muted dark:hover:text-white rounded-full transition-colors z-20 cursor-pointer"
+                >
+                  <ChevronLeft size={20} />
+                </button>
                 <div className={cn(
                   "overflow-y-auto scrollbar-hide",
                   authMode === 'signup' ? "p-4 sm:p-6 max-h-[94vh] sm:max-h-[92vh]" : "p-6 sm:p-8 max-h-[92vh]"
@@ -2887,14 +2928,17 @@ export default function LandingPage() {
               <CountrySelectorPanel
                 selectedCode={selectedCountry?.countryCode || selectedCountry?.code}
                 onSelect={handleSelectCountry}
-                onClose={
-                  isCountryConfirmedInSession()
-                    ? () => {
-                        setShowCountrySelection(false);
-                        setIsModalOpen(true);
-                      }
-                    : undefined
-                }
+                onClose={() => {
+                  if (isCountryConfirmedInSession()) {
+                    setShowCountrySelection(false);
+                    setIsModalOpen(true);
+                    const params = new URLSearchParams(window.location.search);
+                    const ref = params.get('ref') || params.get('invite') || params.get('referral') || referralCode;
+                    window.history.replaceState(null, '', ref ? `/signup?ref=${encodeURIComponent(ref)}` : '/signup');
+                  } else {
+                    handleReturnToApp();
+                  }
+                }}
                 className="max-h-[72dvh] sm:max-h-[74vh]"
                 listClassName="max-h-[54dvh] sm:max-h-[56vh]"
               />
@@ -2913,7 +2957,7 @@ export default function LandingPage() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setIsModalOpen(false)}
+              onClick={handleReturnToApp}
               className="fixed inset-0 bg-black/60 dark:bg-black/80 backdrop-blur-sm"
             />
             <motion.div
@@ -2933,9 +2977,11 @@ export default function LandingPage() {
                 authMode === 'signup' ? "p-5 sm:p-7 lg:p-8 max-h-[92vh] sm:max-h-[90vh] lg:max-h-[92vh]" : "p-8 max-h-[90vh]"
               )}>
                 <button 
-                  onClick={() => setIsModalOpen(false)}
+                  type="button"
+                  onClick={handleReturnToApp}
+                  aria-label="Back to application"
                   className={cn(
-                    "absolute p-2 bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900 dark:bg-white/5 dark:hover:bg-white/10 dark:text-aura-muted dark:hover:text-white rounded-full transition-colors z-20",
+                    "absolute p-2 bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900 dark:bg-white/5 dark:hover:bg-white/10 dark:text-aura-muted dark:hover:text-white rounded-full transition-colors z-20 cursor-pointer",
                     authMode === 'signup' ? "top-4 left-4 sm:top-5 sm:left-5 lg:top-6 lg:left-6" : "top-6 left-6"
                   )}
                 >

@@ -41,6 +41,11 @@ interface UIContextType {
   verificationSuccessAvatar: string | undefined;
   openVerificationSuccess: (avatarUrl?: string) => void;
   closeVerificationSuccess: () => void;
+
+  // Guest Country-Selection Sign-Up Prompt Modal
+  isCountryAuthModalOpen: boolean;
+  openCountryAuthPrompt: () => void;
+  closeCountryAuthPrompt: () => void;
 }
 
 const UIContext = createContext<UIContextType | undefined>(undefined);
@@ -90,6 +95,22 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
     setVerificationSuccessAvatar(undefined);
   };
 
+  // Guest Country-Selection Sign-Up Prompt State
+  const [isCountryAuthModalOpen, setIsCountryAuthModalOpen] = useState(false);
+
+  const openCountryAuthPrompt = () => {
+    setIsCountryAuthModalOpen(true);
+  };
+  const closeCountryAuthPrompt = () => {
+    setIsCountryAuthModalOpen(false);
+  };
+
+  useEffect(() => {
+    if (user) {
+      setIsCountryAuthModalOpen(false);
+    }
+  }, [user]);
+
   // Keep a table/registry of actual callbacks to support multi-component onClose correctly
   const popupRegistryRef = useRef<Map<string, PopupRequest>>(new Map());
 
@@ -135,6 +156,10 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openTransferModal = () => {
+    if (!user) {
+      openCountryAuthPrompt();
+      return;
+    }
     if (user && isGoogleProfileIncomplete(user, profile)) {
       openVerificationPrompt("Please verify your account to access this feature.");
       return;
@@ -257,7 +282,10 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       isVerificationSuccessOpen,
       verificationSuccessAvatar,
       openVerificationSuccess,
-      closeVerificationSuccess
+      closeVerificationSuccess,
+      isCountryAuthModalOpen,
+      openCountryAuthPrompt,
+      closeCountryAuthPrompt
     }}>
       {children}
     </UIContext.Provider>

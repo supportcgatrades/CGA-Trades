@@ -46,6 +46,7 @@ import { collection, query, where, onSnapshot, doc, updateDoc, runTransaction, i
 import { db, auth } from '../lib/firebase';
 import { toast } from 'sonner';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
+import { isRestrictedGuestPath } from '../utils/guestAccess';
 import { broadcastActivity } from '../lib/activity_logger';
 import { claimDailyCheckIn } from '../services/dailyCheckInService';
 import { useTradingOverviewData } from '../services/tradingOverviewService';
@@ -65,11 +66,23 @@ export default function Homepage() {
   const { user, profile, activeInvestments: authActiveInvestments, activeInvestmentsLoaded } = useAuth();
   const { t } = useLanguage();
   const { mode, isLite, isBeta } = useMode();
-  const { requestPopup, closePopup, activePopupId, openTransferModal, openVerificationPrompt } = useUI();
+  const { requestPopup, closePopup, activePopupId, openTransferModal, openVerificationPrompt, openCountryAuthPrompt } = useUI();
   const navigate = useNavigate();
 
+  const safeNavigate = useCallback((path: string) => {
+    if (!user && isRestrictedGuestPath(path)) {
+      openCountryAuthPrompt();
+      return;
+    }
+    navigate(path);
+  }, [user, openCountryAuthPrompt, navigate]);
+
   const handleInvestAction = () => {
-    if (user && isGoogleProfileIncomplete(user, profile)) {
+    if (!user) {
+      openCountryAuthPrompt();
+      return;
+    }
+    if (isGoogleProfileIncomplete(user, profile)) {
       openVerificationPrompt("Please verify your account to access this feature.");
       return;
     }
@@ -77,7 +90,11 @@ export default function Homepage() {
   };
 
   const handleFundAction = () => {
-    if (user && isGoogleProfileIncomplete(user, profile)) {
+    if (!user) {
+      openCountryAuthPrompt();
+      return;
+    }
+    if (isGoogleProfileIncomplete(user, profile)) {
       openVerificationPrompt("Please verify your account to access this feature.");
       return;
     }
@@ -129,7 +146,11 @@ export default function Homepage() {
   const isInvestmentsAuthoritativelyKnown = investmentsLoaded || activeInvestmentsLoaded || effectiveInvestments.some((i: any) => i.status === 'active');
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setInvestments([]);
+      setInvestmentsLoaded(true);
+      return;
+    }
 
     // Listen to investments to determine state
     const qInv = query(collection(db, 'investments'), where('user_id', '==', user.uid));
@@ -522,7 +543,11 @@ export default function Homepage() {
 
   const handleToggleAutoCompound = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!user || isTogglingAutoCompoundRef.current) return;
+    if (!user) {
+      openCountryAuthPrompt();
+      return;
+    }
+    if (isTogglingAutoCompoundRef.current) return;
     isTogglingAutoCompoundRef.current = true;
 
     const willEnable = !isAutoCompound;
@@ -559,6 +584,10 @@ export default function Homepage() {
 
   const handleOpenManualCompound = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (!user) {
+      openCountryAuthPrompt();
+      return;
+    }
     if (isCompoundingRef.current) return;
     setIsConfirmingSkip(false);
     setShowDurationSelector(true);
@@ -934,7 +963,7 @@ export default function Homepage() {
       {/* Left: Compact Subtle Calendar Date */}
       <button
         type="button"
-        onClick={() => navigate('/activity-calendar')}
+        onClick={() => safeNavigate('/activity-calendar')}
         data-testid="home-calendar-btn"
         aria-label="Open Activity Calendar"
         className={cn(
@@ -1100,7 +1129,7 @@ export default function Homepage() {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  navigate('/fund/transactions');
+                  safeNavigate('/fund/transactions');
                 }}
                 className={cn(
                   "hidden sm:inline-flex items-center gap-1 px-2.5 py-1 border rounded-full text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer",
@@ -1217,7 +1246,7 @@ export default function Homepage() {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    navigate('/fund/transactions');
+                    safeNavigate('/fund/transactions');
                   }}
                   className={cn(
                     "inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer",
@@ -1297,7 +1326,7 @@ export default function Homepage() {
 
       <button
         type="button"
-        onClick={() => navigate('/fund/withdraw')}
+        onClick={() => safeNavigate('/fund/withdraw')}
         className={cn(
           "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 rounded-[16px] sm:rounded-[20px] min-h-[54px] sm:min-h-[66px] font-black uppercase tracking-tight sm:tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
           isDesktopGrid ? "px-1 sm:px-1.5 text-[9.5px] sm:text-[11px]" : "px-0.5 sm:px-1.5 text-[8.5px] sm:text-[10.5px]",
@@ -1329,7 +1358,7 @@ export default function Homepage() {
         <button
           type="button"
           data-testid="mobile-action-history"
-          onClick={() => navigate('/fund/transactions')}
+          onClick={() => safeNavigate('/fund/transactions')}
           className={cn(
             "flex flex-col items-center justify-center gap-1 py-2.5 sm:py-3 px-0.5 sm:px-1.5 rounded-[16px] sm:rounded-[20px] min-h-[54px] sm:min-h-[66px] text-[8.5px] sm:text-[10.5px] font-black uppercase tracking-tight sm:tracking-wider transition-all duration-200 active:scale-95 cursor-pointer",
             isLight
@@ -1419,7 +1448,7 @@ export default function Homepage() {
               isLight={isLight}
               renderBalanceBoard={renderBalanceBoard}
               openTransferModal={openTransferModal}
-              navigate={navigate}
+              navigate={safeNavigate}
               isEditing={isBetaHomeEditing}
               setIsEditing={setIsBetaHomeEditing}
               isLoaded={isInvestmentsAuthoritativelyKnown}
@@ -1479,7 +1508,7 @@ export default function Homepage() {
 
                 <button
                   type="button"
-                  onClick={() => navigate('/fund/transactions')}
+                  onClick={() => safeNavigate('/fund/transactions')}
                   className={cn(
                     "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
                     isLight
@@ -1494,7 +1523,7 @@ export default function Homepage() {
                 {isBeta && (
                   <button
                     type="button"
-                    onClick={() => navigate('/ai-marketplace')}
+                    onClick={() => safeNavigate('/ai-marketplace')}
                     className={cn(
                       "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
                       isLight
@@ -1509,7 +1538,7 @@ export default function Homepage() {
 
                 <button
                   type="button"
-                  onClick={() => navigate('/rewards')}
+                  onClick={() => safeNavigate('/rewards')}
                   className={cn(
                     "flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-all cursor-pointer",
                     isLight
@@ -1716,7 +1745,7 @@ export default function Homepage() {
                         openVerificationPrompt("Please verify your account to access this feature.");
                         return;
                       }
-                      navigate(item.path);
+                      safeNavigate(item.path);
                     }}
                     className={cn(
                       "group flex flex-col items-center justify-between p-3.5 border rounded-2xl aspect-square w-full transition-all duration-300 active:scale-95 cursor-pointer shadow-sm relative overflow-hidden",

@@ -4,9 +4,10 @@
  */
 
 import React, { useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, Outlet } from 'react-router-dom';
 import Layout from './components/Layout';
 import Homepage from './components/Homepage';
+import { persistReferralFromSearch } from './utils/guestAccess';
 import UserActivityCalendar from './components/UserActivityCalendar';
 import TradingOverview from './components/TradingOverview';
 import Dashboard from './components/Dashboard';
@@ -82,7 +83,7 @@ function ScrollToTop() {
   return null;
 }
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function ProtectedRoute({ children }: { children?: React.ReactNode }) {
   const { user, profile, loading, profileLoaded, isCipher: authIsCipher } = useAuth();
   const location = useLocation();
   const isCipher = authIsCipher || isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
@@ -93,12 +94,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!user && !auth.currentUser) {
-    return <Navigate to={`/country-selection${location.search}`} replace />;
+    persistReferralFromSearch(location.search);
+    return <Navigate to={`/home${location.search}`} state={{ openCountryAuthPrompt: true }} replace />;
   }
 
   if (profile?.suspended || profile?.banned) {
-    // If user is banned/suspended, they are forced back to welcome
-    // The LandingPage should probably show a notice if we want, or just generic rejection
     return <Navigate to="/welcome" state={{ error: 'Account access has been restricted by System Protocol.' }} replace />;
   }
 
@@ -106,13 +106,42 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to="/cipher" replace />;
   }
 
-  // Check if we just came from a successful login that reloaded the user
   const isVerifiedFromState = location.state?.verified === true;
   const isGoogleUser = Boolean(profile?.is_google_user || user?.providerData?.some(p => p.providerId === 'google.com'));
   const isVerified = user?.emailVerified || auth.currentUser?.emailVerified || profile?.email_verified || isGoogleUser || isVerifiedFromState;
 
   if (!isVerified) {
-     return <Navigate to={`/welcome${location.search}`} replace />;
+    return <Navigate to={`/welcome${location.search}`} replace />;
+  }
+
+  return children ? <>{children}</> : <Outlet />;
+}
+
+function LayoutRoute({ children }: { children: React.ReactNode }) {
+  const { user, profile, loading, profileLoaded, isCipher: authIsCipher } = useAuth();
+  const location = useLocation();
+  const isCipher = authIsCipher || isCipherAdmin(user) || (auth.currentUser && isCipherAdmin(auth.currentUser)) || profile?.role === 'cipher';
+
+  if (loading || (auth.currentUser && !user) || ((user || auth.currentUser) && !isCipher && !profileLoaded)) {
+    return <PremiumLoader />;
+  }
+
+  if (user || auth.currentUser) {
+    if (profile?.suspended || profile?.banned) {
+      return <Navigate to="/welcome" state={{ error: 'Account access has been restricted by System Protocol.' }} replace />;
+    }
+
+    if (isCipher) {
+      return <Navigate to="/cipher" replace />;
+    }
+
+    const isVerifiedFromState = location.state?.verified === true;
+    const isGoogleUser = Boolean(profile?.is_google_user || user?.providerData?.some(p => p.providerId === 'google.com'));
+    const isVerified = user?.emailVerified || auth.currentUser?.emailVerified || profile?.email_verified || isGoogleUser || isVerifiedFromState;
+
+    if (!isVerified) {
+      return <Navigate to={`/welcome${location.search}`} replace />;
+    }
   }
 
   return <>{children}</>;
@@ -135,7 +164,12 @@ function RootEntryHandler() {
     return <Navigate to={isCipher ? '/cipher' : `/home${location.search}`} replace />;
   }
 
-  return <Navigate to={`/country-selection${location.search}`} replace />;
+  if ((user || auth.currentUser) && isBanned) {
+    return <Navigate to="/welcome" state={{ error: 'Account access has been restricted by System Protocol.' }} replace />;
+  }
+
+  persistReferralFromSearch(location.search);
+  return <Navigate to={`/home${location.search}`} replace />;
 }
 
 function CipherProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -210,38 +244,17 @@ export default function App() {
               <Route path="/" element={<RootEntryHandler />} />
               <Route
                 element={
-                  <ProtectedRoute>
+                  <LayoutRoute>
                     <Layout />
-                  </ProtectedRoute>
+                  </LayoutRoute>
                 }
               >
+                {/* Public / Guest-Browsable App Routes */}
                 <Route path="/home" element={<Homepage />} />
-                <Route path="/activity-calendar" element={<UserActivityCalendar />} />
                 <Route path="/trading-overview" element={<TradingOverview />} />
-                <Route path="/retirement" element={<Retirement />} />
-                <Route path="/retirement/:tab" element={<Retirement />} />
-                <Route path="/loans" element={<Loans />} />
-                <Route path="/loans/:type" element={<Loans />} />
-                <Route path="/multiplier-upgrade" element={<AssetMultiplierPage />} />
                 <Route path="/guide" element={<Guide />} />
-                <Route path="/token" element={<TWNTokenPortal />} />
-                <Route path="/mining" element={<MiningPortal />} />
-                <Route path="/ai-marketplace" element={<AIMarketplace />} />
-                <Route path="/daily-points" element={<DailyPointsHub />} />
-                <Route path="/spin" element={<SpinAndWin />} />
-                <Route path="/spin-guidelines" element={<SpinAndWinGuidelines />} />
-                <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/invest" element={<Invest />} />
-                <Route path="/fund" element={<Fund />} />
-                <Route path="/fund/:tab" element={<Fund />} />
-                <Route path="/settings" element={<Settings />} />
-                <Route path="/settings/:tab" element={<Settings />} />
-                <Route path="/profile" element={<Profile />} />
-                <Route path="/referrals" element={<Referrals />} />
-                <Route path="/rewards" element={<Rewards />} />
                 <Route path="/help" element={<Support />} />
                 <Route path="/join-us" element={<JoinUs />} />
-                <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/faq" element={<FAQ />} />
                 <Route path="/about" element={<About />} />
                 <Route path="/how-it-works" element={<HowItWorks />} />
@@ -250,9 +263,6 @@ export default function App() {
                 <Route path="/markets/stocks" element={<StocksPage />} />
                 <Route path="/markets/bonds" element={<BondsPage />} />
                 <Route path="/markets/mutual-funds" element={<MutualFundsPage />} />
-                <Route path="/markets/portfolio" element={<SecuritiesPortfolioPage />} />
-                <Route path="/markets/orders" element={<SecuritiesOrdersPage />} />
-                <Route path="/markets/watchlist" element={<SecuritiesWatchlistPage />} />
                 <Route path="/stocks" element={<Navigate to="/markets/stocks" replace />} />
                 <Route path="/bonds" element={<Navigate to="/markets/bonds" replace />} />
                 <Route path="/mutual-funds" element={<Navigate to="/markets/mutual-funds" replace />} />
@@ -263,6 +273,35 @@ export default function App() {
                 <Route path="/cookies" element={<CookiePolicy />} />
                 <Route path="/aml" element={<AMLPolicy />} />
                 <Route path="/regulatory-compliance" element={<GlobalRegulatoryCorporateCompliance />} />
+
+                {/* Account-Restricted Routes (Trigger Country Selection -> Sign Up when logged out) */}
+                <Route element={<ProtectedRoute />}>
+                  <Route path="/activity-calendar" element={<UserActivityCalendar />} />
+                  <Route path="/retirement" element={<Retirement />} />
+                  <Route path="/retirement/:tab" element={<Retirement />} />
+                  <Route path="/loans" element={<Loans />} />
+                  <Route path="/loans/:type" element={<Loans />} />
+                  <Route path="/multiplier-upgrade" element={<AssetMultiplierPage />} />
+                  <Route path="/token" element={<TWNTokenPortal />} />
+                  <Route path="/mining" element={<MiningPortal />} />
+                  <Route path="/ai-marketplace" element={<AIMarketplace />} />
+                  <Route path="/daily-points" element={<DailyPointsHub />} />
+                  <Route path="/spin" element={<SpinAndWin />} />
+                  <Route path="/spin-guidelines" element={<SpinAndWinGuidelines />} />
+                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/invest" element={<Invest />} />
+                  <Route path="/fund" element={<Fund />} />
+                  <Route path="/fund/:tab" element={<Fund />} />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/settings/:tab" element={<Settings />} />
+                  <Route path="/profile" element={<Profile />} />
+                  <Route path="/referrals" element={<Referrals />} />
+                  <Route path="/rewards" element={<Rewards />} />
+                  <Route path="/notifications" element={<NotificationsPage />} />
+                  <Route path="/markets/portfolio" element={<SecuritiesPortfolioPage />} />
+                  <Route path="/markets/orders" element={<SecuritiesOrdersPage />} />
+                  <Route path="/markets/watchlist" element={<SecuritiesWatchlistPage />} />
+                </Route>
               </Route>
               <Route path="*" element={<RootEntryHandler />} />
             </Routes>

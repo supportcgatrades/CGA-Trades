@@ -83,6 +83,9 @@ import {
 import AdminPortalFloatingButton from './Admin/AdminPortalFloatingButton';
 import { isGoogleProfileIncomplete } from '../utils/googleProfile';
 import { resolveUserProfilePhoto, getDefaultUserAvatar } from '../utils/profilePhoto';
+import { CountrySelectorModal } from './CountrySelectorPanel';
+import { Country } from '../constants/countries';
+import { getSavedReferralCode, isRestrictedGuestPath, persistReferralFromSearch } from '../utils/guestAccess';
 
 // --- SUB-COMPONENTS ---
 // ... (SidebarItem, SidebarSubItem, BottomNavItem remain same)
@@ -298,7 +301,10 @@ export default function Layout() {
     closeVerificationPrompt,
     isVerificationSuccessOpen,
     verificationSuccessAvatar,
-    closeVerificationSuccess
+    closeVerificationSuccess,
+    isCountryAuthModalOpen,
+    openCountryAuthPrompt,
+    closeCountryAuthPrompt
   } = useUI();
   const location = useLocation();
   const [isSpinMineOpen, setIsSpinMineOpen] = useState(false);
@@ -1084,7 +1090,70 @@ export default function Layout() {
     }
   }, [location.pathname, user, isIncompleteGoogleUser, navigate, openVerificationPrompt]);
 
+  useEffect(() => {
+    persistReferralFromSearch(location.search);
+  }, [location.search]);
+
+  useEffect(() => {
+    if (!user && (location.state as any)?.openCountryAuthPrompt) {
+      openCountryAuthPrompt();
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
+    }
+  }, [user, location.state, location.pathname, location.search, openCountryAuthPrompt, navigate]);
+
+  const savedSelectedCountryCode = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('cga_signup_country') || sessionStorage.getItem('cga_signup_country');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return parsed?.countryCode || parsed?.code || null;
+      }
+    } catch {}
+    return null;
+  }, [isCountryAuthModalOpen]);
+
+  const handleGuestCountrySelect = (country: Country) => {
+    const signupContext = {
+      countryName: country.name,
+      countryCode: country.code,
+      countryFlag: country.flag,
+      displayCode: country.displayCode,
+      name: country.name,
+      code: country.code,
+      flag: country.flag,
+    };
+
+    const returnTo = `${location.pathname}${location.search}` || '/home';
+
+    try {
+      localStorage.setItem('cga_signup_country', JSON.stringify(signupContext));
+      sessionStorage.setItem('cga_signup_country', JSON.stringify(signupContext));
+      sessionStorage.setItem('cga_country_confirmed_session', 'true');
+      sessionStorage.setItem('cga_auth_return_path', returnTo);
+    } catch (e) {
+      console.warn('Unable to store selected country context:', e);
+    }
+
+    const ref = getSavedReferralCode(location.search);
+    closeCountryAuthPrompt();
+    navigate(ref ? `/signup?ref=${encodeURIComponent(ref)}` : '/signup', {
+      state: { fromApp: true, returnTo },
+    });
+  };
+
   const handleNavigation = (path: string) => {
+    setIsSidebarOpen(false);
+    setIsProfileOpen(false);
+    setIsNotificationsOpen(false);
+    setIsLanguageOpen(false);
+    setIsHelpDropdownOpen(false);
+    setIsExploreOpen(false);
+
+    if (!user && isRestrictedGuestPath(path)) {
+      openCountryAuthPrompt();
+      return;
+    }
+
     // Intercept Invest and Fund for unverified Google users
     if (user && isGoogleProfileIncomplete(user, profile)) {
       if (path.startsWith('/invest') || path.startsWith('/fund')) {
@@ -1097,11 +1166,6 @@ export default function Layout() {
       sessionStorage.setItem('lastMainRoute', location.pathname);
     }
     navigate(path);
-    setIsSidebarOpen(false);
-    setIsProfileOpen(false);
-    setIsNotificationsOpen(false);
-    setIsLanguageOpen(false);
-    setIsHelpDropdownOpen(false);
   };
 
   const isCipher = profile?.role === 'cipher';
@@ -1570,7 +1634,13 @@ export default function Layout() {
 
           <div className="relative hidden lg:block" ref={profileRef}>
             <button 
-              onClick={() => setIsProfileOpen(!isProfileOpen)}
+              onClick={() => {
+                if (!user) {
+                  openCountryAuthPrompt();
+                  return;
+                }
+                setIsProfileOpen(!isProfileOpen);
+              }}
               className="w-10 h-10 rounded-full overflow-hidden border-2 border-aura-lime cursor-pointer hover:scale-105 transition-all duration-300 ring-2 ring-transparent hover:ring-aura-lime/20"
             >
               <img 
@@ -1660,7 +1730,7 @@ export default function Layout() {
             if (dest.startsWith('http')) {
               window.open(dest, '_blank', 'noopener,noreferrer');
             } else {
-              navigate(dest);
+              handleNavigation(dest);
             }
           }}
         />
@@ -1900,7 +1970,7 @@ export default function Layout() {
                   if (dest.startsWith('http')) {
                     window.open(dest, '_blank', 'noopener,noreferrer');
                   } else {
-                    navigate(dest);
+                    handleNavigation(dest);
                   }
                 }}
               />
@@ -2891,7 +2961,7 @@ export default function Layout() {
                       <button
                         onClick={() => {
                           setIsSpinMineOpen(false);
-                          navigate('/spin');
+                          handleNavigation('/spin');
                         }}
                         className="w-full text-left p-4.5 bg-gradient-to-r from-blue-500/10 to-indigo-500/10 hover:from-blue-500/15 hover:to-indigo-500/15 border border-primary/20 hover:border-primary/45 rounded-[24px] transition-all duration-300 group flex items-center justify-between cursor-pointer"
                       >
@@ -2916,7 +2986,7 @@ export default function Layout() {
                       <button
                         onClick={() => {
                           setIsSpinMineOpen(false);
-                          navigate('/mining');
+                          handleNavigation('/mining');
                         }}
                         className="w-full text-left p-4.5 bg-gradient-to-r from-amber-500/10 to-emerald-500/10 hover:from-amber-500/15 hover:to-emerald-500/15 border border-amber-500/20 hover:border-emerald-500/30 rounded-[24px] transition-all duration-300 group flex items-center justify-between cursor-pointer"
                       >
@@ -2957,6 +3027,13 @@ export default function Layout() {
           />
         )}
       </AnimatePresence>
+      {/* Guest Country Selection -> Original Sign-Up Flow Modal */}
+      <CountrySelectorModal
+        isOpen={isCountryAuthModalOpen && !user}
+        onClose={closeCountryAuthPrompt}
+        onSelect={handleGuestCountrySelect}
+        selectedCode={savedSelectedCountryCode}
+      />
     </div>
   );
 }
